@@ -1,0 +1,48 @@
+{
+  "name": "@mercadinho/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sistema Mercadinho - aplicativo Desktop (Electron + React)",
+  "author": "Sistema Mercadinho",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win nsis --publish never",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@mercadinho/contracts": "*",
+    "@types/node": "^22.0.0",
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.28.0",
+    "vitest": "^3.0.0"
+  },
+  "build": {
+    "appId": "br.com.mercadinho.desktop",
+    "productName": "Sistema Mercadinho",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web/dist",
+        "to": "web"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "sistema-mercadinho",
+  "private": true,
+  "type": "module",
+  "description": "Monorepo do Sistema Mercadinho: Web/PWA, Desktop, Mobile e contratos compartilhados.",
+  "engines": { "node": ">=20" },
+  "workspaces": ["packages/*", "apps/web", "apps/desktop", "apps/mobile"],
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build -w @mercadinho/web && npm run build -w @mercadinho/desktop",
+    "verify": "npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^16.0.0",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}

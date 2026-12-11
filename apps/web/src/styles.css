@@ -1,0 +1,8 @@
+:root { font-family: system-ui, sans-serif; color: #1b1b1f; background: #fff; }
+body { margin: 0; }
+main { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem; }
+.estado { padding: 0.75rem 1rem; border-radius: 0.5rem; border: 2px solid; }
+.estado--ok { border-color: #1b7f3b; }
+.estado--erro { border-color: #b3261e; }
+:focus-visible { outline: 3px solid #1a56db; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
