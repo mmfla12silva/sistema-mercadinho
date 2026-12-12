@@ -40,7 +40,9 @@ export type Permissao =
   | 'PDV_OPERAR'
   | 'CAIXA_OPERAR'
   | 'CAIXA_AUTORIZAR'
-  | 'RELATORIO_CONSULTAR';
+  | 'RELATORIO_CONSULTAR'
+  | 'LOJA_CONFIGURAR'
+  | 'ALCADA_SUPERIOR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
@@ -1132,6 +1134,85 @@ export function clienteMigracao(
     importar: (carga: NovaCargaInicial) => chamar<CargaInicial>('', 'POST', carga),
     cargas: () => chamar<CargaInicial[]>(''),
     carga: (cargaId: string) => chamar<CargaInicial>(`/${encodeURIComponent(cargaId)}`),
+  };
+}
+
+// ---------- Configuração da loja (CFG-01) ----------
+
+/** Alçadas e fiado da loja. Limites de estorno e ajuste nulos significam sem alçada superior. */
+export interface PoliticaLoja {
+  /** 0 enquanto a loja nunca gravou a política (valores padrão). Enviar a versão lida ao gravar. */
+  versao: number;
+  /** Desconto até este percentual do subtotal dispensa a aprovação do gerente. */
+  descontoLimitePercentual: number;
+  /** Sangria até este valor é lançada sem autorização. */
+  sangriaLimite: number;
+  /** Estorno acima do valor exige ALCADA_SUPERIOR. */
+  estornoLimite: number | null;
+  /** Ajuste de estoque acima do valor (variação x preço atual) exige ALCADA_SUPERIOR. */
+  ajusteLimite: number | null;
+  /** Prazo padrão do fiado. A referência do vencimento segue pendente de decisão da loja. */
+  fiadoPrazoDias: 15 | 30;
+  exigirTerminalCadastrado: boolean;
+  atualizadaEm: string | null;
+  atualizadaPor: string | null;
+}
+
+export type NovaPoliticaLoja = Omit<PoliticaLoja, 'atualizadaEm' | 'atualizadaPor'>;
+
+export interface MeioPagamentoConfigurado {
+  meio: MeioPagamento;
+  ativo: boolean;
+}
+
+export interface TerminalLoja {
+  id: string;
+  codigo: string;
+  nome: string;
+  ativo: boolean;
+  criadoEm: string;
+}
+
+export interface ConfiguracaoLoja {
+  loja: { id: string; nome: string };
+  politica: PoliticaLoja;
+  meiosPagamento: MeioPagamentoConfigurado[];
+  terminais: TerminalLoja[];
+}
+
+/**
+ * Cliente HTTP da configuração da loja. Consultar vale para quem opera PDV, caixa ou estoque; alterar exige
+ * LOJA_CONFIGURAR. Erros: VERSAO_DESATUALIZADA (recarregue), PRAZO_FIADO_INVALIDO, PERCENTUAL_INVALIDO,
+ * VALOR_INVALIDO, ULTIMO_MEIO_ATIVO, TERMINAL_DUPLICADO. A API aplica as regras; a tela só as reflete.
+ */
+export function clienteConfiguracao(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/configuracao`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    obter: () => chamar<ConfiguracaoLoja>(''),
+    renomearLoja: (nome: string) => chamar<{ id: string; nome: string }>('/loja', 'PUT', { nome }),
+    gravarPolitica: (politica: NovaPoliticaLoja) => chamar<PoliticaLoja>('/politica', 'PUT', politica),
+    definirMeioPagamento: (meio: MeioPagamento, ativo: boolean) =>
+      chamar<MeioPagamentoConfigurado[]>(`/meios-pagamento/${encodeURIComponent(meio)}`, 'PUT', { ativo }),
+    criarTerminal: (codigo: string, nome: string) => chamar<TerminalLoja>('/terminais', 'POST', { codigo, nome }),
+    atualizarTerminal: (terminalId: string, nome: string, ativo: boolean) =>
+      chamar<TerminalLoja>(`/terminais/${encodeURIComponent(terminalId)}`, 'PUT', { nome, ativo }),
   };
 }
 

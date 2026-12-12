@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -414,5 +414,54 @@ describe('clienteMigracao', () => {
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/migracao/cargas/c%2F1');
     const c = clienteMigracao('l', 't', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
     await expect(c.importar({ chaveCarga: 'k', csv: 'x' })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('clienteConfiguracao', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('grava a política com a versão lida, método PUT e token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteConfiguracao('loja 1', 'tok', 'http://api', f({ versao: 2 }));
+    await c.gravarPolitica({
+      versao: 1,
+      descontoLimitePercentual: 10,
+      sangriaLimite: 300,
+      estornoLimite: null,
+      ajusteLimite: 50,
+      fiadoPrazoDias: 30,
+      exigirTerminalCadastrado: false,
+    });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/configuracao/politica');
+    expect(chamadas[0]?.init?.method).toBe('PUT');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toMatchObject({ versao: 1, estornoLimite: null, fiadoPrazoDias: 30 });
+  });
+
+  it('chama meios, terminais e consulta nas rotas certas', async () => {
+    chamadas.length = 0;
+    const c = clienteConfiguracao('l', 't', '', f({}));
+    await c.obter();
+    await c.definirMeioPagamento('PIX', false);
+    await c.criarTerminal('PDV-1', 'Caixa 1');
+    await c.atualizarTerminal('a/b', 'Caixa 1', false);
+    await c.renomearLoja('Mercadinho');
+    expect(chamadas.map((x) => `${x.init?.method ?? 'GET'} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/configuracao',
+      'PUT /api/v1/lojas/l/configuracao/meios-pagamento/PIX',
+      'POST /api/v1/lojas/l/configuracao/terminais',
+      'PUT /api/v1/lojas/l/configuracao/terminais/a%2Fb',
+      'PUT /api/v1/lojas/l/configuracao/loja',
+    ]);
+  });
+
+  it('traduz versão desatualizada em ErroApi', async () => {
+    const c = clienteConfiguracao('l', 't', '', f({ codigo: 'VERSAO_DESATUALIZADA', mensagem: 'x' }, 409));
+    await expect(c.renomearLoja('X')).rejects.toMatchObject({ status: 409 });
   });
 });

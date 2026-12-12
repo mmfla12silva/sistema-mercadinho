@@ -25,6 +25,7 @@ public class PerfisPadrao {
         Set<Permissao> gerente = EnumSet.allOf(Permissao.class);
         gerente.remove(Permissao.USUARIO_GERENCIAR);
         gerente.remove(Permissao.PERFIL_GERENCIAR);
+        gerente.remove(Permissao.ALCADA_SUPERIOR);
         DEFINICAO.put(GERENTE, gerente);
         DEFINICAO.put(OPERADOR_CAIXA, EnumSet.of(Permissao.PDV_OPERAR, Permissao.CAIXA_OPERAR));
         DEFINICAO.put(ESTOQUISTA, EnumSet.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.CONTAGEM_REGISTRAR));

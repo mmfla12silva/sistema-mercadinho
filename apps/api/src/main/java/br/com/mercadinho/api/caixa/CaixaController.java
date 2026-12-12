@@ -75,7 +75,7 @@ public class CaixaController {
     @Operation(summary = "Limite de sangria que o operador lança sem autorização (acima dele exige CAIXA_AUTORIZAR)")
     public Politica politica(@PathVariable UUID lojaId) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return new Politica(caixa.limiteSemAutorizacao(), caixa.toleranciaFechamento());
+        return new Politica(caixa.limiteSemAutorizacao(lojaId), caixa.toleranciaFechamento());
     }
 
     @PostMapping("/turnos")

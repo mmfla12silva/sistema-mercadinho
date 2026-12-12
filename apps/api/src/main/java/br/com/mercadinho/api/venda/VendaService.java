@@ -7,6 +7,7 @@ import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -106,14 +107,17 @@ public class VendaService {
     private final AuditoriaService auditoria;
     private final CaixaService caixa;
     private final LoginService login;
+    private final ConfiguracaoService configuracao;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
+                        ConfiguracaoService configuracao,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
         this.login = login;
+        this.configuracao = configuracao;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -160,7 +164,12 @@ public class VendaService {
             return reenvio(lojaId, existente, impressao);
         }
         conferirReferencias(lojaId, pagamentos);
-        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao) : null;
+        for (PagamentoVenda pg : pagamentos) {
+            if (!configuracao.meioAtivo(lojaId, pg.meio().name())) {
+                throw new NegocioException(HttpStatus.CONFLICT, "MEIO_PAGAMENTO_INATIVO",
+                        "O meio de pagamento " + pg.meio() + " não está habilitado nesta loja.");
+            }
+        }
 
         // Preços e dados do catálogo no momento da venda; ficam copiados nos itens.
         Map<UUID, ProdutoLinha> produtos = new LinkedHashMap<>();
@@ -202,6 +211,7 @@ public class VendaService {
         if (total.signum() <= 0) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TOTAL_INVALIDO", "O total da venda deve ser maior que zero.");
         }
+        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao, lojaId, subtotal, descontoTotal) : null;
 
         // Pagamento: cartão e Pix já vêm confirmados e somam no máximo o total; o dinheiro completa o resto e gera troco.
         BigDecimal naoDinheiro = BigDecimal.ZERO;
@@ -290,8 +300,14 @@ public class VendaService {
      * Quem aprova o desconto: o próprio operador, se o perfil permitir; senão o gerente ou supervisor presente,
      * que informa as próprias credenciais (validadas na API, com bloqueio por falhas e auditoria).
      */
-    private UUID aprovadorDoDesconto(SessaoUsuario ator, AprovacaoDesconto aprovacao) {
+    private UUID aprovadorDoDesconto(SessaoUsuario ator, AprovacaoDesconto aprovacao, UUID lojaId, BigDecimal subtotal,
+                                     BigDecimal descontoTotal) {
         if (ator.permissoes().contains(Permissao.DESCONTO_APROVAR)) {
+            return ator.usuarioId();
+        }
+        // Alçada da loja: desconto até o percentual configurado do subtotal dispensa o gerente; o operador responde por ele.
+        BigDecimal limite = configuracao.politica(lojaId).descontoLimitePercentual();
+        if (descontoTotal.multiply(new BigDecimal("100")).compareTo(limite.multiply(subtotal)) <= 0) {
             return ator.usuarioId();
         }
         if (aprovacao == null || aprovacao.email() == null || aprovacao.email().isBlank() || aprovacao.senha() == null) {
