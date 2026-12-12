@@ -65,3 +65,20 @@ jobs:
         run: docker compose logs
       - if: always()
         run: docker compose down -v
+
+  recuperacao:
+    name: Backup e restauração isolada (ensaio)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensaio de backup criptografado e restauração sem rede
+        shell: pwsh
+        env:
+          # Frase efêmera, só deste job (o banco e os dados são descartáveis).
+          BACKUP_PASSPHRASE: ci-ensaio-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          BOOTSTRAP_ADMIN_EMAIL: admin@mercadinho.local
+          BOOTSTRAP_ADMIN_SENHA: ci-senha-descartavel-${{ github.run_id }}
+        run: |
+          ./ops/ensaio-restauracao.ps1 -Ambiente 'CI (descartável)' -SemRegistro
+      - if: always()
+        run: docker compose --profile ops down -v
