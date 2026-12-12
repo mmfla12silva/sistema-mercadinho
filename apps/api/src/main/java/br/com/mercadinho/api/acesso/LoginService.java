@@ -1,0 +1,118 @@
+package br.com.mercadinho.api.acesso;
+
+import br.com.mercadinho.api.auditoria.AuditoriaService;
+import br.com.mercadinho.api.comum.NegocioException;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+/**
+ * Login inicial (sempre online). Falhas repetidas bloqueiam a conta por um tempo; não é
+ * transacional de propósito, para que contagem e auditoria de falhas sejam gravadas.
+ */
+@Service
+public class LoginService {
+
+    static final int MAX_FALHAS = 5;
+    static final int BLOQUEIO_MINUTOS = 15;
+
+    private final JdbcClient jdbc;
+    private final PasswordEncoder encoder;
+    private final SessaoService sessoes;
+    private final AuditoriaService auditoria;
+    private final String hashFalso;
+
+    public LoginService(JdbcClient jdbc, PasswordEncoder encoder, SessaoService sessoes, AuditoriaService auditoria) {
+        this.jdbc = jdbc;
+        this.encoder = encoder;
+        this.sessoes = sessoes;
+        this.auditoria = auditoria;
+        this.hashFalso = encoder.encode(UUID.randomUUID().toString());
+    }
+
+    public record Entrada(String token, java.time.OffsetDateTime expiraEm, UUID usuarioId, UUID lojaId) {
+    }
+
+    private record UsuarioLinha(UUID id, boolean ativo, String senhaHash, boolean bloqueado) {
+    }
+
+    public Entrada entrar(String email, String senha, UUID lojaSolicitada) {
+        UsuarioLinha u = jdbc.sql("""
+                select id, ativo, senha_hash, coalesce(bloqueado_ate > now(), false) as bloqueado
+                from usuario where lower(email) = lower(:email)
+                """)
+                .param("email", email.trim()).query(UsuarioLinha.class).optional().orElse(null);
+
+        if (u == null) {
+            encoder.matches(senha, hashFalso); // tempo semelhante ao de um usuário existente
+            auditoria.registrar(null, null, "LOGIN_FALHA", null, null, "credenciais inválidas");
+            throw credenciaisInvalidas();
+        }
+        if (u.bloqueado()) {
+            auditoria.registrar(null, u.id(), "LOGIN_BLOQUEADO", "USUARIO", u.id().toString(), "tentativa durante bloqueio");
+            throw credenciaisInvalidas();
+        }
+        if (!u.ativo() || !encoder.matches(senha, u.senhaHash())) {
+            registrarFalha(u.id());
+            throw credenciaisInvalidas();
+        }
+
+        List<UUID> lojas = jdbc.sql("""
+                select v.loja_id from vinculo_loja v join loja l on l.id = v.loja_id
+                where v.usuario_id = :u and v.ativo and l.ativa order by v.criado_em
+                """).param("u", u.id()).query(UUID.class).list();
+        UUID loja;
+        if (lojaSolicitada != null) {
+            if (!lojas.contains(lojaSolicitada)) {
+                auditoria.registrar(null, u.id(), "LOGIN_NEGADO", "USUARIO", u.id().toString(), "sem vínculo com a loja solicitada");
+                throw semAcesso();
+            }
+            loja = lojaSolicitada;
+        } else if (lojas.size() == 1) {
+            loja = lojas.get(0);
+        } else if (lojas.isEmpty()) {
+            auditoria.registrar(null, u.id(), "LOGIN_NEGADO", "USUARIO", u.id().toString(), "sem loja vinculada");
+            throw semAcesso();
+        } else {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "LOJA_OBRIGATORIA", "Informe a loja para entrar.");
+        }
+
+        jdbc.sql("update usuario set tentativas_falhas = 0, bloqueado_ate = null where id = :id")
+                .param("id", u.id()).update();
+        SessaoService.SessaoCriada criada = sessoes.criar(u.id(), loja);
+        auditoria.registrar(loja, u.id(), "LOGIN_SUCESSO", "USUARIO", u.id().toString(), null);
+        return new Entrada(criada.token(), criada.expiraEm(), u.id(), loja);
+    }
+
+    public void sair(SessaoUsuario sessao) {
+        sessoes.revogar(sessao.sessaoId());
+        auditoria.registrar(sessao.lojaId(), sessao.usuarioId(), "LOGOUT", "SESSAO", sessao.sessaoId().toString(), null);
+    }
+
+    private void registrarFalha(UUID usuarioId) {
+        Boolean bloqueou = jdbc.sql("""
+                update usuario set
+                    tentativas_falhas = case when tentativas_falhas + 1 >= :max then 0 else tentativas_falhas + 1 end,
+                    bloqueado_ate = case when tentativas_falhas + 1 >= :max
+                        then now() + (:min * interval '1 minute') else bloqueado_ate end
+                where id = :id
+                returning bloqueado_ate is not null and bloqueado_ate > now()
+                """)
+                .param("max", MAX_FALHAS).param("min", BLOQUEIO_MINUTOS).param("id", usuarioId)
+                .query(Boolean.class).single();
+        auditoria.registrar(null, usuarioId, Boolean.TRUE.equals(bloqueou) ? "LOGIN_BLOQUEIO_APLICADO" : "LOGIN_FALHA",
+                "USUARIO", usuarioId.toString(), "credenciais inválidas");
+    }
+
+    private static NegocioException credenciaisInvalidas() {
+        return new NegocioException(HttpStatus.UNAUTHORIZED, "CREDENCIAIS_INVALIDAS",
+                "Credenciais inválidas ou conta temporariamente bloqueada.");
+    }
+
+    private static NegocioException semAcesso() {
+        return new NegocioException(HttpStatus.FORBIDDEN, "ACESSO_NEGADO", "Usuário sem acesso à loja informada.");
+    }
+}

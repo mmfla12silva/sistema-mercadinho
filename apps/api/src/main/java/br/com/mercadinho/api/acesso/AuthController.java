@@ -1,0 +1,85 @@
+package br.com.mercadinho.api.acesso;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/auth")
+@Tag(name = "Autenticação")
+public class AuthController {
+
+    public record LoginRequisicao(
+            @NotBlank @Size(max = 254) String email,
+            @NotBlank @Size(max = 200) String senha,
+            UUID lojaId) {
+    }
+
+    public record UsuarioResumo(UUID id, String nome, String email) {
+    }
+
+    public record LojaResumo(UUID id, String nome) {
+    }
+
+    public record PerfilResumo(UUID id, String nome) {
+    }
+
+    public record SessaoResposta(UsuarioResumo usuario, LojaResumo loja, PerfilResumo perfil, List<String> permissoes) {
+    }
+
+    public record LoginResposta(String token, OffsetDateTime expiraEm, SessaoResposta sessao) {
+    }
+
+    private final LoginService login;
+    private final Acesso acesso;
+    private final JdbcClient jdbc;
+    private final SessaoService sessoes;
+
+    public AuthController(LoginService login, Acesso acesso, JdbcClient jdbc, SessaoService sessoes) {
+        this.sessoes = sessoes;
+        this.login = login;
+        this.acesso = acesso;
+        this.jdbc = jdbc;
+    }
+
+    @PostMapping("/login")
+    @Operation(summary = "Login inicial (exige API online); devolve o token Bearer da sessão")
+    public LoginResposta entrar(@Valid @RequestBody LoginRequisicao req) {
+        LoginService.Entrada e = login.entrar(req.email(), req.senha(), req.lojaId());
+        return new LoginResposta(e.token(), e.expiraEm(), descrever(sessoes.validar(e.token()).orElseThrow()));
+    }
+
+    @GetMapping("/sessao")
+    @Operation(summary = "Revalida a sessão (reconexão) e devolve usuário, loja, perfil e permissões atuais")
+    public SessaoResposta sessao() {
+        return descrever(acesso.sessaoAtual());
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Encerra a sessão atual")
+    public ResponseEntity<Void> sair() {
+        login.sair(acesso.sessaoAtual());
+        return ResponseEntity.noContent().build();
+    }
+
+    private SessaoResposta descrever(SessaoUsuario s) {
+        UsuarioResumo usuario = jdbc.sql("select id, nome, email from usuario where id = :id")
+                .param("id", s.usuarioId()).query(UsuarioResumo.class).single();
+        LojaResumo loja = jdbc.sql("select id, nome from loja where id = :id")
+                .param("id", s.lojaId()).query(LojaResumo.class).single();
+        List<String> permissoes = s.permissoes().stream().map(Enum::name).sorted().toList();
+        return new SessaoResposta(usuario, loja, new PerfilResumo(s.perfilId(), s.perfilNome()), permissoes);
+    }
+}

@@ -24,6 +24,7 @@ Java 17, Node.js 20 ou superior (testado com 22+) e Docker. Maven não é necess
 Banco e API com Docker (credenciais de desenvolvimento em `docker-compose.yml`; para mudar, copie `.env.example` para `.env`):
 
 ```powershell
+# antes: copie .env.example para .env e defina BOOTSTRAP_ADMIN_SENHA (primeiro administrador)
 docker compose up -d --build --wait
 ```
 
@@ -33,6 +34,25 @@ Verifique:
 - Documentação OpenAPI: <http://localhost:8080/swagger-ui.html> (JSON em `/v3/api-docs`)
 
 Para derrubar (o volume do banco é mantido): `docker compose down`.
+
+
+### Acesso por perfil e loja (AUTH-01)
+
+A API exige sessão em todas as rotas, exceto `/api/v1/saude`, `/api/v1/auth/login`, OpenAPI e `/actuator/health`. Cada rota valida na API a **loja da sessão** e a **permissão da ação**; menus e botões apenas refletem isso.
+
+- **Perfis iniciais por loja:** Administrador (protegido), Gerente, Operador de Caixa e Estoquista. Administradores criam e configuram outros perfis; ninguém concede permissão que não possui, e a loja sempre mantém ao menos um administrador.
+- **Sessão:** `POST /api/v1/auth/login` devolve um token Bearer opaco (só o hash fica no banco, validade `SESSAO_HORAS`, padrão 12). A cada requisição o servidor reconfere sessão, usuário, loja, vínculo e permissões atuais; alterar permissões ou revogar acesso vale na hora, e reconectar usa `GET /api/v1/auth/sessao`. Login, mudança de permissões e reconexão exigem a API online. Cinco senhas erradas bloqueiam a conta por 15 minutos.
+- **Auditoria:** login, falhas, revogações, mudanças de perfil e negativas de acesso ficam em `auditoria` (imutável no banco), consultável em `GET /api/v1/lojas/{lojaId}/auditoria`. Senhas e tokens nunca entram nela.
+- **Primeiro administrador:** em banco sem usuários, a API cria a loja e o administrador a partir de `BOOTSTRAP_ADMIN_EMAIL` e `BOOTSTRAP_ADMIN_SENHA` (10 a 72 caracteres) definidos no `.env`, que fica fora do Git. Para recomeçar do zero no ambiente local: `docker compose down -v`.
+
+Exemplo (PowerShell):
+
+```powershell
+$r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -ContentType 'application/json' -Body (@{ email = 'admin@mercadinho.local'; senha = '<sua senha do .env>' } | ConvertTo-Json)
+Invoke-RestMethod http://localhost:8080/api/v1/lojas/$($r.sessao.loja.id)/perfis -Headers @{ Authorization = "Bearer $($r.token)" }
+```
+
+As telas de login dos clientes ficam para uma próxima entrega; `packages/contracts` já traz `entrar`, `consultarSessao`, `sair` e `temPermissao`.
 
 ### API fora do Docker (desenvolvimento)
 
