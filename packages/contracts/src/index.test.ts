@@ -323,8 +323,8 @@ describe('clienteFiscal', () => {
       'http://api/api/v1/lojas/loja%201/vendas/v1/fiscal/cancelamento',
       'http://api/api/v1/lojas/loja%201/vendas/v1/fiscal',
     ]);
-    expect(chamadas[2].init?.body).toBe(JSON.stringify({ motivo: 'Venda cancelada' }));
-    expect((chamadas[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(chamadas[2]?.init?.body).toBe(JSON.stringify({ motivo: 'Venda cancelada' }));
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
   it('expõe o código de erro da API', async () => {
