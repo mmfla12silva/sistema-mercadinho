@@ -79,6 +79,8 @@ jobs:
           BOOTSTRAP_ADMIN_EMAIL: admin@mercadinho.local
           BOOTSTRAP_ADMIN_SENHA: ci-senha-descartavel-${{ github.run_id }}
         run: |
+          # A API sobe junto para aplicar as migrações Flyway: o ensaio precisa de um banco com esquema.
+          docker compose up -d --build --wait
           ./ops/ensaio-restauracao.ps1 -Ambiente 'CI (descartável)' -SemRegistro
       - if: always()
         run: docker compose --profile ops down -v
