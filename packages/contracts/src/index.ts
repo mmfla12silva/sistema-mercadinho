@@ -421,7 +421,7 @@ export function clienteEstoque(
 }
 
 export type StatusTurnoCaixa = 'ABERTO' | 'FECHADO';
-export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA' | 'VENDA';
+export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA' | 'VENDA' | 'DEVOLUCAO';
 export type StatusMovimentoCaixa = 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO';
 
 /** Turno de caixa. Saldo e totais consideram só movimentos confirmados. */
@@ -639,5 +639,144 @@ export function clienteVendas(
       const achadas = await this.vendas({ referenciaPagamento });
       return achadas[0] ?? null;
     },
+  };
+}
+
+/** Destino físico do item devolvido: REVENDA volta ao saldo de estoque; DESCARTE (avaria, validade) não volta. */
+export type DestinoDevolucao = 'REVENDA' | 'DESCARTE';
+
+export interface NovoItemDevolucao {
+  /** `id` do item da venda original (`ItemVendaRegistrado.id`). */
+  vendaItemId: string;
+  quantidade: number;
+  destino: DestinoDevolucao;
+}
+
+/** Restituição por meio. Em cartão ou Pix, informe a referência do estorno já confirmado (única por loja e meio). */
+export interface NovaRestituicao {
+  meio: MeioPagamento;
+  valor: number;
+  referenciaExterna?: string;
+}
+
+export interface NovaDevolucao {
+  /** Gere uma vez por operação e reutilize no reenvio, inclusive depois de timeout ou queda de rede. */
+  chaveOperacao: string;
+  /** Turno aberto do aprovador: a restituição em dinheiro sai do numerário dele. */
+  turnoId: string;
+  motivo: string;
+  itens: NovoItemDevolucao[];
+  /** Deve somar exatamente o valor devolvido (consulte `elegibilidadeDevolucao`). */
+  restituicoes: NovaRestituicao[];
+}
+
+export interface NovoCancelamento {
+  chaveOperacao: string;
+  turnoId: string;
+  motivo: string;
+  /** Vale para todos os itens; padrão REVENDA. */
+  destino?: DestinoDevolucao;
+  restituicoes: NovaRestituicao[];
+}
+
+export interface ItemDevolvido {
+  id: string;
+  vendaItemId: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  quantidade: number;
+  valor: number;
+  destino: DestinoDevolucao;
+}
+
+export interface RestituicaoRegistrada {
+  id: string;
+  meio: MeioPagamento;
+  valor: number;
+  referenciaExterna: string | null;
+}
+
+/** Evento que referencia a venda original (imutável): cancelamento ou devolução parcial/total. */
+export interface DevolucaoRegistrada {
+  id: string;
+  vendaId: string;
+  /** Sequência por venda. */
+  numero: number;
+  tipo: 'CANCELAMENTO' | 'DEVOLUCAO';
+  turnoId: string;
+  operadorId: string;
+  motivo: string;
+  valorTotal: number;
+  criadoEm: string;
+  itens: ItemDevolvido[];
+  restituicoes: RestituicaoRegistrada[];
+}
+
+export interface ElegibilidadeItem {
+  vendaItemId: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  quantidade: number;
+  quantidadeDevolvida: number;
+  quantidadeElegivel: number;
+  total: number;
+  valorDevolvido: number;
+  valorElegivel: number;
+}
+
+export interface ElegibilidadeMeio {
+  meio: MeioPagamento;
+  pago: number;
+  restituido: number;
+  elegivel: number;
+}
+
+export interface ElegibilidadeDevolucao {
+  vendaId: string;
+  numero: number;
+  situacao: 'CONCLUIDA' | 'DEVOLVIDA_PARCIAL' | 'DEVOLVIDA' | 'CANCELADA';
+  itens: ElegibilidadeItem[];
+  meios: ElegibilidadeMeio[];
+}
+
+/**
+ * Cliente HTTP de cancelamento e devolução. Registrar exige ESTORNO_APROVAR (Gerente e Administrador) e ser o
+ * operador do turno informado. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve o evento original
+ * sem repetir estoque, caixa ou restituição. Erros: DEVOLUCAO_ACIMA_DO_ELEGIVEL, RESTITUICAO_DIVERGENTE,
+ * RESTITUICAO_ACIMA_DO_PAGO, SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, VENDA_JA_TEM_DEVOLUCAO,
+ * REFERENCIA_RESTITUICAO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA.
+ */
+export function clienteDevolucoes(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = (vendaId: string) =>
+    `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/vendas/${encodeURIComponent(vendaId)}`;
+  const chamar = async <T>(vendaId: string, caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz(vendaId)}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    devolver: (vendaId: string, devolucao: NovaDevolucao) =>
+      chamar<DevolucaoRegistrada>(vendaId, '/devolucoes', 'POST', devolucao),
+    cancelar: (vendaId: string, cancelamento: NovoCancelamento) =>
+      chamar<DevolucaoRegistrada>(vendaId, '/cancelamento', 'POST', cancelamento),
+    devolucoes: (vendaId: string) => chamar<DevolucaoRegistrada[]>(vendaId, '/devolucoes'),
+    /** O que ainda pode ser devolvido por item e por meio, e a situação derivada da venda. */
+    elegibilidadeDevolucao: (vendaId: string) =>
+      chamar<ElegibilidadeDevolucao>(vendaId, '/elegibilidade-devolucao'),
   };
 }
