@@ -4,7 +4,23 @@
     "slug": "mercadinho",
     "version": "0.1.0",
     "orientation": "portrait",
-    "android": { "package": "br.com.mercadinho.mobile" },
-    "ios": { "bundleIdentifier": "br.com.mercadinho.mobile" }
+    "android": {
+      "package": "br.com.mercadinho.mobile",
+      "permissions": [
+        "CAMERA"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "br.com.mercadinho.mobile"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Usamos a câmera para ler códigos de barras dos produtos."
+        }
+      ],
+      "expo-secure-store"
+    ]
   }
 }

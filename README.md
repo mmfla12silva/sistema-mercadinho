@@ -158,6 +158,19 @@ Tela de venda no Web (`apps/web/src/pdv`), reaproveitada pelo Desktop. Usa só `
 - **Valores:** centavos e milésimos inteiros, sem ponto flutuante; a linha arredonda meio centavo para cima (regra para pesáveis ainda a validar em CAT-02, #27). Quantidade inteira para `UN`, `CX` e `PCT`, até 3 casas nas demais.
 - **Pendências:** Fiado aparece indisponível até CLI-01 (#34) e a decisão da loja; rascunho do carrinho offline (por operador e loja), Mobile, descontos e promoções ficam fora desta entrega. **A demonstração com leitor real (critério de aceite) ainda precisa ser feita na loja.**
 
+### App de estoque React Native (MOB-01)
+
+App Expo em `apps/mobile` (Android prioritário no piloto). Perfil e loja vêm da API; o app só reflete as permissões: **Contagem** exige `CONTAGEM_REGISTRAR`, **Recebimento** exige `ESTOQUE_MOVIMENTAR`, e a busca de produto aceita qualquer um dos dois.
+
+- **Login e sessão:** e-mail e senha (e código da loja só para quem tem mais de uma) em `POST /auth/login`. O primeiro acesso exige a API. O token fica no cofre do sistema (`expo-secure-store`). Ao abrir o app a sessão é revalidada em `GET /auth/sessao`: sem rede segue com a sessão já verificada (modo offline); 401 ou vencimento pedem novo login. A fila só envia depois de revalidar. Sair apaga o token e avisa se há pendências. Login provisório até AUTH-02 (#44), que entrega as telas compartilhadas.
+- **Busca:** câmera (EAN-13/8, UPC, Code 128/39) ou digitação por código de barras, SKU ou nome. Com rede, a API responde (`/produtos/codigo/{codigo}` e depois `?q=`); sem rede, usa o catálogo salvo no aparelho e mostra a data dele.
+- **Contagem e recebimento:** a operação é gravada primeiro na fila do aparelho com uma `chaveOperacao` gerada uma vez, e então enviada a `POST /estoque/ajustes` ou `POST /estoque/recebimentos`. O retorno da API (divergência calculada, recebimento confirmado) aparece na tela e no histórico. Contagem não altera o saldo: a divergência segue para aprovação (EST-02).
+- **Offline:** catálogo e fila ficam em `AsyncStorage` sob chaves `loja + usuário`, então outro usuário ou loja no mesmo aparelho não vê nem envia as pendências. A fila sobrevive à reinicialização (operação interrompida no envio volta a pendente e reenvia com a mesma chave, sem duplicar). Sincroniza ao abrir, ao voltar ao primeiro plano, a cada 30 s e no botão. Rede e 5xx mantêm pendente; 401 pausa e pede login; 403 vira *Sem permissão*, 409 `CHAVE_OPERACAO_REUTILIZADA` vira *Conflito* e demais 4xx *Rejeitada*, todos visíveis com a mensagem da API, sem sobrescrever nada (reenfileirar ou descartar é decisão do usuário). A tela mostra pendentes, problemas e a última sincronização.
+- **Layout:** uma coluna no celular; a partir de 768 dp (tablet) operação e fila lado a lado.
+- **Pendências:** o protocolo de sincronização bidirecional e incremental é de #16 (PWA-01); aqui o catálogo é baixado por inteiro e a fila usa os contratos atuais. **A validação em dispositivo real (câmera, modo avião, reinício com contagem na fila, celular e tablet) ainda precisa ser feita.** Sem recebimento em lote, lote e validade, nem aprovação de ajustes no app.
+
+Testes automatizados da lógica (fila, catálogo, sessão, quantidade) rodam com `npm test -w @mercadinho/mobile`.
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:
