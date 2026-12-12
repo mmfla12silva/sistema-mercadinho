@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -25,7 +26,8 @@ import org.springframework.transaction.annotation.Transactional;
  * do sistema naquele instante), e não o valor contado como saldo final. Assim, vendas e recebimentos
  * lançados entre a contagem e a aprovação são preservados. A atualização trava a linha do saldo, a mesma
  * que qualquer lançamento de estoque atualiza, e a decisão trava o pedido: duas aprovações simultâneas do
- * mesmo ajuste geram um único movimento.
+ * mesmo ajuste geram um único movimento. O saldo pode ficar negativo (política do piloto, a mesma da venda);
+ * com `mercadinho.estoque.permitir-saldo-negativo=false`, a aprovação que o negativaria é recusada.
  */
 @Service
 public class AjusteEstoqueService {
@@ -71,8 +73,11 @@ public class AjusteEstoqueService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
+    private final boolean permitirSaldoNegativo;
 
-    public AjusteEstoqueService(JdbcClient jdbc, AuditoriaService auditoria) {
+    public AjusteEstoqueService(JdbcClient jdbc, AuditoriaService auditoria,
+                                @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
+        this.permitirSaldoNegativo = permitirSaldoNegativo;
         this.jdbc = jdbc;
         this.auditoria = auditoria;
     }
@@ -175,8 +180,8 @@ public class AjusteEstoqueService {
         BigDecimal antes = jdbc.sql("select quantidade from estoque_saldo where produto_id = :p and loja_id = :l for update")
                 .param("p", a.produtoId()).param("l", lojaId).query(BigDecimal.class).single();
         BigDecimal depois = antes.add(a.variacao());
-        if (depois.signum() < 0) {
-            // Política de saldo negativo ainda pendente de decisão da loja: por ora o saldo nunca fica negativo.
+        if (depois.signum() < 0 && !permitirSaldoNegativo) {
+            // Saldo negativo é permitido por padrão (política do piloto, a mesma da venda); desligado, o ajuste é barrado.
             throw new NegocioException(HttpStatus.CONFLICT, "SALDO_INSUFICIENTE",
                     "O ajuste deixaria o saldo negativo (saldo atual " + antes.toPlainString() + ", variação "
                             + a.variacao().toPlainString() + "). Rejeite e refaça a contagem.");

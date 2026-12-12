@@ -421,7 +421,7 @@ export function clienteEstoque(
 }
 
 export type StatusTurnoCaixa = 'ABERTO' | 'FECHADO';
-export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA';
+export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA' | 'VENDA';
 export type StatusMovimentoCaixa = 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO';
 
 /** Turno de caixa. Saldo e totais consideram só movimentos confirmados. */
@@ -524,5 +524,120 @@ export function clienteCaixa(
       chamar<MovimentoCaixa>(`/movimentos/${id(movimentoId)}/autorizar`, 'POST'),
     rejeitarSangria: (movimentoId: string, motivo: string) =>
       chamar<MovimentoCaixa>(`/movimentos/${id(movimentoId)}/rejeitar`, 'POST', { motivo }),
+  };
+}
+
+export type MeioPagamento = 'DINHEIRO' | 'CARTAO_DEBITO' | 'CARTAO_CREDITO' | 'PIX';
+
+export interface NovoItemVenda {
+  produtoId: string;
+  quantidade: number;
+  /** Desconto do item em R$. Exige DESCONTO_APROVAR do operador ou `aprovacaoDesconto` na venda. */
+  desconto?: number;
+  /** Preço que o PDV exibiu; se o catálogo mudou, a API recusa com `PRECO_ALTERADO`. */
+  precoEsperado?: number;
+}
+
+export interface NovoPagamentoVenda {
+  meio: MeioPagamento;
+  /** Em dinheiro, o que o cliente entregou (a API calcula o troco). Em cartão ou Pix, o valor já confirmado. */
+  valor: number;
+  /** Obrigatória em cartão e Pix (NSU, autorização, txid); única por loja e meio. Proibida em dinheiro. */
+  referenciaExterna?: string;
+}
+
+/** Credenciais do gerente ou supervisor presente que aprova o desconto de um operador sem essa permissão. Não guarde. */
+export interface AprovacaoDescontoVenda {
+  email: string;
+  senha: string;
+}
+
+export interface NovaVenda {
+  /** Gere uma vez por venda e reutilize no reenvio, inclusive depois de timeout ou queda de rede. */
+  chaveOperacao: string;
+  turnoId: string;
+  itens: NovoItemVenda[];
+  pagamentos: NovoPagamentoVenda[];
+  /** Obrigatória se houver desconto e o operador não puder aprová-lo; a API valida e audita o aprovador. */
+  aprovacaoDesconto?: AprovacaoDescontoVenda;
+}
+
+export interface ItemVendaRegistrado {
+  id: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  quantidade: number;
+  precoUnitario: number;
+  desconto: number;
+  total: number;
+}
+
+export interface PagamentoVendaRegistrado {
+  id: string;
+  meio: MeioPagamento;
+  valor: number;
+  referenciaExterna: string | null;
+}
+
+/** Venda concluída: preços e descrições são os da hora da venda. `numero` identifica o comprovante da loja. */
+export interface VendaRegistrada {
+  id: string;
+  numero: number;
+  turnoId: string;
+  operadorId: string;
+  status: 'CONCLUIDA';
+  subtotal: number;
+  descontoTotal: number;
+  /** Quem aprovou o desconto (o operador ou o gerente presente); nulo sem desconto. */
+  descontoAprovadorId: string | null;
+  total: number;
+  totalPago: number;
+  troco: number;
+  criadoEm: string;
+  itens: ItemVendaRegistrado[];
+  pagamentos: PagamentoVendaRegistrado[];
+}
+
+/** Cliente HTTP das vendas. A API valida loja, permissão, turno, preço e estoque; os métodos só repassam o token. */
+export function clienteVendas(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/vendas`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    /**
+     * Finaliza a venda numa transação. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve a venda
+     * original sem nova cobrança, baixa de estoque ou comprovante. Erros: ESTOQUE_INSUFICIENTE, PRECO_ALTERADO,
+     * TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA.
+     */
+    finalizar: (venda: NovaVenda) => chamar<VendaRegistrada>('', 'POST', venda),
+    venda: (vendaId: string) => chamar<VendaRegistrada>(`/${encodeURIComponent(vendaId)}`),
+    vendas(filtro: { turnoId?: string; referenciaPagamento?: string } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.turnoId) p.set('turnoId', filtro.turnoId);
+      if (filtro.referenciaPagamento) p.set('referenciaPagamento', filtro.referenciaPagamento);
+      return chamar<VendaRegistrada[]>(p.size > 0 ? `?${p.toString()}` : '');
+    },
+    /** Após timeout de cartão ou Pix: a venda da transação, ou `null` se nada foi registrado (siga para a conciliação). */
+    async localizarPorReferencia(referenciaPagamento: string) {
+      const achadas = await this.vendas({ referenciaPagamento });
+      return achadas[0] ?? null;
+    },
   };
 }

@@ -1,0 +1,493 @@
+package br.com.mercadinho.api.venda;
+
+import br.com.mercadinho.api.acesso.LoginService;
+import br.com.mercadinho.api.acesso.Permissao;
+import br.com.mercadinho.api.acesso.SessaoUsuario;
+import br.com.mercadinho.api.auditoria.AuditoriaService;
+import br.com.mercadinho.api.caixa.CaixaService;
+import br.com.mercadinho.api.catalogo.Unidade;
+import br.com.mercadinho.api.comum.NegocioException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Finalização da venda do PDV. Numa única transação a API grava a venda, os itens (com preço, descrição e unidade
+ * da hora da venda), os pagamentos, o troco, a baixa de estoque (um movimento VENDA por item), o dinheiro líquido
+ * no numerário do turno e a auditoria; qualquer falha desfaz tudo.
+ *
+ * <p><b>Reenvio:</b> a {@code chaveOperacao} é gerada pelo cliente uma vez por venda. Repetir a mesma chave com o
+ * mesmo conteúdo devolve a venda original, sem nova cobrança, baixa de estoque ou comprovante; com outro conteúdo,
+ * é recusado. Pagamentos em cartão ou Pix carregam a referência da transação externa, única por loja e meio:
+ * após um timeout, a venda é localizada por ela e nunca se cria uma segunda.
+ *
+ * <p><b>Última unidade:</b> a baixa é uma atualização condicional do saldo no banco, então vendas simultâneas do
+ * mesmo produto são serializadas pela linha do saldo. A política aprovada para o piloto permite saldo negativo; com
+ * `mercadinho.estoque.permitir-saldo-negativo=false` só vence quem encontra saldo suficiente.
+ */
+@Service
+public class VendaService {
+
+    public enum Meio { DINHEIRO, CARTAO_DEBITO, CARTAO_CREDITO, PIX }
+
+    /** Credenciais do gerente ou supervisor presente que aprova o desconto; usadas só na validação, nunca gravadas. */
+    public record AprovacaoDesconto(String email, String senha) {
+        @Override
+        public String toString() {
+            return "AprovacaoDesconto[***]";
+        }
+    }
+
+    public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
+    }
+
+    public record PagamentoVenda(Meio meio, BigDecimal valor, String referenciaExterna) {
+    }
+
+    public record ItemRegistrado(UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
+                                 BigDecimal quantidade, BigDecimal precoUnitario, BigDecimal desconto,
+                                 BigDecimal total) {
+    }
+
+    public record PagamentoRegistrado(UUID id, Meio meio, BigDecimal valor, String referenciaExterna) {
+    }
+
+    public record Venda(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
+                        BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
+                        OffsetDateTime criadoEm, List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos) {
+    }
+
+    /** `repetido` é verdadeiro quando a chave já tinha uma venda concluída (reenvio): nada novo foi gravado. */
+    public record ResultadoVenda(Venda venda, boolean repetido) {
+    }
+
+    private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
+                              BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
+                              OffsetDateTime criadoEm, String impressao) {
+    }
+
+    private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal precoAtual,
+                                boolean ativo) {
+    }
+
+    private record RefLinha(UUID vendaId, long numero) {
+    }
+
+    static final int MAX_ITENS = 200;
+    static final int MAX_PAGAMENTOS = 10;
+    private static final BigDecimal MAX_QUANTIDADE = new BigDecimal("99999999999.999");
+    private static final BigDecimal MAX_VALOR = new BigDecimal("9999999999.99");
+    private static final int LIMITE_PADRAO = 50;
+    private static final int LIMITE_MAXIMO = 200;
+
+    private static final String SELECT_VENDA = """
+            select id, numero, turno_id, operador_id, status, subtotal, desconto_total, desconto_aprovador_id, total, total_pago, troco,
+                   criado_em, impressao
+            from venda
+            """;
+
+    private final JdbcClient jdbc;
+    private final AuditoriaService auditoria;
+    private final CaixaService caixa;
+    private final LoginService login;
+    private final boolean permitirSaldoNegativo;
+
+    public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
+                        @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
+        this.jdbc = jdbc;
+        this.auditoria = auditoria;
+        this.caixa = caixa;
+        this.login = login;
+        this.permitirSaldoNegativo = permitirSaldoNegativo;
+    }
+
+    public boolean permitirSaldoNegativo() {
+        return permitirSaldoNegativo;
+    }
+
+    // ---------- finalização ----------
+
+    @Transactional
+    public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
+                                    List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao) {
+        UUID lojaId = ator.lojaId();
+        String chaveNorm = chave == null ? "" : chave.trim();
+        if (chaveNorm.isEmpty() || chaveNorm.length() > 80) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CHAVE_OPERACAO_INVALIDA",
+                    "Informe a chave da operação (até 80 caracteres), gerada uma vez por venda.");
+        }
+        if (turnoId == null) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "TURNO_INVALIDO", "Informe o turno de caixa da venda.");
+        }
+        if (pedidos == null || pedidos.isEmpty() || pedidos.size() > MAX_ITENS) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "ITENS_INVALIDOS", "Informe de 1 a " + MAX_ITENS + " itens.");
+        }
+        if (pagamentosPedidos == null || pagamentosPedidos.isEmpty() || pagamentosPedidos.size() > MAX_PAGAMENTOS) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTOS_INVALIDOS",
+                    "Informe de 1 a " + MAX_PAGAMENTOS + " pagamentos.");
+        }
+        List<ItemVenda> itens = pedidos.stream().map(VendaService::normalizar).toList();
+        List<PagamentoVenda> pagamentos = pagamentosPedidos.stream().map(VendaService::normalizar).toList();
+        boolean comDesconto = itens.stream().anyMatch(i -> i.desconto().signum() > 0);
+        String impressao = impressao(turnoId, itens, pagamentos);
+
+        // Reenvio comum (inclusive depois de timeout): devolve a venda original sem tocar em mais nada.
+        VendaLinha existente = porChave(lojaId, chaveNorm);
+        if (existente != null) {
+            return reenvio(lojaId, existente, impressao);
+        }
+
+        // O turno é travado antes de qualquer lançamento: vendas e movimentos do mesmo turno são serializados.
+        caixa.travarTurnoParaVenda(ator, turnoId);
+        existente = porChave(lojaId, chaveNorm); // outra requisição com a mesma chave pode ter concluído enquanto esperávamos
+        if (existente != null) {
+            return reenvio(lojaId, existente, impressao);
+        }
+        conferirReferencias(lojaId, pagamentos);
+        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao) : null;
+
+        // Preços e dados do catálogo no momento da venda; ficam copiados nos itens.
+        Map<UUID, ProdutoLinha> produtos = new LinkedHashMap<>();
+        for (ItemVenda i : itens) {
+            produtos.computeIfAbsent(i.produtoId(), id -> jdbc.sql("""
+                    select id, sku, descricao, unidade, preco_atual, ativo from produto where id = :id and loja_id = :l
+                    """).param("id", id).param("l", lojaId).query(ProdutoLinha.class).optional()
+                    .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",
+                            "Produto do item não encontrado nesta loja.")));
+        }
+        BigDecimal subtotal = BigDecimal.ZERO;
+        BigDecimal descontoTotal = BigDecimal.ZERO;
+        List<ItemRegistrado> linhas = new ArrayList<>();
+        for (ItemVenda i : itens) {
+            ProdutoLinha p = produtos.get(i.produtoId());
+            if (!p.ativo()) {
+                throw new NegocioException(HttpStatus.CONFLICT, "PRODUTO_INATIVO",
+                        "O produto " + p.sku() + " está inativo e não pode ser vendido.");
+            }
+            if (p.unidade().inteira() && i.quantidade().stripTrailingZeros().scale() > 0) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
+                        "Produtos em " + p.unidade() + " aceitam apenas quantidade inteira.");
+            }
+            if (i.precoEsperado() != null && i.precoEsperado().compareTo(p.precoAtual()) != 0) {
+                throw new NegocioException(HttpStatus.CONFLICT, "PRECO_ALTERADO", "O preço de " + p.sku() + " mudou para "
+                        + p.precoAtual().toPlainString() + ". Atualize o carrinho e confirme de novo.");
+            }
+            BigDecimal bruto = i.quantidade().multiply(p.precoAtual()).setScale(2, RoundingMode.HALF_UP);
+            if (i.desconto().compareTo(bruto) > 0) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCONTO_INVALIDO",
+                        "O desconto de " + p.sku() + " não pode passar do valor do item (" + bruto.toPlainString() + ").");
+            }
+            subtotal = subtotal.add(bruto);
+            descontoTotal = descontoTotal.add(i.desconto());
+            linhas.add(new ItemRegistrado(UUID.randomUUID(), p.id(), p.sku(), p.descricao(), p.unidade(), i.quantidade(),
+                    p.precoAtual(), i.desconto(), bruto.subtract(i.desconto())));
+        }
+        BigDecimal total = subtotal.subtract(descontoTotal);
+        if (total.signum() <= 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "TOTAL_INVALIDO", "O total da venda deve ser maior que zero.");
+        }
+
+        // Pagamento: cartão e Pix já vêm confirmados e somam no máximo o total; o dinheiro completa o resto e gera troco.
+        BigDecimal naoDinheiro = BigDecimal.ZERO;
+        BigDecimal dinheiroRecebido = BigDecimal.ZERO;
+        for (PagamentoVenda pg : pagamentos) {
+            if (pg.meio() == Meio.DINHEIRO) {
+                dinheiroRecebido = dinheiroRecebido.add(pg.valor());
+            } else {
+                naoDinheiro = naoDinheiro.add(pg.valor());
+            }
+        }
+        if (naoDinheiro.compareTo(total) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTO_EXCEDE_TOTAL",
+                    "Cartão e Pix somam " + naoDinheiro.toPlainString() + ", acima do total de " + total.toPlainString()
+                            + ". Só o dinheiro admite troco.");
+        }
+        BigDecimal dinheiroDevido = total.subtract(naoDinheiro);
+        if (dinheiroRecebido.compareTo(dinheiroDevido) < 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTO_INSUFICIENTE", "Os pagamentos somam "
+                    + naoDinheiro.add(dinheiroRecebido).toPlainString() + ", abaixo do total de " + total.toPlainString() + ".");
+        }
+        BigDecimal troco = dinheiroRecebido.subtract(dinheiroDevido);
+        if (dinheiroDevido.signum() == 0 && dinheiroRecebido.signum() > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "DINHEIRO_EXCEDENTE",
+                    "O dinheiro informado não é necessário: o total já está coberto pelos demais pagamentos.");
+        }
+        BigDecimal totalPago = total.add(troco);
+
+        UUID vendaId = UUID.randomUUID();
+        UUID movimentoId = dinheiroDevido.signum() > 0 ? UUID.randomUUID() : null;
+        long numero = proximoNumero(lojaId);
+        int criado = jdbc.sql("""
+                insert into venda (id, loja_id, numero, chave_operacao, impressao, turno_id, operador_id, subtotal,
+                                   desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id)
+                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov)
+                on conflict (loja_id, chave_operacao) do nothing
+                """)
+                .param("id", vendaId).param("l", lojaId).param("n", numero).param("chave", chaveNorm).param("imp", impressao)
+                .param("t", turnoId).param("op", ator.usuarioId()).param("sub", subtotal).param("desc", descontoTotal)
+                .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
+                .param("aprov", aprovadorId).update();
+        if (criado == 0) {
+            return reenvio(lojaId, porChave(lojaId, chaveNorm), impressao);
+        }
+
+        for (ItemRegistrado i : linhas) {
+            jdbc.sql("""
+                    insert into venda_item (id, loja_id, venda_id, produto_id, sku, descricao, unidade, quantidade,
+                                            preco_unitario, desconto, total)
+                    values (:id, :l, :v, :p, :sku, :desc, :un, :q, :preco, :dsc, :tot)
+                    """)
+                    .param("id", i.id()).param("l", lojaId).param("v", vendaId).param("p", i.produtoId())
+                    .param("sku", i.sku()).param("desc", i.descricao()).param("un", i.unidade().name())
+                    .param("q", i.quantidade()).param("preco", i.precoUnitario()).param("dsc", i.desconto())
+                    .param("tot", i.total()).update();
+        }
+        baixarEstoque(ator, lojaId, produtos, linhas);
+        if (movimentoId != null) {
+            caixa.lancarVenda(lojaId, ator.usuarioId(), turnoId, movimentoId, vendaId, numero, dinheiroDevido);
+        }
+        for (PagamentoVenda pg : pagamentos) {
+            try {
+                jdbc.sql("""
+                        insert into venda_pagamento (id, loja_id, venda_id, meio, valor, referencia_externa)
+                        values (:id, :l, :v, :meio, :valor, :ref)
+                        """)
+                        .param("id", UUID.randomUUID()).param("l", lojaId).param("v", vendaId).param("meio", pg.meio().name())
+                        .param("valor", pg.valor()).param("ref", pg.referenciaExterna()).update();
+            } catch (DuplicateKeyException e) {
+                throw new NegocioException(HttpStatus.CONFLICT, "REFERENCIA_PAGAMENTO_JA_REGISTRADA",
+                        "Esta transação de pagamento já está registrada em uma venda desta loja.");
+            }
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "VENDA_CONCLUIDA", "VENDA", vendaId.toString(),
+                "numero=" + numero + " turno=" + turnoId + " itens=" + linhas.size() + " total=" + total.toPlainString()
+                        + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString()
+                        + (aprovadorId == null ? "" : " aprovador=" + aprovadorId));
+        if (aprovadorId != null) {
+            auditoria.registrar(lojaId, aprovadorId, "DESCONTO_APROVADO", "VENDA", vendaId.toString(),
+                    "desconto=" + descontoTotal.toPlainString() + " operador=" + ator.usuarioId());
+        }
+        return new ResultadoVenda(obter(lojaId, vendaId), false);
+    }
+
+    /**
+     * Quem aprova o desconto: o próprio operador, se o perfil permitir; senão o gerente ou supervisor presente,
+     * que informa as próprias credenciais (validadas na API, com bloqueio por falhas e auditoria).
+     */
+    private UUID aprovadorDoDesconto(SessaoUsuario ator, AprovacaoDesconto aprovacao) {
+        if (ator.permissoes().contains(Permissao.DESCONTO_APROVAR)) {
+            return ator.usuarioId();
+        }
+        if (aprovacao == null || aprovacao.email() == null || aprovacao.email().isBlank() || aprovacao.senha() == null) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "DESCONTO_NAO_AUTORIZADO",
+                    "Desconto exige a aprovação de um gerente ou supervisor (e-mail e senha dele).");
+        }
+        return login.aprovar(ator.lojaId(), aprovacao.email(), aprovacao.senha(), Permissao.DESCONTO_APROVAR);
+    }
+
+    /**
+     * Baixa o estoque por produto em ordem fixa (evita impasse entre vendas). A atualização é condicional: sob
+     * concorrência, a linha do saldo é travada e a segunda venda reavalia o saldo já descontado pela primeira.
+     */
+    private void baixarEstoque(SessaoUsuario ator, UUID lojaId, Map<UUID, ProdutoLinha> produtos, List<ItemRegistrado> linhas) {
+        Map<UUID, BigDecimal> totais = new TreeMap<>();
+        linhas.forEach(i -> totais.merge(i.produtoId(), i.quantidade(), BigDecimal::add));
+        totais.forEach((produtoId, qtd) -> {
+            int baixou = permitirSaldoNegativo
+                    ? jdbc.sql("""
+                            insert into estoque_saldo (produto_id, loja_id, quantidade) values (:p, :l, :neg)
+                            on conflict (produto_id) do update
+                                set quantidade = estoque_saldo.quantidade - :q, atualizado_em = now()
+                            """).param("p", produtoId).param("l", lojaId).param("q", qtd).param("neg", qtd.negate()).update()
+                    : jdbc.sql("""
+                            update estoque_saldo set quantidade = quantidade - :q, atualizado_em = now()
+                            where produto_id = :p and loja_id = :l and quantidade >= :q
+                            """).param("p", produtoId).param("l", lojaId).param("q", qtd).update();
+            if (baixou == 0) {
+                BigDecimal disponivel = jdbc.sql("select coalesce((select quantidade from estoque_saldo where produto_id = :p), 0)")
+                        .param("p", produtoId).query(BigDecimal.class).single();
+                throw new NegocioException(HttpStatus.CONFLICT, "ESTOQUE_INSUFICIENTE", "Estoque insuficiente de "
+                        + produtos.get(produtoId).sku() + ": disponível " + disponivel.stripTrailingZeros().toPlainString()
+                        + ", pedido " + qtd.stripTrailingZeros().toPlainString() + ".");
+            }
+        });
+        for (ItemRegistrado i : linhas) {
+            jdbc.sql("""
+                    insert into estoque_movimento (id, loja_id, produto_id, tipo, quantidade, origem_tipo, origem_id, operador_id)
+                    values (:id, :l, :p, 'VENDA', :q, 'VENDA_ITEM', :o, :op)
+                    """)
+                    .param("id", UUID.randomUUID()).param("l", lojaId).param("p", i.produtoId())
+                    .param("q", i.quantidade().negate()).param("o", i.id()).param("op", ator.usuarioId()).update();
+        }
+    }
+
+    /** Numeração sequencial do comprovante por loja, na mesma transação da venda (sem buracos se ela falhar). */
+    private long proximoNumero(UUID lojaId) {
+        return jdbc.sql("""
+                insert into venda_contador (loja_id, ultimo) values (:l, 1)
+                on conflict (loja_id) do update set ultimo = venda_contador.ultimo + 1
+                returning ultimo
+                """).param("l", lojaId).query(Long.class).single();
+    }
+
+    /** Referência de cartão ou Pix já registrada em outra venda: informa qual, para retomar sem cobrar de novo. */
+    private void conferirReferencias(UUID lojaId, List<PagamentoVenda> pagamentos) {
+        for (PagamentoVenda pg : pagamentos) {
+            if (pg.referenciaExterna() == null) {
+                continue;
+            }
+            RefLinha ref = jdbc.sql("""
+                    select v.id as venda_id, v.numero from venda_pagamento p join venda v on v.id = p.venda_id
+                    where p.loja_id = :l and p.meio = :m and lower(p.referencia_externa) = lower(:r)
+                    """).param("l", lojaId).param("m", pg.meio().name()).param("r", pg.referenciaExterna())
+                    .query(RefLinha.class).optional().orElse(null);
+            if (ref != null) {
+                throw new NegocioException(HttpStatus.CONFLICT, "REFERENCIA_PAGAMENTO_JA_REGISTRADA",
+                        "A transação " + pg.referenciaExterna() + " já pertence à venda " + ref.numero() + " (id "
+                                + ref.vendaId() + "). Consulte a venda em vez de registrar de novo.");
+            }
+        }
+    }
+
+    /** A chave já existe: mesmo conteúdo devolve o original; conteúdo diferente é conflito de uso da chave. */
+    private ResultadoVenda reenvio(UUID lojaId, VendaLinha existente, String impressao) {
+        if (!existente.impressao().equals(impressao)) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CHAVE_OPERACAO_REUTILIZADA",
+                    "Esta chave de operação já foi usada com outro conteúdo.");
+        }
+        return new ResultadoVenda(obter(lojaId, existente.id()), true);
+    }
+
+    private VendaLinha porChave(UUID lojaId, String chave) {
+        return jdbc.sql(SELECT_VENDA + " where loja_id = :l and chave_operacao = :c")
+                .param("l", lojaId).param("c", chave).query(VendaLinha.class).optional().orElse(null);
+    }
+
+    // ---------- consulta ----------
+
+    @Transactional(readOnly = true)
+    public Venda obter(UUID lojaId, UUID id) {
+        VendaLinha l = jdbc.sql(SELECT_VENDA + " where id = :id and loja_id = :l")
+                .param("id", id).param("l", lojaId).query(VendaLinha.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "VENDA_NAO_ENCONTRADA", "Venda não encontrada."));
+        return montar(lojaId, l);
+    }
+
+    /**
+     * Lista vendas da loja, da mais recente à mais antiga. Com `referenciaPagamento`, localiza a venda pela
+     * transação externa (NSU, autorização, txid) após um retorno incerto; lista vazia indica que nada foi
+     * registrado e o caso segue para a conciliação (FIN-02, #29).
+     */
+    @Transactional(readOnly = true)
+    public List<Venda> listar(UUID lojaId, UUID turnoId, String referenciaPagamento, int limite, int deslocamento) {
+        String ref = referenciaPagamento == null || referenciaPagamento.isBlank() ? null : referenciaPagamento.trim();
+        return jdbc.sql(SELECT_VENDA + """
+                 where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
+                   and (cast(:r as varchar) is null or exists (select 1 from venda_pagamento p
+                        where p.venda_id = venda.id and lower(p.referencia_externa) = lower(:r)))
+                 order by criado_em desc, id limit :lim offset :off
+                """)
+                .param("l", lojaId).param("t", turnoId).param("r", ref).param("lim", limite(limite))
+                .param("off", Math.max(deslocamento, 0)).query(VendaLinha.class).list().stream()
+                .map(l -> montar(lojaId, l)).toList();
+    }
+
+    private Venda montar(UUID lojaId, VendaLinha l) {
+        List<ItemRegistrado> itens = jdbc.sql("""
+                select id, produto_id, sku, descricao, unidade, quantidade, preco_unitario, desconto, total
+                from venda_item where venda_id = :v and loja_id = :l order by sku, id
+                """).param("v", l.id()).param("l", lojaId).query(ItemRegistrado.class).list();
+        List<PagamentoRegistrado> pagamentos = jdbc.sql("""
+                select id, meio, valor, referencia_externa from venda_pagamento
+                where venda_id = :v and loja_id = :l order by meio, id
+                """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
+        return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
+                l.total(), l.totalPago(), l.troco(), l.criadoEm(), itens, pagamentos);
+    }
+
+    // ---------- apoio ----------
+
+    private static ItemVenda normalizar(ItemVenda i) {
+        if (i == null || i.produtoId() == null) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "ITENS_INVALIDOS", "Cada item precisa de um produto.");
+        }
+        BigDecimal q = i.quantidade();
+        if (q == null || q.signum() <= 0 || q.stripTrailingZeros().scale() > 3 || q.compareTo(MAX_QUANTIDADE) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
+                    "A quantidade deve ser maior que zero, com no máximo 3 casas decimais.");
+        }
+        BigDecimal d = i.desconto() == null ? BigDecimal.ZERO : i.desconto();
+        if (d.signum() < 0 || d.stripTrailingZeros().scale() > 2 || d.compareTo(MAX_VALOR) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCONTO_INVALIDO",
+                    "O desconto não pode ser negativo e aceita no máximo 2 casas decimais.");
+        }
+        BigDecimal esperado = i.precoEsperado();
+        if (esperado != null && (esperado.signum() <= 0 || esperado.stripTrailingZeros().scale() > 2)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PRECO_INVALIDO", "O preço esperado deve ser maior que zero, com até 2 casas.");
+        }
+        return new ItemVenda(i.produtoId(), q.setScale(3), d.setScale(2), esperado == null ? null : esperado.setScale(2));
+    }
+
+    private static PagamentoVenda normalizar(PagamentoVenda p) {
+        if (p == null || p.meio() == null) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTOS_INVALIDOS", "Cada pagamento precisa de um meio.");
+        }
+        BigDecimal v = p.valor();
+        if (v == null || v.signum() <= 0 || v.stripTrailingZeros().scale() > 2 || v.compareTo(MAX_VALOR) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "VALOR_INVALIDO",
+                    "O valor do pagamento deve ser maior que zero, com até 2 casas decimais.");
+        }
+        String ref = p.referenciaExterna() == null ? "" : p.referenciaExterna().trim();
+        if (p.meio() == Meio.DINHEIRO) {
+            if (!ref.isEmpty()) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "REFERENCIA_INVALIDA", "Pagamento em dinheiro não tem referência externa.");
+            }
+            return new PagamentoVenda(p.meio(), v.setScale(2), null);
+        }
+        if (ref.isEmpty() || ref.length() > 80) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "REFERENCIA_INVALIDA",
+                    "Cartão e Pix exigem a referência da transação confirmada (até 80 caracteres).");
+        }
+        return new PagamentoVenda(p.meio(), v.setScale(2), ref);
+    }
+
+    /** Resumo estável do conteúdo; a ordem dos itens e dos pagamentos não altera o resultado. */
+    private static String impressao(UUID turnoId, List<ItemVenda> itens, List<PagamentoVenda> pagamentos) {
+        List<String> linhas = new ArrayList<>();
+        for (ItemVenda i : itens) {
+            linhas.add("I|" + i.produtoId() + "|" + i.quantidade().toPlainString() + "|" + i.desconto().toPlainString()
+                    + "|" + (i.precoEsperado() == null ? "" : i.precoEsperado().toPlainString()));
+        }
+        for (PagamentoVenda p : pagamentos) {
+            linhas.add("P|" + p.meio() + "|" + p.valor().toPlainString() + "|"
+                    + (p.referenciaExterna() == null ? "" : p.referenciaExterna().toLowerCase()));
+        }
+        linhas.sort(Comparator.naturalOrder());
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest((turnoId + "\n" + String.join("\n", linhas)).getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static int limite(int limite) {
+        return limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
+    }
+}
