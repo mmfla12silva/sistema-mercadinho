@@ -845,6 +845,122 @@ export function clienteDevolucoes(
   };
 }
 
+export interface PeriodoRelatorio {
+  /** Datas inclusivas (AAAA-MM-DD) no fuso da loja. */
+  de: string;
+  ate: string;
+  fuso: string;
+}
+
+export interface RelatorioVendas {
+  periodo: PeriodoRelatorio;
+  totais: {
+    quantidadeVendas: number;
+    bruto: number;
+    descontos: number;
+    vendido: number;
+    quantidadeDevolucoes: number;
+    devolvido: number;
+    /** vendido - devolvido */
+    liquido: number;
+  };
+  /** Dinheiro recebido já desconta o troco. Devolução e cancelamento entram pela data do evento. */
+  porMeio: { meio: MeioPagamento; recebido: number; restituido: number; liquido: number }[];
+  porDia: { dia: string; quantidadeVendas: number; vendido: number; devolvido: number; liquido: number }[];
+  /** Ambas devem ser 0: o relatório fecha por dentro (vendido = soma dos meios; devolvido = soma das restituições). */
+  conferencia: { diferencaMeios: number; diferencaRestituicoes: number };
+}
+
+export interface RelatorioEstoque {
+  /** Posição atual (agora), não histórica. */
+  posicaoEm: string;
+  totais: { produtos: number; comSaldoNegativo: number; semSaldo: number; valorVenda: number };
+  itens: {
+    produtoId: string;
+    sku: string;
+    descricao: string;
+    unidade: string;
+    ativo: boolean;
+    saldo: number;
+    precoAtual: number;
+    valorVenda: number;
+  }[];
+}
+
+export interface RelatorioFechamentos {
+  periodo: PeriodoRelatorio;
+  totais: {
+    quantidade: number;
+    esperado: number;
+    contado: number;
+    diferenca: number;
+    vendasDinheiro: number;
+    cartaoDebito: number;
+    cartaoCredito: number;
+    pix: number;
+    comDiferenca: number;
+  };
+  /** Turnos iniciados até o fim do período e ainda sem fechamento (ficam fora dos totais). */
+  turnosAbertos: number;
+  fechamentos: {
+    fechamentoId: string;
+    turnoId: string;
+    terminal: string;
+    operadorId: string;
+    operador: string;
+    abertoEm: string;
+    fechadoEm: string;
+    fundoInicial: number;
+    vendasDinheiro: number;
+    suprimentos: number;
+    sangrias: number;
+    devolucoes: number;
+    esperado: number;
+    contado: number;
+    diferenca: number;
+    justificativa: string | null;
+    cartaoDebito: number;
+    cartaoCredito: number;
+    pix: number;
+  }[];
+}
+
+/**
+ * Cliente dos relatórios de operação (exige RELATORIO_CONSULTAR). Os métodos `csv*` devolvem o arquivo como `Blob`
+ * (UTF-8 com BOM, separador `;`, vírgula decimal); cada exportação fica na auditoria da loja.
+ */
+export function clienteRelatorios(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/relatorios`;
+  const cabecalho = { Authorization: `Bearer ${token}` };
+  const consulta = (p: Record<string, string | boolean | undefined>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') q.set(k, String(v));
+    return q.size > 0 ? `?${q.toString()}` : '';
+  };
+  const json = async <T>(caminho: string, p: Record<string, string | boolean | undefined> = {}) =>
+    lerJson<T>(await fetchImpl(`${raiz}${caminho}${consulta(p)}`, { headers: cabecalho }));
+  const csv = async (caminho: string, p: Record<string, string | boolean | undefined> = {}) => {
+    const resposta = await fetchImpl(`${raiz}${caminho}${consulta(p)}`, { headers: cabecalho });
+    if (!resposta.ok) await lerJson<never>(resposta);
+    return resposta.blob();
+  };
+
+  return {
+    /** Erros: PERIODO_INVALIDO, PERIODO_MUITO_LONGO (máximo de 366 dias). */
+    vendas: (de: string, ate: string) => json<RelatorioVendas>('/vendas', { de, ate }),
+    csvVendas: (de: string, ate: string, visao: 'DIA' | 'MEIO' = 'DIA') => csv('/vendas/csv', { de, ate, visao }),
+    estoque: (filtro: { q?: string; incluirInativos?: boolean } = {}) => json<RelatorioEstoque>('/estoque', filtro),
+    csvEstoque: (filtro: { q?: string; incluirInativos?: boolean } = {}) => csv('/estoque/csv', filtro),
+    fechamentos: (de: string, ate: string) => json<RelatorioFechamentos>('/fechamentos', { de, ate }),
+    csvFechamentos: (de: string, ate: string) => csv('/fechamentos/csv', { de, ate }),
+  };
+}
+
 export type SituacaoFiscal =
   | 'PENDENTE'
   | 'ENVIANDO'
