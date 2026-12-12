@@ -121,10 +121,21 @@ public class GestaoAcessoController {
     }
 
     @GetMapping("/lojas/{lojaId}/auditoria")
-    @Operation(summary = "Consulta a trilha de auditoria da loja (mais recentes primeiro)")
-    public List<AuditoriaService.Registro> auditoria(@PathVariable UUID lojaId,
-                                                     @RequestParam(defaultValue = "50") int limite) {
+    @Operation(summary = "Consulta a trilha de auditoria da loja (mais recentes primeiro)",
+            description = "Cada registro traz usuário, loja, horário e o identificador da requisição (X-Request-Id). "
+                    + "Filtros opcionais: operadorId, acao, de (inclusive) e ate (exclusivo), em ISO-8601.")
+    public List<AuditoriaService.Registro> auditoria(
+            @PathVariable UUID lojaId,
+            @RequestParam(defaultValue = "50") int limite,
+            @RequestParam(required = false) UUID operadorId,
+            @RequestParam(required = false) String acao,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime de,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime ate) {
         acesso.exigir(lojaId, Permissao.AUDITORIA_CONSULTAR);
-        return auditoria.listar(lojaId, Math.max(1, Math.min(limite, 200)));
+        String acaoFiltro = acao == null || acao.isBlank() ? null : acao.trim();
+        return auditoria.listar(lojaId, new AuditoriaService.Filtro(operadorId, acaoFiltro, de, ate),
+                Math.max(1, Math.min(limite, 200)));
     }
 }
