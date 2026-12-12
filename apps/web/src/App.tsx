@@ -10,6 +10,7 @@ import {
   temPermissao,
   type LoginResposta,
   type SaudeResposta,
+  type SessaoResposta,
   type TurnoCaixa,
   type VendaRegistrada,
 } from '@mercadinho/contracts';
@@ -33,6 +34,8 @@ type Estado =
 
 const API_URL = import.meta.env.VITE_API_URL ?? '';
 const armazenamento = armazenamentoNavegador();
+
+const mesmasPermissoes = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((p) => b.includes(p));
 
 /** No Desktop a consulta passa pelo IPC do preload; na Web usa fetch. */
 export function buscarSaude(): Promise<SaudeResposta> {
@@ -204,10 +207,18 @@ const AVISO: Record<MotivoEncerramento, string> = {
 };
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, aoFalharRede, aoEncerrar }: { login: LoginResposta; online: boolean; aoFalharRede: () => void; aoEncerrar: (motivo: MotivoEncerramento) => void }) {
+function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, aoEncerrar }: {
+  login: LoginResposta;
+  online: boolean;
+  /** Terminal reaberto sem rede com a última sessão verificada: a API ainda não a confirmou. */
+  semRevalidar: boolean;
+  aoFalharRede: () => void;
+  aoRevalidar: (sessao: SessaoResposta) => void;
+  aoEncerrar: (motivo: MotivoEncerramento) => void;
+}) {
   const { sessao, token } = login;
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
-  const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede });
+  const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede, aoRevalidar });
   const [usouLocalEm, setUsouLocalEm] = useState<string | undefined>();
   const catalogo = useMemo(
     () => catalogoComReserva(clienteCatalogo(sessao.loja.id, token, API_URL), armazenamento, escopo, setUsouLocalEm),
@@ -230,6 +241,12 @@ function AreaLogada({ login, online, aoFalharRede, aoEncerrar }: { login: LoginR
           Sair
         </button>
       </header>
+      {semRevalidar && (
+        <p role="status" className="estado estado--alerta">
+          ⚠ Terminal reaberto sem rede com a última sessão verificada. Catálogo e contagens salvos continuam disponíveis; as permissões serão
+          revalidadas na API ao reconectar, antes de enviar qualquer pendência.
+        </p>
+      )}
       {sync?.sessaoInvalida && (
         <p role="alert" className="estado estado--erro">
           ✖ {sync.aviso}{' '}
@@ -284,6 +301,8 @@ export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [login, setLogin] = useState<LoginResposta | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  /** Verdadeiro enquanto a sessão em uso veio do instantâneo guardado e a API ainda não a confirmou. */
+  const [semRevalidar, setSemRevalidar] = useState(false);
   // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
   const [recuperacao, setRecuperacao] = useState<Recuperacao>(window.mercadinho ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
@@ -301,11 +320,19 @@ export function App() {
     try {
       const sessao = await consultarSessao(guardada.token, API_URL);
       setLogin({ token: guardada.token, expiraEm: guardada.expiraEm, sessao });
+      setSemRevalidar(false);
       setRecuperacao('nenhuma');
+      void cofre.guardar({ token: guardada.token, expiraEm: guardada.expiraEm, sessao }).catch(() => undefined);
     } catch (falha) {
       if (falha instanceof ErroApi && falha.status === 401) {
         await cofre.limpar().catch(() => undefined);
         setAviso(AVISO.expirada);
+        setRecuperacao('nenhuma');
+      } else if (guardada.sessao) {
+        // Sem rede: reabre com a última sessão que a API confirmou, só até a validade do token. Nada é enviado
+        // antes de a API revalidar a sessão (ver useSincronizacao) e ela reconfere cada operação protegida.
+        setLogin({ token: guardada.token, expiraEm: guardada.expiraEm, sessao: guardada.sessao });
+        setSemRevalidar(true);
         setRecuperacao('nenhuma');
       } else {
         setRecuperacao('indisponivel');
@@ -324,8 +351,22 @@ export function App() {
 
   const entrou = useCallback((novo: LoginResposta) => {
     setAviso(null);
+    setSemRevalidar(false);
     setLogin(novo);
-    void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm }).catch(() => undefined);
+    void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
+  }, []);
+
+  /** A API confirmou a sessão: adota o perfil e as permissões atuais e atualiza o instantâneo guardado. */
+  const revalidada = useCallback((atual: SessaoResposta) => {
+    setSemRevalidar(false);
+    setLogin((anterior) => {
+      if (!anterior) return anterior;
+      const mudouEscopo = atual.usuario.id !== anterior.sessao.usuario.id || atual.loja.id !== anterior.sessao.loja.id;
+      if (mudouEscopo) return anterior; // token de outro usuário ou loja: não adota; o erro de sessão é tratado abaixo
+      if (mesmasPermissoes(atual.permissoes, anterior.sessao.permissoes) && atual.perfil.id === anterior.sessao.perfil.id) return anterior;
+      void window.mercadinho?.sessao.guardar({ token: anterior.token, expiraEm: anterior.expiraEm, sessao: atual }).catch(() => undefined);
+      return { ...anterior, sessao: atual };
+    });
   }, []);
 
   /** Logout, troca de operador e sessão expirada: a tela volta à entrada e o aparelho esquece o token. */
@@ -379,7 +420,7 @@ export function App() {
         {estado.tipo === 'erro' && <p className="estado estado--erro">✖ API indisponível: {estado.mensagem}</p>}
       </section>
       {login ? (
-        <AreaLogada login={login} online={online} aoFalharRede={informarFalhaDeRede} aoEncerrar={(m) => void encerrar(m)} />
+        <AreaLogada login={login} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={(m) => void encerrar(m)} />
       ) : recuperacao === 'verificando' ? (
         <p role="status">Verificando a sessão deste terminal…</p>
       ) : recuperacao === 'indisponivel' ? (

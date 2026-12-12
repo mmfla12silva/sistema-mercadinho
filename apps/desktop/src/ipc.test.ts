@@ -97,3 +97,26 @@ describe('validarSessaoGuardada', () => {
     expect(sessaoExpirada(ok, new Date('2030-01-01T00:00:00Z'))).toBe(true);
   });
 });
+
+describe('validarSessaoGuardada com instantâneo da sessão', () => {
+  const base = { token: 'a'.repeat(20), expiraEm: '2030-01-01T00:00:00Z' };
+  const sessao = {
+    usuario: { id: 'u1', nome: 'Ana', email: 'ana@loja.test' },
+    loja: { id: 'l1', nome: 'Loja Piloto' },
+    perfil: { id: 'p1', nome: 'Operador' },
+    permissoes: ['PDV_OPERAR', 'CONTAGEM_REGISTRAR'],
+  };
+
+  it('aceita e copia só os campos esperados', () => {
+    const r = validarSessaoGuardada({ ...base, sessao: { ...sessao, intruso: 'x', usuario: { ...sessao.usuario, senha: 'x' } } });
+    expect(r).toEqual({ ...base, sessao });
+  });
+
+  it('descarta o instantâneo malformado mas mantém a sessão', () => {
+    expect(validarSessaoGuardada({ ...base, sessao: { ...sessao, permissoes: 'tudo' } })).toEqual(base);
+    expect(validarSessaoGuardada({ ...base, sessao: { ...sessao, loja: { id: '', nome: 'x' } } })).toEqual(base);
+    expect(validarSessaoGuardada({ ...base, sessao: { ...sessao, permissoes: [1] } })).toEqual(base);
+    expect(validarSessaoGuardada({ ...base, sessao: { ...sessao, permissoes: Array(201).fill('X') } })).toEqual(base);
+    expect(validarSessaoGuardada({ ...base, sessao: null })).toEqual(base);
+  });
+});

@@ -11,7 +11,7 @@
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win nsis --publish never",
     "test": "vitest run",
-    "e2e": "node e2e/smoke.mjs"
+    "e2e": "node e2e/smoke.mjs && node e2e/offline.mjs"
   },
   "devDependencies": {
     "@mercadinho/contracts": "*",

@@ -73,3 +73,25 @@ describe('cofre de sessão', () => {
     expect(cofre.ler()).toBeNull();
   });
 });
+
+describe('cofre de sessão com instantâneo da sessão', () => {
+  const verificada = {
+    usuario: { id: 'u1', nome: 'Ana', email: 'ana@loja.test' },
+    loja: { id: 'l1', nome: 'Loja Piloto' },
+    perfil: { id: 'p1', nome: 'Operador' },
+    permissoes: ['CONTAGEM_REGISTRAR'],
+  };
+
+  it('guarda o instantâneo cifrado e o devolve depois de reiniciar', () => {
+    const completa = { ...sessao, sessao: verificada };
+    criarCofreDeSessao(arquivo, cifraFalsa()).guardar(completa);
+    expect(fs.readFileSync(arquivo, 'latin1')).not.toContain('ana@loja.test');
+    expect(criarCofreDeSessao(arquivo, cifraFalsa()).ler()).toEqual(completa);
+  });
+
+  it('o instantâneo some junto com a sessão expirada', () => {
+    const cofre = criarCofreDeSessao(arquivo, cifraFalsa(), () => new Date('2031-01-01T00:00:00Z'));
+    cofre.guardar({ ...sessao, sessao: verificada });
+    expect(cofre.ler()).toBeNull();
+  });
+});
