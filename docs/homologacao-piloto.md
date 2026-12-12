@@ -13,13 +13,13 @@ Nada nesta página é aceite: aceite é a data, o nome e o resultado escritos po
 | #14 FISC-01 | Ciclo fiscal com emissor simulado | PR #52 integrado; emissor real e decisão de aplicabilidade pendentes ([homologacao-fiscal.md](homologacao-fiscal.md)) |
 | #15 MOB-01 | App React Native de estoque | PR #53 integrado |
 | #16 PWA-01 | PWA e conexão instável | PR #54 integrado |
-| #17 REL-01 | Relatórios | PR #55 **aberto, fora da `main`** |
+| #17 REL-01 | Relatórios | PR #55 integrado |
 | #18 OPS-01 | Auditoria, observabilidade e recuperação | PR #56 integrado |
-| #19 MIG-01 | Carga inicial de produtos e saldos | PR #57 **aberto, fora da `main`** |
+| #19 MIG-01 | Carga inicial de produtos e saldos | PR #57 integrado |
 | #21 a #23 | Desktop (estrutura, PDV e periféricos, sincronização) | Cards abertos; **bloqueiam a homologação Desktop** (seção 5) |
 
-Os cards continuam abertos no GitHub; o aceite do piloto só começa depois que os PRs #55 e #57 forem integrados e
-as áreas tiverem um ambiente de homologação separado do de desenvolvimento.
+Os cards continuam abertos no GitHub; o aceite do piloto só começa depois que as
+áreas tiverem um ambiente de homologação separado do de desenvolvimento (os PRs #55 e #57 já foram integrados).
 
 ## 2. Roteiro automatizado da API
 
@@ -97,7 +97,7 @@ Registre aqui o que impede a liberação. Item impeditivo resolvido ganha data e
 
 | # | Pendência | Impeditiva? | Dono | Situação |
 |---|---|---|---|---|
-| 1 | Integrar os PRs #55 (REL-01) e #57 (MIG-01) | Sim | equipe | aberto |
+| 1 | Integrar os PRs #55 (REL-01) e #57 (MIG-01) | Sim | equipe | resolvido: ambos integrados na `main` |
 | 2 | Entregar Desktop (#21, #22, #23) | Sim, se o Desktop fizer parte do piloto | equipe | aberto |
 | 3 | Decidir se o piloto emite documento fiscal e escolher o emissor (DISC-02, #2) | Sim | responsável fiscal | aberto |
 | 4 | Ambiente de homologação separado (dev, homologação, produção) e ensaio de restauração nele | Sim | operação | aberto |
