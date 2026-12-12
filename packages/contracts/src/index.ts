@@ -532,7 +532,7 @@ export type MeioPagamento = 'DINHEIRO' | 'CARTAO_DEBITO' | 'CARTAO_CREDITO' | 'P
 export interface NovoItemVenda {
   produtoId: string;
   quantidade: number;
-  /** Desconto do item em R$. Exige perfil com DESCONTO_APROVAR. */
+  /** Desconto do item em R$. Exige DESCONTO_APROVAR do operador ou `aprovacaoDesconto` na venda. */
   desconto?: number;
   /** Preço que o PDV exibiu; se o catálogo mudou, a API recusa com `PRECO_ALTERADO`. */
   precoEsperado?: number;
@@ -546,12 +546,20 @@ export interface NovoPagamentoVenda {
   referenciaExterna?: string;
 }
 
+/** Credenciais do gerente ou supervisor presente que aprova o desconto de um operador sem essa permissão. Não guarde. */
+export interface AprovacaoDescontoVenda {
+  email: string;
+  senha: string;
+}
+
 export interface NovaVenda {
   /** Gere uma vez por venda e reutilize no reenvio, inclusive depois de timeout ou queda de rede. */
   chaveOperacao: string;
   turnoId: string;
   itens: NovoItemVenda[];
   pagamentos: NovoPagamentoVenda[];
+  /** Obrigatória se houver desconto e o operador não puder aprová-lo; a API valida e audita o aprovador. */
+  aprovacaoDesconto?: AprovacaoDescontoVenda;
 }
 
 export interface ItemVendaRegistrado {
@@ -582,6 +590,8 @@ export interface VendaRegistrada {
   status: 'CONCLUIDA';
   subtotal: number;
   descontoTotal: number;
+  /** Quem aprovou o desconto (o operador ou o gerente presente); nulo sem desconto. */
+  descontoAprovadorId: string | null;
   total: number;
   totalPago: number;
   troco: number;

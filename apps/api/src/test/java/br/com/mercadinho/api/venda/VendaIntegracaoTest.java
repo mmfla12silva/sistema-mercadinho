@@ -55,6 +55,10 @@ class VendaIntegracaoTest {
     UUID loja2;
     String caixa;
     String gerente;
+    String gerenteEmail;
+    String estoquistaEmail;
+    String outraLojaGerenteEmail;
+    @Autowired VendaService vendaService;
     String estoquista;
     String outraLoja;
     String turno;
@@ -66,8 +70,11 @@ class VendaIntegracaoTest {
         loja1 = novaLoja("Loja 1");
         loja2 = novaLoja("Loja 2");
         caixa = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
-        gerente = entrar(criarUsuario(loja1, PerfisPadrao.GERENTE), loja1);
-        estoquista = entrar(criarUsuario(loja1, PerfisPadrao.ESTOQUISTA), loja1);
+        gerenteEmail = criarUsuario(loja1, PerfisPadrao.GERENTE);
+        gerente = entrar(gerenteEmail, loja1);
+        outraLojaGerenteEmail = criarUsuario(loja2, PerfisPadrao.GERENTE);
+        estoquistaEmail = criarUsuario(loja1, PerfisPadrao.ESTOQUISTA);
+        estoquista = entrar(estoquistaEmail, loja1);
         outraLoja = entrar(criarUsuario(loja2, PerfisPadrao.OPERADOR_CAIXA), loja2);
         arroz = novoProduto(loja1, "UN", "10.00", "10");
         queijo = novoProduto(loja1, "KG", "40.00", "5");
@@ -157,10 +164,12 @@ class VendaIntegracaoTest {
 
     @Test
     void falhaNoMeioDaVendaDesfazTudo() throws Exception {
-        // o segundo item não tem saldo: o primeiro não pode ficar baixado, nem o caixa, nem a venda, nem a numeração
-        vender(caixa, "atom-1", turno, "[" + item(arroz, "2", null, null) + "," + item(queijo, "6", null, null) + "]",
-                "[" + pagamento("DINHEIRO", "500.00", null) + "]").andExpect(status().isConflict())
-                .andExpect(jsonPath("$.codigo").value("ESTOQUE_INSUFICIENTE"));
+        // a falha vem no último passo (a mesma transação de Pix informada duas vezes): estoque, caixa, venda e
+        // numeração já gravados dentro da transação precisam voltar
+        vender(caixa, "atom-1", turno, "[" + item(arroz, "2", null, null) + "]",
+                "[" + pagamento("PIX", "5.00", "TX-REPETIDA") + "," + pagamento("PIX", "5.00", "TX-REPETIDA") + ","
+                        + pagamento("DINHEIRO", "10.00", null) + "]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("REFERENCIA_PAGAMENTO_JA_REGISTRADA"));
         assertThat(saldoEstoque(arroz)).isEqualByComparingTo("10");
         assertThat(saldoEstoque(queijo)).isEqualByComparingTo("5");
         assertThat(contagem("venda")).isZero();
@@ -222,10 +231,21 @@ class VendaIntegracaoTest {
         assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
     }
 
-    // ---------- última unidade ----------
+    // ---------- última unidade e saldo negativo ----------
 
     @Test
-    void vendasSimultaneasDaUltimaUnidadeVendemSoUmaVez() throws Exception {
+    void politicaDoPilotoPermiteVenderAlemDoSaldoERegistraSaldoNegativo() throws Exception {
+        vender(caixa, "neg-1", turno, "[" + item(arroz, "12", null, null) + "]", "[" + pagamento("DINHEIRO", "120.00", null) + "]")
+                .andExpect(status().isCreated());
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("-2");
+        UUID semSaldo = novoProduto(loja1, "UN", "3.00", null); // sem linha de saldo
+        vender(caixa, "neg-2", turno, "[" + item(semSaldo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "3.00", null) + "]")
+                .andExpect(status().isCreated());
+        assertThat(saldoEstoque(semSaldo)).isEqualByComparingTo("-1");
+    }
+
+    @Test
+    void vendasSimultaneasDaUltimaUnidadeNaoPerdemBaixaComSaldoNegativoPermitido() throws Exception {
         UUID ultimo = novoProduto(loja1, "UN", "7.00", "1");
         List<String> tokens = new ArrayList<>();
         List<String> turnos = new ArrayList<>();
@@ -238,19 +258,90 @@ class VendaIntegracaoTest {
         List<Integer> codigos = emParalelo(n, i -> vender(tokens.get(i), "ultima-" + i, turnos.get(i),
                 "[" + item(ultimo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "7.00", null) + "]")
                 .andReturn().getResponse().getStatus());
-        assertThat(codigos.stream().filter(s -> s == 201).count()).isEqualTo(1);
-        assertThat(codigos.stream().filter(s -> s == 409).count()).isEqualTo(n - 1);
-        assertThat(saldoEstoque(ultimo)).isEqualByComparingTo("0");
+        assertThat(codigos).allMatch(s -> s == 201);
+        assertThat(saldoEstoque(ultimo)).isEqualByComparingTo("-4"); // nenhuma baixa se perde
         assertThat(jdbc.queryForObject("select count(*) from estoque_movimento where produto_id = ? and tipo = 'VENDA'", Integer.class, ultimo))
-                .isEqualTo(1);
-        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+                .isEqualTo(n);
     }
 
     @Test
-    void produtoSemSaldoRegistradoNaoVendePelaPoliticaPadrao() throws Exception {
-        UUID semSaldo = novoProduto(loja1, "UN", "3.00", null);
-        vender(caixa, "sem-1", turno, "[" + item(semSaldo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "3.00", null) + "]")
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("ESTOQUE_INSUFICIENTE"));
+    void comSaldoNegativoDesligadoVendasSimultaneasDaUltimaUnidadeVendemSoUmaVez() throws Exception {
+        comPoliticaDeSaldoNegativo(false, () -> {
+            UUID ultimo = novoProduto(loja1, "UN", "7.00", "1");
+            List<String> tokens = new ArrayList<>();
+            List<String> turnos = new ArrayList<>();
+            int n = 5;
+            for (int i = 0; i < n; i++) {
+                String t = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
+                tokens.add(t);
+                turnos.add(abrirTurno(t, loja1, "CX-" + i, "0"));
+            }
+            List<Integer> codigos = emParalelo(n, i -> vender(tokens.get(i), "ultima-" + i, turnos.get(i),
+                    "[" + item(ultimo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "7.00", null) + "]")
+                    .andReturn().getResponse().getStatus());
+            assertThat(codigos.stream().filter(s -> s == 201).count()).isEqualTo(1);
+            assertThat(codigos.stream().filter(s -> s == 409).count()).isEqualTo(n - 1);
+            assertThat(saldoEstoque(ultimo)).isEqualByComparingTo("0");
+            assertThat(jdbc.queryForObject("select count(*) from estoque_movimento where produto_id = ? and tipo = 'VENDA'", Integer.class, ultimo))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void comSaldoNegativoDesligadoProdutoSemSaldoEFalhaDoSegundoItemDesfazemTudo() throws Exception {
+        comPoliticaDeSaldoNegativo(false, () -> {
+            UUID semSaldo = novoProduto(loja1, "UN", "3.00", null);
+            vender(caixa, "sem-1", turno, "[" + item(semSaldo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "3.00", null) + "]")
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("ESTOQUE_INSUFICIENTE"));
+            vender(caixa, "sem-2", turno, "[" + item(arroz, "2", null, null) + "," + item(queijo, "6", null, null) + "]",
+                    "[" + pagamento("DINHEIRO", "500.00", null) + "]").andExpect(status().isConflict());
+            assertThat(saldoEstoque(arroz)).isEqualByComparingTo("10");
+            assertThat(saldoEstoque(queijo)).isEqualByComparingTo("5");
+            assertThat(contagem("venda")).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
+        });
+    }
+
+    // ---------- aprovação de desconto ----------
+
+    @Test
+    void operadorSemPermissaoPrecisaDaAprovacaoDoGerenteQueFicaRegistrada() throws Exception {
+        String itens = "[" + item(arroz, "2", "5.00", null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "15.00", null) + "]";
+        vender(caixa, "desc-0", turno, itens, pagamentos).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("DESCONTO_NAO_AUTORIZADO"));
+        vender(caixa, "desc-1", turno, itens, pagamentos, aprovacao(gerenteEmail, "senha-errada")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("APROVACAO_INVALIDA"));
+        vender(caixa, "desc-2", turno, itens, pagamentos, aprovacao(estoquistaEmail, SENHA)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("APROVACAO_INVALIDA"));
+        vender(caixa, "desc-3", turno, itens, pagamentos, aprovacao(outraLojaGerenteEmail, SENHA)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("APROVACAO_INVALIDA"));
+        assertThat(contagem("venda")).isZero();
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("10");
+
+        JsonNode v = corpo(vender(caixa, "desc-4", turno, itens, pagamentos, aprovacao(gerenteEmail, SENHA))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.total").value(15.00)));
+        assertThat(v.get("descontoAprovadorId").asText()).isEqualTo(idDe(gerenteEmail).toString());
+        assertThat(v.get("operadorId").asText()).isNotEqualTo(v.get("descontoAprovadorId").asText());
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'DESCONTO_APROVADO' and operador_id = ?",
+                Integer.class, loja1, idDe(gerenteEmail))).isEqualTo(1);
+        // reenvio não pede a aprovação de novo e a senha nunca fica gravada
+        vender(caixa, "desc-4", turno, itens, pagamentos).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and detalhe like ?", Integer.class, loja1, "%" + SENHA + "%"))
+                .isZero();
+    }
+
+    @Test
+    void falhasDeAprovacaoContamParaOBloqueioDaContaDoGerente() throws Exception {
+        String itens = "[" + item(arroz, "1", "1.00", null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "9.00", null) + "]";
+        for (int i = 0; i < 5; i++) {
+            vender(caixa, "bloq-" + i, turno, itens, pagamentos, aprovacao(gerenteEmail, "errada-" + i)).andExpect(status().isForbidden());
+        }
+        vender(caixa, "bloq-ok", turno, itens, pagamentos, aprovacao(gerenteEmail, SENHA)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("APROVACAO_INVALIDA"));
+        assertThat(contagem("venda")).isZero();
     }
 
     // ---------- pagamento confirmado externamente e timeout ----------
@@ -362,6 +453,36 @@ class VendaIntegracaoTest {
     ResultActions vender(String token, String chave, String turnoId, String itens, String pagamentos) throws Exception {
         return mvc.perform(post("/api/v1/lojas/{l}/vendas", loja1).header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(corpoVenda(chave, turnoId, itens, pagamentos)));
+    }
+
+    ResultActions vender(String token, String chave, String turnoId, String itens, String pagamentos, String aprovacao) throws Exception {
+        String base = corpoVenda(chave, turnoId, itens, pagamentos);
+        return mvc.perform(post("/api/v1/lojas/{l}/vendas", loja1).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(base.substring(0, base.length() - 1) + ",\"aprovacaoDesconto\":" + aprovacao + "}"));
+    }
+
+    String aprovacao(String email, String senha) {
+        return "{\"email\":\"" + email + "\",\"senha\":\"" + senha + "\"}";
+    }
+
+    UUID idDe(String email) {
+        return jdbc.queryForObject("select id from usuario where email = ?", UUID.class, email);
+    }
+
+    interface Cenario {
+        void executar() throws Exception;
+    }
+
+    /** Liga ou desliga a política de saldo negativo só durante o cenário. */
+    void comPoliticaDeSaldoNegativo(boolean permitir, Cenario cenario) throws Exception {
+        boolean original = vendaService.permitirSaldoNegativo();
+        org.springframework.test.util.ReflectionTestUtils.setField(vendaService, "permitirSaldoNegativo", permitir);
+        try {
+            cenario.executar();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(vendaService, "permitirSaldoNegativo", original);
+        }
     }
 
     interface Tarefa {

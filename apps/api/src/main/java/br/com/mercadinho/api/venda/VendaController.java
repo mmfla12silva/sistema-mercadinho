@@ -50,7 +50,16 @@ public class VendaController {
             @NotBlank @Size(max = 80) String chaveOperacao,
             @NotNull UUID turnoId,
             @NotEmpty @Size(max = VendaService.MAX_ITENS) List<@Valid @NotNull ItemRequisicao> itens,
-            @NotEmpty @Size(max = VendaService.MAX_PAGAMENTOS) List<@Valid @NotNull PagamentoRequisicao> pagamentos) {
+            @NotEmpty @Size(max = VendaService.MAX_PAGAMENTOS) List<@Valid @NotNull PagamentoRequisicao> pagamentos,
+            @Valid AprovacaoRequisicao aprovacaoDesconto) {
+    }
+
+    /** Gerente ou supervisor presente: informa as próprias credenciais para aprovar o desconto deste operador. */
+    public record AprovacaoRequisicao(@NotBlank @Size(max = 160) String email, @NotBlank @Size(max = 200) String senha) {
+        @Override
+        public String toString() {
+            return "AprovacaoRequisicao[***]";
+        }
     }
 
     private static final Set<Permissao> LEITURA = Set.of(Permissao.PDV_OPERAR, Permissao.RELATORIO_CONSULTAR);
@@ -68,7 +77,9 @@ public class VendaController {
             + "e lança o dinheiro líquido no turno, tudo numa transação. 201 na primeira vez; reenvio com a mesma "
             + "chaveOperacao devolve 200 com a venda original, sem nova cobrança, baixa ou comprovante. "
             + "Cartão e Pix informam a referência da transação já confirmada (única por loja e meio). "
-            + "409: ESTOQUE_INSUFICIENTE, PRECO_ALTERADO, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
+            + "Desconto: o operador com DESCONTO_APROVAR aprova sozinho; os demais enviam aprovacaoDesconto com as credenciais "
+            + "do gerente ou supervisor presente (403 DESCONTO_NAO_AUTORIZADO ou APROVACAO_INVALIDA). "
+            + "409: ESTOQUE_INSUFICIENTE (só com saldo negativo desligado), PRECO_ALTERADO, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
             + "CHAVE_OPERACAO_REUTILIZADA")
     public ResponseEntity<Venda> finalizar(@PathVariable UUID lojaId, @Valid @RequestBody VendaRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.PDV_OPERAR);
@@ -76,7 +87,9 @@ public class VendaController {
                 .map(i -> new ItemVenda(i.produtoId(), i.quantidade(), i.desconto(), i.precoEsperado())).toList();
         var pagamentos = r.pagamentos().stream()
                 .map(p -> new PagamentoVenda(p.meio(), p.valor(), p.referenciaExterna())).toList();
-        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos);
+        var aprovacao = r.aprovacaoDesconto() == null ? null
+                : new VendaService.AprovacaoDesconto(r.aprovacaoDesconto().email(), r.aprovacaoDesconto().senha());
+        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos, aprovacao);
         return ResponseEntity.status(res.repetido() ? HttpStatus.OK : HttpStatus.CREATED).body(res.venda());
     }
 

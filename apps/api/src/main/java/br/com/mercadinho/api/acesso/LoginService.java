@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Login inicial (sempre online). Falhas repetidas bloqueiam a conta por um tempo; não é
@@ -90,6 +92,48 @@ public class LoginService {
     public void sair(SessaoUsuario sessao) {
         sessoes.revogar(sessao.sessaoId());
         auditoria.registrar(sessao.lojaId(), sessao.usuarioId(), "LOGOUT", "SESSAO", sessao.sessaoId().toString(), null);
+    }
+
+
+    /**
+     * Aprovação presencial de uma ação sensível (ex.: desconto) por outro usuário da mesma loja, que informa as
+     * próprias credenciais. Falhas contam para o bloqueio da conta e ficam na auditoria, mesmo que a operação
+     * chamadora seja desfeita; a resposta é a mesma para credencial errada, conta bloqueada ou sem a permissão.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = NegocioException.class)
+    public UUID aprovar(UUID lojaId, String email, String senha, Permissao permissao) {
+        UsuarioLinha u = email == null || senha == null ? null : jdbc.sql("""
+                select id, ativo, senha_hash, coalesce(bloqueado_ate > now(), false) as bloqueado
+                from usuario where lower(email) = lower(:email)
+                """).param("email", email.trim()).query(UsuarioLinha.class).optional().orElse(null);
+        if (u == null) {
+            encoder.matches(senha == null ? "" : senha, hashFalso);
+            auditoria.registrar(lojaId, null, "APROVACAO_FALHA", null, null, "credenciais inválidas");
+            throw aprovacaoInvalida();
+        }
+        if (u.bloqueado()) {
+            auditoria.registrar(lojaId, u.id(), "APROVACAO_BLOQUEADA", "USUARIO", u.id().toString(), "tentativa durante bloqueio");
+            throw aprovacaoInvalida();
+        }
+        if (!u.ativo() || !encoder.matches(senha, u.senhaHash())) {
+            registrarFalha(u.id());
+            throw aprovacaoInvalida();
+        }
+        Boolean pode = jdbc.sql("""
+                select exists (select 1 from vinculo_loja v join perfil_permissao pp on pp.perfil_id = v.perfil_id
+                               where v.usuario_id = :u and v.loja_id = :l and v.ativo and pp.permissao = :p)
+                """).param("u", u.id()).param("l", lojaId).param("p", permissao.name()).query(Boolean.class).single();
+        if (!Boolean.TRUE.equals(pode)) {
+            auditoria.registrar(lojaId, u.id(), "APROVACAO_NEGADA", "USUARIO", u.id().toString(), "sem a permissão " + permissao);
+            throw aprovacaoInvalida();
+        }
+        jdbc.sql("update usuario set tentativas_falhas = 0, bloqueado_ate = null where id = :id").param("id", u.id()).update();
+        return u.id();
+    }
+
+    private static NegocioException aprovacaoInvalida() {
+        return new NegocioException(HttpStatus.FORBIDDEN, "APROVACAO_INVALIDA",
+                "Aprovação recusada: credenciais inválidas, conta bloqueada ou sem permissão para aprovar.");
     }
 
     private void registrarFalha(UUID usuarioId) {

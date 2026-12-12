@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.venda;
 
+import br.com.mercadinho.api.acesso.LoginService;
 import br.com.mercadinho.api.acesso.Permissao;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
@@ -37,13 +38,21 @@ import org.springframework.transaction.annotation.Transactional;
  * após um timeout, a venda é localizada por ela e nunca se cria uma segunda.
  *
  * <p><b>Última unidade:</b> a baixa é uma atualização condicional do saldo no banco, então vendas simultâneas do
- * mesmo produto são serializadas pela linha do saldo e só vence quem encontra saldo suficiente. Por padrão o saldo
- * não fica negativo; permitir saldo negativo depende da política da loja (pendente) e é configurável.
+ * mesmo produto são serializadas pela linha do saldo. A política aprovada para o piloto permite saldo negativo; com
+ * `mercadinho.estoque.permitir-saldo-negativo=false` só vence quem encontra saldo suficiente.
  */
 @Service
 public class VendaService {
 
     public enum Meio { DINHEIRO, CARTAO_DEBITO, CARTAO_CREDITO, PIX }
+
+    /** Credenciais do gerente ou supervisor presente que aprova o desconto; usadas só na validação, nunca gravadas. */
+    public record AprovacaoDesconto(String email, String senha) {
+        @Override
+        public String toString() {
+            return "AprovacaoDesconto[***]";
+        }
+    }
 
     public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
     }
@@ -60,7 +69,7 @@ public class VendaService {
     }
 
     public record Venda(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
-                        BigDecimal descontoTotal, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
+                        BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
                         OffsetDateTime criadoEm, List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos) {
     }
 
@@ -69,7 +78,7 @@ public class VendaService {
     }
 
     private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
-                              BigDecimal descontoTotal, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
+                              BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
                               OffsetDateTime criadoEm, String impressao) {
     }
 
@@ -88,7 +97,7 @@ public class VendaService {
     private static final int LIMITE_MAXIMO = 200;
 
     private static final String SELECT_VENDA = """
-            select id, numero, turno_id, operador_id, status, subtotal, desconto_total, total, total_pago, troco,
+            select id, numero, turno_id, operador_id, status, subtotal, desconto_total, desconto_aprovador_id, total, total_pago, troco,
                    criado_em, impressao
             from venda
             """;
@@ -96,13 +105,15 @@ public class VendaService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final CaixaService caixa;
+    private final LoginService login;
     private final boolean permitirSaldoNegativo;
 
-    public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
-                        @Value("${mercadinho.estoque.permitir-saldo-negativo:false}") boolean permitirSaldoNegativo) {
+    public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
+                        @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
+        this.login = login;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -114,7 +125,7 @@ public class VendaService {
 
     @Transactional
     public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
-                                    List<PagamentoVenda> pagamentosPedidos) {
+                                    List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao) {
         UUID lojaId = ator.lojaId();
         String chaveNorm = chave == null ? "" : chave.trim();
         if (chaveNorm.isEmpty() || chaveNorm.length() > 80) {
@@ -133,10 +144,7 @@ public class VendaService {
         }
         List<ItemVenda> itens = pedidos.stream().map(VendaService::normalizar).toList();
         List<PagamentoVenda> pagamentos = pagamentosPedidos.stream().map(VendaService::normalizar).toList();
-        if (itens.stream().anyMatch(i -> i.desconto().signum() > 0) && !ator.permissoes().contains(Permissao.DESCONTO_APROVAR)) {
-            throw new NegocioException(HttpStatus.FORBIDDEN, "DESCONTO_NAO_AUTORIZADO",
-                    "Desconto exige um perfil com permissão para aprovar descontos.");
-        }
+        boolean comDesconto = itens.stream().anyMatch(i -> i.desconto().signum() > 0);
         String impressao = impressao(turnoId, itens, pagamentos);
 
         // Reenvio comum (inclusive depois de timeout): devolve a venda original sem tocar em mais nada.
@@ -152,6 +160,7 @@ public class VendaService {
             return reenvio(lojaId, existente, impressao);
         }
         conferirReferencias(lojaId, pagamentos);
+        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao) : null;
 
         // Preços e dados do catálogo no momento da venda; ficam copiados nos itens.
         Map<UUID, ProdutoLinha> produtos = new LinkedHashMap<>();
@@ -226,13 +235,14 @@ public class VendaService {
         long numero = proximoNumero(lojaId);
         int criado = jdbc.sql("""
                 insert into venda (id, loja_id, numero, chave_operacao, impressao, turno_id, operador_id, subtotal,
-                                   desconto_total, total, total_pago, troco, caixa_movimento_id)
-                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov)
+                                   desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id)
+                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov)
                 on conflict (loja_id, chave_operacao) do nothing
                 """)
                 .param("id", vendaId).param("l", lojaId).param("n", numero).param("chave", chaveNorm).param("imp", impressao)
                 .param("t", turnoId).param("op", ator.usuarioId()).param("sub", subtotal).param("desc", descontoTotal)
-                .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId).update();
+                .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
+                .param("aprov", aprovadorId).update();
         if (criado == 0) {
             return reenvio(lojaId, porChave(lojaId, chaveNorm), impressao);
         }
@@ -267,8 +277,28 @@ public class VendaService {
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "VENDA_CONCLUIDA", "VENDA", vendaId.toString(),
                 "numero=" + numero + " turno=" + turnoId + " itens=" + linhas.size() + " total=" + total.toPlainString()
-                        + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString());
+                        + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString()
+                        + (aprovadorId == null ? "" : " aprovador=" + aprovadorId));
+        if (aprovadorId != null) {
+            auditoria.registrar(lojaId, aprovadorId, "DESCONTO_APROVADO", "VENDA", vendaId.toString(),
+                    "desconto=" + descontoTotal.toPlainString() + " operador=" + ator.usuarioId());
+        }
         return new ResultadoVenda(obter(lojaId, vendaId), false);
+    }
+
+    /**
+     * Quem aprova o desconto: o próprio operador, se o perfil permitir; senão o gerente ou supervisor presente,
+     * que informa as próprias credenciais (validadas na API, com bloqueio por falhas e auditoria).
+     */
+    private UUID aprovadorDoDesconto(SessaoUsuario ator, AprovacaoDesconto aprovacao) {
+        if (ator.permissoes().contains(Permissao.DESCONTO_APROVAR)) {
+            return ator.usuarioId();
+        }
+        if (aprovacao == null || aprovacao.email() == null || aprovacao.email().isBlank() || aprovacao.senha() == null) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "DESCONTO_NAO_AUTORIZADO",
+                    "Desconto exige a aprovação de um gerente ou supervisor (e-mail e senha dele).");
+        }
+        return login.aprovar(ator.lojaId(), aprovacao.email(), aprovacao.senha(), Permissao.DESCONTO_APROVAR);
     }
 
     /**
@@ -387,7 +417,7 @@ public class VendaService {
                 select id, meio, valor, referencia_externa from venda_pagamento
                 where venda_id = :v and loja_id = :l order by meio, id
                 """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
-        return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(),
+        return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
                 l.total(), l.totalPago(), l.troco(), l.criadoEm(), itens, pagamentos);
     }
 

@@ -25,6 +25,8 @@ create table venda (
     total_pago     numeric(14,2) not null,
     troco          numeric(14,2) not null default 0 check (troco >= 0),
     caixa_movimento_id uuid,
+    -- quem aprovou o desconto (obrigatório quando há desconto): o próprio operador, se puder, ou o gerente presente
+    desconto_aprovador_id uuid references usuario (id),
     criado_em      timestamptz   not null default now(),
     unique (id, loja_id),
     unique (loja_id, chave_operacao),
@@ -32,8 +34,9 @@ create table venda (
     foreign key (turno_id, loja_id) references turno_caixa (id, loja_id),
     -- adiada até o fim da transação: a venda reserva a chave antes do lançamento no caixa
     foreign key (caixa_movimento_id, loja_id) references caixa_movimento (id, loja_id) deferrable initially deferred,
-    check (total =subtotal - desconto_total),
-    check (total_pago = total + troco)
+    check (total = subtotal - desconto_total),
+    check (total_pago = total + troco),
+    check (desconto_total = 0 or desconto_aprovador_id is not null)
 );
 create index ix_venda_turno on venda (turno_id, criado_em);
 create index ix_venda_loja_criado on venda (loja_id, criado_em desc);
