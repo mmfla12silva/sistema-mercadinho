@@ -1,0 +1,33 @@
+# Ambiente local de desenvolvimento: banco PostgreSQL e API.
+# Credenciais abaixo são apenas de desenvolvimento; sobrescreva via .env (fora do Git).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-mercadinho}
+      POSTGRES_USER: ${DB_USER:-mercadinho}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-mercadinho_dev}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - mercadinho-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./apps/api
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-mercadinho}
+      DB_USER: ${DB_USER:-mercadinho}
+      DB_PASSWORD: ${DB_PASSWORD:-mercadinho_dev}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mercadinho-db:
