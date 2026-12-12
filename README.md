@@ -200,6 +200,10 @@ Testes automatizados da lógica (fila, catálogo, sessão, quantidade) rodam com
 - **Backup e restauração:** backups criptografados do PostgreSQL com cópia isolada, retenção e alertas (perfil `ops` do Compose). O procedimento, as metas de RPO e RTO e os ensaios registrados estão em [ops/RUNBOOK-RECUPERACAO.md](ops/RUNBOOK-RECUPERACAO.md) e [ops/registro-restauracoes.md](ops/registro-restauracoes.md). Para ensaiar: `./ops/ensaio-restauracao.ps1` (precisa de `BACKUP_PASSPHRASE` no `.env`).
 - **Pendente:** ensaio em homologação (o registro atual é local), definição final das metas de RPO e RTO com a operação e destino real da cópia isolada.
 
+### Homologação e piloto assistido (QA-01)
+
+[docs/homologacao-piloto.md](docs/homologacao-piloto.md) traz a matriz de fluxos críticos, o roteiro nos equipamentos, o registro de aceite por área, as pendências impeditivas e os passos de entrada e retorno de operação. Com a API no ar, `.\ops\smoke-piloto.ps1` percorre pela API permissões, isolamento por loja, recebimento, venda, caixa, reenvio idempotente, revogação e auditoria com dados sintéticos (só em ambiente local ou de homologação). Aceite, equipamentos reais e decisões da loja ficam **pendentes** até os responsáveis registrarem.
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:
