@@ -64,6 +64,27 @@ public class CaixaService {
     private record ExistenteLinha(UUID id, String impressao) {
     }
 
+    /**
+     * Composição do numerário do turno (só movimentos confirmados). `esperado` = fundo + vendas em dinheiro
+     * + suprimentos - sangrias - devoluções. Os totais de cartão e Pix não entram no numerário: servem à
+     * conferência com a maquininha e o extrato.
+     */
+    public record Conciliacao(UUID turnoId, String status, BigDecimal fundoInicial, BigDecimal totalVendas,
+                              BigDecimal totalSuprimentos, BigDecimal totalSangrias, BigDecimal totalDevolucoes,
+                              BigDecimal esperado, int sangriasPendentes, BigDecimal totalCartaoDebito,
+                              BigDecimal totalCartaoCredito, BigDecimal totalPix, BigDecimal toleranciaDiferenca) {
+    }
+
+    public record Fechamento(UUID id, UUID turnoId, UUID operadorId, BigDecimal fundoInicial, BigDecimal totalVendas,
+                             BigDecimal totalSuprimentos, BigDecimal totalSangrias, BigDecimal totalDevolucoes,
+                             BigDecimal esperado, BigDecimal contado, BigDecimal diferenca, String justificativa,
+                             BigDecimal totalCartaoDebito, BigDecimal totalCartaoCredito, BigDecimal totalPix,
+                             OffsetDateTime fechadoEm) {
+    }
+
+    public record ResultadoFechamento(Fechamento fechamento, boolean repetido) {
+    }
+
     private static final BigDecimal MAX_VALOR = new BigDecimal("9999999999.99");
     private static final int LIMITE_PADRAO = 50;
     private static final int LIMITE_MAXIMO = 200;
@@ -89,12 +110,19 @@ public class CaixaService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final BigDecimal limiteSemAutorizacao;
+    private final BigDecimal toleranciaFechamento;
 
     public CaixaService(JdbcClient jdbc, AuditoriaService auditoria,
-                        @Value("${mercadinho.caixa.limite-sangria-sem-autorizacao:200.00}") BigDecimal limiteSemAutorizacao) {
+                        @Value("${mercadinho.caixa.limite-sangria-sem-autorizacao:200.00}") BigDecimal limiteSemAutorizacao,
+                        @Value("${mercadinho.caixa.tolerancia-diferenca-fechamento:0.00}") BigDecimal toleranciaFechamento) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.limiteSemAutorizacao = limiteSemAutorizacao;
+        this.toleranciaFechamento = toleranciaFechamento.abs();
+    }
+
+    public BigDecimal toleranciaFechamento() {
+        return toleranciaFechamento;
     }
 
     public BigDecimal limiteSemAutorizacao() {
@@ -366,6 +394,137 @@ public class CaixaService {
         jdbc.sql("select 1 from caixa_movimento where id = :id and loja_id = :l for update")
                 .param("id", movimentoId).param("l", lojaId).query(Integer.class).single();
         return obterMovimento(lojaId, movimentoId);
+    }
+
+    // ---------- fechamento e conciliação (CX-02) ----------
+
+    /** Calcula o numerário esperado do turno, sem fechar. Para turno fechado, devolve a composição final. */
+    @Transactional(readOnly = true)
+    public Conciliacao conciliar(UUID lojaId, UUID turnoId) {
+        String status = jdbc.sql("select status from turno_caixa where id = :id and loja_id = :l")
+                .param("id", turnoId).param("l", lojaId).query(String.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "TURNO_NAO_ENCONTRADO", "Turno não encontrado."));
+        return montarConciliacao(lojaId, turnoId, status);
+    }
+
+    private record Soma(BigDecimal fundo, BigDecimal vendas, BigDecimal suprimentos, BigDecimal sangrias,
+                        BigDecimal devolucoes, int pendentes) {
+    }
+
+    private record Meios(BigDecimal debito, BigDecimal credito, BigDecimal pix) {
+    }
+
+    private Conciliacao montarConciliacao(UUID lojaId, UUID turnoId, String status) {
+        Soma s = jdbc.sql("""
+                select coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'FUNDO_INICIAL'), 0) as fundo,
+                       coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'VENDA'), 0) as vendas,
+                       coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'SUPRIMENTO'), 0) as suprimentos,
+                       coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'SANGRIA'), 0) as sangrias,
+                       coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'DEVOLUCAO'), 0) as devolucoes,
+                       cast(count(*) filter (where status = 'PENDENTE') as integer) as pendentes
+                from caixa_movimento where turno_id = :t and loja_id = :l
+                """).param("t", turnoId).param("l", lojaId).query(Soma.class).single();
+        Meios m = jdbc.sql("""
+                select coalesce(sum(p.valor) filter (where p.meio = 'CARTAO_DEBITO'), 0) as debito,
+                       coalesce(sum(p.valor) filter (where p.meio = 'CARTAO_CREDITO'), 0) as credito,
+                       coalesce(sum(p.valor) filter (where p.meio = 'PIX'), 0) as pix
+                from venda_pagamento p join venda v on v.id = p.venda_id and v.loja_id = p.loja_id
+                where v.turno_id = :t and v.loja_id = :l
+                """).param("t", turnoId).param("l", lojaId).query(Meios.class).single();
+        BigDecimal esperado = s.fundo().add(s.vendas()).add(s.suprimentos()).subtract(s.sangrias()).subtract(s.devolucoes());
+        return new Conciliacao(turnoId, status, s.fundo(), s.vendas(), s.suprimentos(), s.sangrias(), s.devolucoes(),
+                esperado, s.pendentes(), m.debito(), m.credito(), m.pix(), toleranciaFechamento);
+    }
+
+    /**
+     * Fecha o turno do operador da sessão: calcula o esperado sob a trava do turno, grava o contado, a diferença
+     * e a justificativa (obrigatória quando |diferença| excede a tolerância) e passa o turno a FECHADO. Com o turno
+     * fechado, venda, suprimento e sangria são recusados (409 TURNO_FECHADO, também por gatilho no banco).
+     * Reenvio com a mesma chave devolve o fechamento original.
+     */
+    @Transactional
+    public ResultadoFechamento fechar(SessaoUsuario ator, UUID turnoId, String chave, BigDecimal contadoBruto,
+                                      String justificativa) {
+        UUID lojaId = ator.lojaId();
+        String chaveNorm = chave(chave);
+        BigDecimal contado = valor(contadoBruto, true, "O valor contado deve ser zero ou mais");
+        String just = justificativa == null || justificativa.isBlank() ? null : justificativa.trim();
+        if (just != null && (just.length() < 3 || just.length() > 200)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "JUSTIFICATIVA_INVALIDA",
+                    "A justificativa deve ter de 3 a 200 caracteres.");
+        }
+        String impressao = impressao("FECHAMENTO", turnoId.toString(), contado.toPlainString(), just == null ? "" : just);
+
+        TurnoTrava turno = travarTurno(lojaId, turnoId);
+        if (!turno.operadorId().equals(ator.usuarioId())) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "TURNO_DE_OUTRO_OPERADOR",
+                    "Só o operador que abriu o turno pode fechá-lo.");
+        }
+        var existente = jdbc.sql("select id, impressao from fechamento_turno where loja_id = :l and chave_operacao = :c")
+                .param("l", lojaId).param("c", chaveNorm).query(ExistenteLinha.class).optional();
+        if (existente.isPresent()) {
+            Fechamento original = obterFechamento(lojaId, existente.get().id());
+            if (!existente.get().impressao().equals(impressao) || !original.turnoId().equals(turnoId)) {
+                throw conflitoChave();
+            }
+            return new ResultadoFechamento(original, true);
+        }
+        if (!turno.status().equals("ABERTO")) {
+            throw new NegocioException(HttpStatus.CONFLICT, "TURNO_FECHADO", "O turno já está fechado.");
+        }
+        Conciliacao c = montarConciliacao(lojaId, turnoId, "ABERTO");
+        if (c.sangriasPendentes() > 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "SANGRIAS_PENDENTES", "Há " + c.sangriasPendentes()
+                    + " sangria(s) aguardando autorização. Peça a decisão do gerente antes de fechar o turno.");
+        }
+        BigDecimal diferenca = contado.subtract(c.esperado());
+        if (diferenca.abs().compareTo(toleranciaFechamento) > 0 && just == null) {
+            throw new NegocioException(HttpStatus.UNPROCESSABLE_ENTITY, "JUSTIFICATIVA_OBRIGATORIA",
+                    "Há diferença de " + diferenca.toPlainString() + " entre o contado e o esperado ("
+                            + c.esperado().toPlainString() + "). Informe a justificativa.");
+        }
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                insert into fechamento_turno (id, loja_id, turno_id, chave_operacao, impressao, operador_id, fundo_inicial,
+                    total_vendas, total_suprimentos, total_sangrias, total_devolucoes, esperado, contado, diferenca,
+                    justificativa, total_cartao_debito, total_cartao_credito, total_pix)
+                values (:id, :l, :t, :chave, :imp, :op, :fundo, :vendas, :sup, :sang, :dev, :esp, :cont, :dif, :just,
+                        :deb, :cre, :pix)
+                """)
+                .param("id", id).param("l", lojaId).param("t", turnoId).param("chave", chaveNorm).param("imp", impressao)
+                .param("op", ator.usuarioId()).param("fundo", c.fundoInicial()).param("vendas", c.totalVendas())
+                .param("sup", c.totalSuprimentos()).param("sang", c.totalSangrias()).param("dev", c.totalDevolucoes())
+                .param("esp", c.esperado()).param("cont", contado).param("dif", diferenca).param("just", just)
+                .param("deb", c.totalCartaoDebito()).param("cre", c.totalCartaoCredito()).param("pix", c.totalPix()).update();
+        jdbc.sql("update turno_caixa set status = 'FECHADO', fechado_em = now() where id = :id and loja_id = :l")
+                .param("id", turnoId).param("l", lojaId).update();
+        auditoria.registrar(lojaId, ator.usuarioId(), "CAIXA_TURNO_FECHADO", "TURNO_CAIXA", turnoId.toString(),
+                "esperado=" + c.esperado().toPlainString() + " contado=" + contado.toPlainString()
+                        + " diferenca=" + diferenca.toPlainString() + (just == null ? "" : " justificativa=" + just));
+        return new ResultadoFechamento(obterFechamento(lojaId, id), false);
+    }
+
+    private static final String SELECT_FECHAMENTO = """
+            select id, turno_id, operador_id, fundo_inicial, total_vendas, total_suprimentos, total_sangrias,
+                   total_devolucoes, esperado, contado, diferenca, justificativa, total_cartao_debito,
+                   total_cartao_credito, total_pix, fechado_em
+            from fechamento_turno
+            """;
+
+    @Transactional(readOnly = true)
+    public Fechamento obterFechamento(UUID lojaId, UUID id) {
+        return jdbc.sql(SELECT_FECHAMENTO + " where id = :id and loja_id = :l").param("id", id).param("l", lojaId)
+                .query(Fechamento.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "FECHAMENTO_NAO_ENCONTRADO",
+                        "Fechamento não encontrado."));
+    }
+
+    @Transactional(readOnly = true)
+    public Fechamento fechamentoDoTurno(UUID lojaId, UUID turnoId) {
+        return jdbc.sql(SELECT_FECHAMENTO + " where turno_id = :t and loja_id = :l").param("t", turnoId).param("l", lojaId)
+                .query(Fechamento.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "FECHAMENTO_NAO_ENCONTRADO",
+                        "Este turno ainda não foi fechado."));
     }
 
     // ---------- consulta ----------

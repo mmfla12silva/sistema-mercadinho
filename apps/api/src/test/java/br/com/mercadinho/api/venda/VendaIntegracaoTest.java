@@ -1,6 +1,7 @@
 package br.com.mercadinho.api.venda;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -559,5 +560,96 @@ class VendaIntegracaoTest {
 
     JsonNode corpo(ResultActions r) throws Exception {
         return json.readTree(r.andReturn().getResponse().getContentAsString());
+    }
+
+    // ---------- fechamento e conciliação do turno (CX-02) ----------
+
+    @Test
+    void fechamentoConciliaVendaSangriaESuprimentoEBloqueiaNovasVendas() throws Exception {
+        // dinheiro líquido: 2 x 10,00 pagos com 50,00 (troco 30,00) = 20,00; Pix não entra no numerário
+        vender(caixa, "cx-v1", turno, "[" + item(arroz, "2", null, null) + "]", "[" + pagamento("DINHEIRO", "50.00", null) + "]")
+                .andExpect(status().isCreated());
+        vender(caixa, "cx-v2", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("PIX", "10.00", "E2E-CX-1") + "]")
+                .andExpect(status().isCreated());
+        caixaPost(caixa, turno, "suprimentos", "{\"chaveOperacao\":\"cx-s1\",\"valor\":25.00,\"motivo\":\"Troco extra\"}").andExpect(status().isCreated());
+        caixaPost(caixa, turno, "sangrias", "{\"chaveOperacao\":\"cx-g1\",\"valor\":30.00,\"motivo\":\"Recolhimento\"}").andExpect(status().isCreated());
+
+        // 100 (fundo) + 20 (venda) + 25 (suprimento) - 30 (sangria) = 115
+        mvc.perform(get("/api/v1/lojas/{l}/caixa/turnos/{t}/conciliacao", loja1, turno).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fundoInicial").value(100.00))
+                .andExpect(jsonPath("$.totalVendas").value(20.00)).andExpect(jsonPath("$.totalSuprimentos").value(25.00))
+                .andExpect(jsonPath("$.totalSangrias").value(30.00)).andExpect(jsonPath("$.totalDevolucoes").value(0))
+                .andExpect(jsonPath("$.esperado").value(115.00)).andExpect(jsonPath("$.totalPix").value(10.00));
+
+        fechar(caixa, turno, "cx-f1", "115.00", null).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.esperado").value(115.00)).andExpect(jsonPath("$.contado").value(115.00))
+                .andExpect(jsonPath("$.diferenca").value(0));
+        assertThat(jdbc.queryForObject("select status from turno_caixa where id = ?::uuid", String.class, turno)).isEqualTo("FECHADO");
+
+        vender(caixa, "cx-v3", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("TURNO_FECHADO"));
+        caixaPost(caixa, turno, "suprimentos", "{\"chaveOperacao\":\"cx-s2\",\"valor\":5.00,\"motivo\":\"Depois de fechar\"}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("TURNO_FECHADO"));
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("7");
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'CAIXA_TURNO_FECHADO'", Integer.class, loja1)).isEqualTo(1);
+    }
+
+    @Test
+    void diferencaExigeJustificativaEFicaRegistradaComReenvioSeguro() throws Exception {
+        vender(caixa, "dif-v1", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isCreated()); // esperado 110,00
+        fechar(caixa, turno, "dif-1", "105.00", null).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.codigo").value("JUSTIFICATIVA_OBRIGATORIA"));
+        fechar(caixa, turno, "dif-1", "105.00", "   ").andExpect(status().isUnprocessableEntity());
+        assertThat(jdbc.queryForObject("select status from turno_caixa where id = ?::uuid", String.class, turno)).isEqualTo("ABERTO");
+
+        JsonNode fechamento = corpo(fechar(caixa, turno, "dif-1", "105.00", "Troco dado a maior").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.diferenca").value(-5.00)).andExpect(jsonPath("$.justificativa").value("Troco dado a maior")));
+        // reenvio devolve o original; a mesma chave com outro valor é recusada
+        fechar(caixa, turno, "dif-1", "105.00", "Troco dado a maior").andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(fechamento.get("id").asText()));
+        fechar(caixa, turno, "dif-1", "110.00", null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("CHAVE_OPERACAO_REUTILIZADA"));
+        fechar(caixa, turno, "dif-2", "110.00", null).andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("TURNO_FECHADO"));
+        mvc.perform(get("/api/v1/lojas/{l}/caixa/turnos/{t}/fechamento", loja1, turno).header("Authorization", "Bearer " + gerente))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.contado").value(105.00)).andExpect(jsonPath("$.esperado").value(110.00));
+        assertThat(contagem("fechamento_turno")).isEqualTo(1);
+    }
+
+    @Test
+    void sangriaPendenteImpedeFecharEApenasOOperadorDoTurnoFecha() throws Exception {
+        caixaPost(caixa, turno, "suprimentos", "{\"chaveOperacao\":\"pe-s1\",\"valor\":500.00,\"motivo\":\"Reforço\"}").andExpect(status().isCreated());
+        caixaPost(caixa, turno, "sangrias", "{\"chaveOperacao\":\"pe-g1\",\"valor\":300.00,\"motivo\":\"Cofre\"}")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDENTE"));
+        fechar(caixa, turno, "pe-f1", "600.00", null).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("SANGRIAS_PENDENTES"));
+        fechar(gerente, turno, "pe-f2", "600.00", null).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("TURNO_DE_OUTRO_OPERADOR"));
+        fechar(estoquista, turno, "pe-f3", "600.00", null).andExpect(status().isForbidden());
+        fechar(outraLoja, turno, "pe-f4", "600.00", null).andExpect(status().isForbidden());
+        assertThat(contagem("fechamento_turno")).isZero();
+    }
+
+    @Test
+    void bancoRecusaMovimentoEmTurnoFechado() throws Exception {
+        fechar(caixa, turno, "bd-f1", "100.00", null).andExpect(status().isCreated());
+        assertThatThrownBy(() -> jdbc.update("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao, operador_id,
+                                             saldo_antes, saldo_depois)
+                select gen_random_uuid(), loja_id, id, 'SUPRIMENTO', 'CONFIRMADO', 5, 'Direto no banco', 'bd-x', 'x', operador_id, 100, 105
+                from turno_caixa where id = ?::uuid
+                """, turno)).hasMessageContaining("fechado");
+        assertThatThrownBy(() -> jdbc.update("delete from fechamento_turno where turno_id = ?::uuid", turno)).hasMessageContaining("imutável");
+    }
+
+    ResultActions fechar(String token, String turnoId, String chave, String contado, String justificativa) throws Exception {
+        String corpo = "{\"chaveOperacao\":\"" + chave + "\",\"valorContado\":" + contado
+                + (justificativa == null ? "" : ",\"justificativa\":\"" + justificativa + "\"") + "}";
+        return caixaPost(token, turnoId, "fechar", corpo);
+    }
+
+    ResultActions caixaPost(String token, String turnoId, String rota, String corpo) throws Exception {
+        return mvc.perform(post("/api/v1/lojas/{l}/caixa/turnos/{t}/" + rota, loja1, turnoId).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(corpo));
     }
 }
