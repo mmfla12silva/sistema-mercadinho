@@ -75,6 +75,17 @@ Recebimentos, saldo e movimentos ficam em `/api/v1/lojas/{lojaId}/estoque`, semp
 - **Fornecedores:** `POST` e `GET .../fornecedores` (nome único por loja), cadastro mínimo para identificar a origem; o cadastro completo e pedidos de compra ficam em COM-01 (#25).
 - **Fora desta entrega:** saldo por lote, validade e alertas de reposição (EST-03, #26), vendas e devoluções (os tipos de movimento já estão previstos no banco), recebimento parcial contra pedido (COM-01) e telas dos clientes. A política de saldo negativo e quais produtos exigem lote e validade seguem pendentes de decisão da loja; por ora `lote` e `validade` são opcionais e apenas registrados. `packages/contracts` traz `clienteEstoque`.
 
+### Documento fiscal da venda (FISC-01)
+
+Ciclo do documento fiscal em `/api/v1/lojas/{lojaId}/vendas/{vendaId}/fiscal`, independente do emissor (porta `EmissorFiscal`). **Emitir** exige `PDV_OPERAR`; **cancelar** exige `ESTORNO_APROVAR`; **consultar o emissor** aceita as duas. Sempre na loja da sessão.
+
+- **Emissor:** `mercadinho.fiscal.emissor` (env `MERCADINHO_FISCAL_EMISSOR`). O padrão `desativado` recusa a emissão com `409 FISCAL_NAO_CONFIGURADO`, porque o cenário fiscal ainda depende da DISC-02 (#2). `simulado` ativa o emissor de homologação, **sem valor fiscal e nunca para produção**.
+- **Um documento por venda:** `POST .../fiscal/emissao` repetido não cria outro documento. Rejeição volta `200` com `situacao: REJEITADO` e o motivo.
+- **Retorno incerto:** perda de retorno volta `202` com `INCERTO`; a API consulta o emissor pela correlação **antes** de qualquer novo envio (`POST .../fiscal/consulta` faz só a consulta). Consulta sem resposta responde `409 RETORNO_INCERTO`.
+- **Cancelamento:** `POST .../fiscal/cancelamento` só vale para venda já cancelada no PDV e documento autorizado.
+- **Matriz de homologação, decisão de aplicabilidade e pendências:** [docs/homologacao-fiscal.md](docs/homologacao-fiscal.md). `packages/contracts` traz `clienteFiscal`.
+- **Fora desta entrega:** emissor real, devolução parcial com documento, contingência (#30), emissão automática na finalização da venda e telas.
+
 ### Contagem, perdas e ajustes de estoque (EST-02)
 
 Pedidos de contagem, perda e ajuste ficam em `/api/v1/lojas/{lojaId}/estoque/ajustes`, sempre filtrados pela loja da sessão. **Registrar** exige `CONTAGEM_REGISTRAR` (Estoquista, Gerente, Administrador); **aprovar e rejeitar** exigem `AJUSTE_APROVAR` (Gerente, Administrador); consultar aceita também `RELATORIO_CONSULTAR`. Registro, aprovação e rejeição são auditados.
@@ -133,7 +144,7 @@ Vendas ficam em `/api/v1/lojas/{lojaId}/vendas`, sempre filtradas pela loja da s
 - **Timeout de cartão ou Pix:** a referência é única por loja e meio. Após o timeout, `GET .../vendas?referenciaPagamento=<referência>` localiza a tentativa original (`clienteVendas.localizarPorReferencia`): com resultado, retome com a mesma chave; lista vazia indica que nada foi registrado e o caso segue para a conciliação (FIN-02, #29). Registrar a mesma transação sob outra chave é `409 REFERENCIA_PAGAMENTO_JA_REGISTRADA`.
 - **Última unidade e saldo negativo:** a baixa é uma atualização atômica do saldo, então vendas simultâneas nunca perdem baixa. **Política aprovada para o piloto:** a venda pode deixar o saldo negativo (o saldo e o razão de movimentos registram o negativo). `ESTOQUE_PERMITIR_SALDO_NEGATIVO=false` recusa a venda que passaria do saldo: só vence a que encontra saldo suficiente e as demais recebem `409 ESTOQUE_INSUFICIENTE`.
 - **Consulta e reimpressão:** `GET .../vendas/{id}` devolve a venda original (base da reimpressão do comprovante) e `GET .../vendas?turnoId=` lista as do turno. Vendas, itens e pagamentos são imutáveis no banco; cancelamento e devolução são eventos que referenciam a venda (PDV-03, abaixo).
-- **Fora desta entrega:** tela de pagamento e comprovante nos clientes (o carrinho do PDV-01 ainda não chama a finalização), contingência offline (PDV-04, #30), documento fiscal, devolução e estorno, desconto sobre o total e desconto no total da venda. `packages/contracts` traz `clienteVendas`.
+- **Fora desta entrega:** tela de pagamento e comprovante nos clientes (o carrinho do PDV-01 ainda não chama a finalização), contingência offline (PDV-04, #30), documento fiscal (FISC-01, abaixo), devolução e estorno, desconto sobre o total e desconto no total da venda. `packages/contracts` traz `clienteVendas`.
 
 ### Cancelar e devolver vendas (PDV-03)
 
@@ -167,6 +178,19 @@ A Web é uma PWA instalável: `apps/web/public` traz o manifesto (`manifest.webm
 - **PDV:** mostra "Sem conexão" no topo, no rodapé e na escolha do pagamento: venda, pagamento, caixa e fiscal **só são confirmados pelo servidor**; nada é concluído offline (a contingência segue em PDV-04, #30). O carrinho é um **rascunho local** (por operador e loja), restaurado após recarregar. Sem rede, a leitura de produtos usa o catálogo salvo e informa a data dele.
 - **Contagem (aba Contagem, permissão `CONTAGEM_REGISTRAR`):** consulta o catálogo salvo, guarda o rascunho a cada alteração e enfileira a contagem com `chaveOperacao` gerada uma vez. Ao recuperar a conexão: valida a sessão (`GET /auth/sessao`), envia as pendências em ordem com a mesma chave (a API devolve `200` com o original, sem duplicar) e só então atualiza o catálogo. Rejeição, falta de permissão (403) e conflito (409) ficam na fila com a mensagem da API, para **tentar de novo ou descartar** por decisão do usuário; sessão revogada (401) interrompe o envio e pede novo login. A tela mostra pendentes, problemas, última sincronização e data do catálogo.
 - **Limites desta entrega:** o login exige a API online (o token fica só em memória), então após recarregar offline é preciso reconectar para entrar e retomar rascunhos e fila; a API ainda não filtra o catálogo por alteração, então a atualização traz o catálogo inteiro (a falha no meio preserva o anterior); recebimentos offline, venda/caixa/fiscal em contingência e a escolha de aparelhos ficam para #15, #30 e a definição com a loja. A fila e o armazenamento local da Web foram escritos em `apps/web/src/offline`, espelhando os de `apps/mobile` (#15): unificar em pacote compartilhado depois do merge. **A instalação nos aparelhos do piloto ainda precisa ser demonstrada.**
+
+### App de estoque React Native (MOB-01)
+
+App Expo em `apps/mobile` (Android prioritário no piloto). Perfil e loja vêm da API; o app só reflete as permissões: **Contagem** exige `CONTAGEM_REGISTRAR`, **Recebimento** exige `ESTOQUE_MOVIMENTAR`, e a busca de produto aceita qualquer um dos dois.
+
+- **Login e sessão:** e-mail e senha (e código da loja só para quem tem mais de uma) em `POST /auth/login`. O primeiro acesso exige a API. O token fica no cofre do sistema (`expo-secure-store`). Ao abrir o app a sessão é revalidada em `GET /auth/sessao`: sem rede segue com a sessão já verificada (modo offline); 401 ou vencimento pedem novo login. A fila só envia depois de revalidar. Sair apaga o token e avisa se há pendências. Login provisório até AUTH-02 (#44), que entrega as telas compartilhadas.
+- **Busca:** câmera (EAN-13/8, UPC, Code 128/39) ou digitação por código de barras, SKU ou nome. Com rede, a API responde (`/produtos/codigo/{codigo}` e depois `?q=`); sem rede, usa o catálogo salvo no aparelho e mostra a data dele.
+- **Contagem e recebimento:** a operação é gravada primeiro na fila do aparelho com uma `chaveOperacao` gerada uma vez, e então enviada a `POST /estoque/ajustes` ou `POST /estoque/recebimentos`. O retorno da API (divergência calculada, recebimento confirmado) aparece na tela e no histórico. Contagem não altera o saldo: a divergência segue para aprovação (EST-02).
+- **Offline:** catálogo e fila ficam em `AsyncStorage` sob chaves `loja + usuário`, então outro usuário ou loja no mesmo aparelho não vê nem envia as pendências. A fila sobrevive à reinicialização (operação interrompida no envio volta a pendente e reenvia com a mesma chave, sem duplicar). Sincroniza ao abrir, ao voltar ao primeiro plano, a cada 30 s e no botão. Rede e 5xx mantêm pendente; 401 pausa e pede login; 403 vira *Sem permissão*, 409 `CHAVE_OPERACAO_REUTILIZADA` vira *Conflito* e demais 4xx *Rejeitada*, todos visíveis com a mensagem da API, sem sobrescrever nada (reenfileirar ou descartar é decisão do usuário). A tela mostra pendentes, problemas e a última sincronização.
+- **Layout:** uma coluna no celular; a partir de 768 dp (tablet) operação e fila lado a lado.
+- **Pendências:** o protocolo de sincronização bidirecional e incremental é de #16 (PWA-01); aqui o catálogo é baixado por inteiro e a fila usa os contratos atuais. **A validação em dispositivo real (câmera, modo avião, reinício com contagem na fila, celular e tablet) ainda precisa ser feita.** Sem recebimento em lote, lote e validade, nem aprovação de ajustes no app.
+
+Testes automatizados da lógica (fila, catálogo, sessão, quantidade) rodam com `npm test -w @mercadinho/mobile`.
 
 ### API fora do Docker (desenvolvimento)
 
