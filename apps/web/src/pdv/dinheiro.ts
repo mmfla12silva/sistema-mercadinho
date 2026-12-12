@@ -51,3 +51,16 @@ export function lerQuantidade(texto: string, unidade: Unidade): number | null {
   if (unidadeInteira(unidade) && milesimos % MILESIMOS !== 0) return null;
   return milesimos;
 }
+
+/** Lê um valor em reais digitado ("10", "10,5", "10.50") e devolve centavos, ou `null` se inválido ou zero. */
+export function lerValorEmCentavos(texto: string): number | null {
+  const m = /^(\d{1,7})(?:[.,](\d{1,2}))?$/.exec(texto.trim());
+  if (!m) return null;
+  const centavos = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+  return centavos > 0 ? centavos : null;
+}
+
+/** Centavos para o campo de digitação ("24,90"), sem símbolo de moeda. */
+export function centavosParaCampo(centavos: number): string {
+  return (centavos / 100).toFixed(2).replace('.', ',');
+}

@@ -1,6 +1,7 @@
 import {
   clienteCaixa,
   clienteCatalogo,
+  clienteVendas,
   consultarSaude,
   consultarSessao,
   entrar,
@@ -10,6 +11,7 @@ import {
   type LoginResposta,
   type SaudeResposta,
   type TurnoCaixa,
+  type VendaRegistrada,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Contagem } from './estoque/Contagem';
@@ -19,7 +21,9 @@ import { catalogoComReserva } from './offline/catalogo';
 import { useConexao } from './offline/conexao';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
-import { Pdv } from './pdv/Pdv';
+import { Pdv, type ImpressaoPdv, type ServicoVendasPdv } from './pdv/Pdv';
+import { Perifericos } from './pdv/Perifericos';
+import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
 
 type Estado =
@@ -95,6 +99,22 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
   const [turno, setTurno] = useState<TurnoCaixa | null | undefined>(undefined);
   const [inicial, setInicial] = useState<Carrinho | null | undefined>(undefined);
+  const [fechando, setFechando] = useState(false);
+  const caixa = useMemo(() => clienteCaixa(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const vendas = useMemo<ServicoVendasPdv>(() => {
+    const c = clienteVendas(sessao.loja.id, token, API_URL);
+    return {
+      finalizar: (v) => c.finalizar(v),
+      localizarPorReferencia: (r) => c.localizarPorReferencia(r),
+      ultimaDoTurno: async (turnoId) => (await c.vendas({ turnoId })).reduce<VendaRegistrada | null>((a, v) => (!a || v.numero > a.numero ? v : a), null),
+    };
+  }, [sessao.loja.id, token]);
+  // No Desktop, imprimir e ler a balança passam pelo IPC; na Web não há periféricos.
+  const periferico = window.mercadinho?.perifericos;
+  const impressao = useMemo<ImpressaoPdv | undefined>(
+    () => (periferico ? { imprimir: (comprovante, o) => periferico.imprimirComprovante({ comprovante, ...o }) } : undefined),
+    [periferico],
+  );
 
   // O rascunho do carrinho é restaurado antes do PDV abrir e regravado a cada mudança.
   useEffect(() => {
@@ -113,14 +133,14 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
 
   useEffect(() => {
     let ativo = true;
-    clienteCaixa(sessao.loja.id, token, API_URL)
+    caixa
       .turnos({ status: 'ABERTO', operadorId: sessao.usuario.id })
       .then((turnos) => ativo && setTurno(turnos[0] ?? null))
       .catch(() => ativo && setTurno(null));
     return () => {
       ativo = false;
     };
-  }, [sessao.loja.id, sessao.usuario.id, token, online]);
+  }, [caixa, sessao.usuario.id, online]);
 
   if (!temPermissao(sessao, 'PDV_OPERAR')) {
     return (
@@ -130,8 +150,38 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
     );
   }
   if (!rascunho) return <p>Carregando carrinho…</p>;
+  const podeCaixa = temPermissao(sessao, 'CAIXA_OPERAR');
+  if (turno === null && online && podeCaixa) {
+    return (
+      <AbrirTurno
+        abrir={(a) => caixa.abrirTurno(a)}
+        terminalInicial={window.localStorage?.getItem('mercadinho.terminal') ?? 'CAIXA-01'}
+        aoAbrir={(t) => {
+          window.localStorage?.setItem('mercadinho.terminal', t.terminal);
+          setTurno(t);
+        }}
+      />
+    );
+  }
+  if (fechando && turno) {
+    return (
+      <FecharTurno
+        turno={turno}
+        caixa={caixa}
+        aoVoltar={() => setFechando(false)}
+        aoFechar={() => {
+          setFechando(false);
+          setTurno(null);
+        }}
+      />
+    );
+  }
   return (
     <Pdv
+      vendas={turno ? vendas : undefined}
+      impressao={impressao}
+      pesar={periferico?.lerPeso}
+      aoFecharTurno={turno && podeCaixa ? () => setFechando(true) : undefined}
       catalogo={catalogo}
       loja={sessao.loja.nome}
       operador={sessao.usuario.nome}
@@ -143,7 +193,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
   );
 }
 
-type Aba = 'pdv' | 'contagem';
+type Aba = 'pdv' | 'contagem' | 'perifericos';
 type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -199,6 +249,11 @@ function AreaLogada({ login, online, aoFalharRede, aoEncerrar }: { login: LoginR
             PDV
           </button>
         )}
+        {podePdv && window.mercadinho && (
+          <button type="button" aria-pressed={aba === 'perifericos'} onClick={() => setAba('perifericos')}>
+            Periféricos
+          </button>
+        )}
         {podeContar && (
           <button type="button" aria-pressed={aba === 'contagem'} onClick={() => setAba('contagem')}>
             Contagem{sync && sync.pendentes + sync.comProblema > 0 ? ` (${sync.pendentes + sync.comProblema})` : ''}
@@ -206,6 +261,9 @@ function AreaLogada({ login, online, aoFalharRede, aoEncerrar }: { login: LoginR
         )}
       </nav>
       {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} />}
+      {aba === 'perifericos' && window.mercadinho && (
+        <Perifericos bridge={window.mercadinho.perifericos} podeTestar={temPermissao(sessao, 'CAIXA_AUTORIZAR')} />
+      )}
       {aba === 'contagem' &&
         (podeContar ? (
           sync ? (

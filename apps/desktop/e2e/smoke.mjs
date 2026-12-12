@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +19,24 @@ const appDir = path.resolve(aqui, '..');
 const raiz = path.resolve(appDir, '..', '..');
 const PORTA_API = 8099;
 const PORTA_DEBUG = 9333;
+const PORTA_IMPRESSORA = 9198;
 const empacotado = process.argv[2];
 const electron = empacotado ?? path.join(raiz, 'node_modules', 'electron', 'dist', 'electron.exe');
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'merc-e2e-'));
 const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abc';
 const sessaoApi = { usuario: { id: 'u1', nome: 'Ana Operadora', email: 'ana@loja.test' }, loja: { id: 'l1', nome: 'Loja Piloto' }, perfil: { id: 'p1', nome: 'Operador' }, permissoes: ['CONTAGEM_REGISTRAR'] };
 const log = [];
+// Impressora térmica simulada (TCP cru, como na porta 9100): guarda os bytes de cada trabalho.
+const trabalhos = [];
+const impressora = net.createServer((sock) => {
+  const partes = [];
+  sock.on('data', (d) => partes.push(d));
+  sock.on('end', () => trabalhos.push(Buffer.concat(partes)));
+  sock.on('error', () => undefined);
+});
+await new Promise((r) => impressora.listen(PORTA_IMPRESSORA, '127.0.0.1', r));
+fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ perifericos: { colunas: 42, impressora: { tipo: 'rede', host: '127.0.0.1', porta: PORTA_IMPRESSORA }, gaveta: { viaImpressora: true } } }));
+const COMPROVANTE = { loja: 'Loja Piloto', operador: 'Ana Operadora', terminal: 'CAIXA-01', numero: 7, emitidoEm: '2026-12-12T15:00:00Z', itens: [{ descricao: 'Arroz 5kg', unidade: 'UN', quantidade: 2, precoUnitario: 24.9, desconto: 0, total: 49.8 }], subtotal: 49.8, descontoTotal: 0, total: 49.8, totalPago: 50, troco: 0.2, pagamentos: [{ meio: 'DINHEIRO', valor: 50, referenciaExterna: null }] };
 let revogado = false;
 
 const api = http.createServer((req, res) => {
@@ -92,7 +105,29 @@ try {
   ok(true, 'interface carregou do esquema mercadinho-app e a saúde veio pelo IPC');
   ok((await ev(`location.href`)).startsWith('mercadinho-app://interface/'), 'renderer não roda em file: nem http:');
   ok((await ev(`typeof require + '|' + typeof process + '|' + typeof Buffer`)) === 'undefined|undefined|undefined', 'renderer sem Node (require/process/Buffer)');
-  ok(JSON.stringify(await ev(`Object.keys(window.mercadinho).sort()`)) === '["consultarSaude","sessao"]', 'preload expõe só consultarSaude e sessao');
+  ok(JSON.stringify(await ev(`Object.keys(window.mercadinho).sort()`)) === '["consultarSaude","perifericos","sessao"]', 'preload expõe só consultarSaude, perifericos e sessao');
+  ok(JSON.stringify(await ev(`Object.keys(window.mercadinho.perifericos).sort()`)) === '["abrirGaveta","imprimirComprovante","imprimirTeste","lerPeso","status"]', 'perifericos expõe só operações nomeadas (sem bytes crus)');
+
+  // periféricos: impressora e gaveta pelo IPC, com falha e recuperação
+  const st = await ev(`window.mercadinho.perifericos.status()`);
+  ok(st.impressora === 'CONFIGURADO' && st.gaveta === 'CONFIGURADO' && st.balanca === 'NAO_CONFIGURADO' && st.colunas === 42, 'status reflete o config.json do terminal');
+  const imp1 = await ev(`window.mercadinho.perifericos.imprimirComprovante({ comprovante: ${JSON.stringify(COMPROVANTE)}, reimpressao: false, abrirGaveta: true })`);
+  await espera(300);
+  ok(imp1.ok === true && trabalhos.length === 1, 'comprovante chega à impressora pelo IPC');
+  ok(trabalhos[0]?.includes(Buffer.from([0x1b, 0x70, 0x00])) && trabalhos[0]?.includes(Buffer.from([0x1d, 0x56])), 'venda em dinheiro: pulso da gaveta e corte no trabalho');
+  ok(trabalhos[0]?.toString('latin1').includes('Venda 7') && trabalhos[0]?.toString('latin1').includes('49,80'), 'cupom traz o número e o total da venda');
+  await ev(`window.mercadinho.perifericos.imprimirComprovante({ comprovante: ${JSON.stringify(COMPROVANTE)}, reimpressao: true, abrirGaveta: true })`);
+  await espera(300);
+  ok(trabalhos.length === 2 && !trabalhos[1].includes(Buffer.from([0x1b, 0x70, 0x00])) && trabalhos[1].toString('latin1').includes('REIMPRESS'), 'reimpressão sai marcada e sem abrir a gaveta');
+  ok((await ev(`window.mercadinho.perifericos.imprimirComprovante({ bytes: [27,112,0,50,250] })`)).codigo === 'DADOS_INVALIDOS' && trabalhos.length === 2, 'IPC recusa bytes crus e dados inválidos sem imprimir');
+  await new Promise((r) => impressora.close(r)); // impressora desligada: a porta recusa conexão
+  const imp3 = await ev(`window.mercadinho.perifericos.imprimirComprovante({ comprovante: ${JSON.stringify(COMPROVANTE)}, reimpressao: true, abrirGaveta: false })`);
+  ok(imp3.ok === false && ['INDISPONIVEL', 'TEMPO_ESGOTADO'].includes(imp3.codigo), 'impressora fora do ar volta como falha explicada, sem exceção');
+  await new Promise((r) => impressora.listen(PORTA_IMPRESSORA, '127.0.0.1', r));
+  const imp4 = await ev(`window.mercadinho.perifericos.imprimirComprovante({ comprovante: ${JSON.stringify(COMPROVANTE)}, reimpressao: true, abrirGaveta: false })`);
+  await espera(300);
+  ok(imp4.ok === true && trabalhos.length === 3, 'impressora de volta: reimpressão funciona');
+  ok((await ev(`window.mercadinho.perifericos.lerPeso()`)).codigo === 'NAO_CONFIGURADO', 'balança não configurada responde NAO_CONFIGURADO');
   ok(JSON.stringify(await ev(`Object.keys(window.mercadinho.sessao).sort()`)) === '["guardar","ler","limpar"]', 'sessao expõe só ler/guardar/limpar');
   ok((await ev(`window.mercadinho.sessao.guardar({token:'curto',expiraEm:'x'}).then(()=>'aceitou',e=>'rejeitou')`)) === 'rejeitou', 'IPC rejeita sessão em formato inválido');
 

@@ -15,23 +15,24 @@ import {
   escolherApiUrl,
   origemConfiavel,
   urlDaApi,
+  validarPedidoImpressao,
   validarSessaoGuardada,
 } from './ipc';
+import { lerConfigPerifericos } from './perifericos/config';
+import { criarPerifericos } from './perifericos/servico';
 
 // Interface empacotada localmente (extraResources) ou o build do Web em desenvolvimento.
 const raizInterface = app.isPackaged
   ? path.join(process.resourcesPath, 'web')
   : path.join(__dirname, '..', '..', 'web', 'dist');
 
-/** URL da API: variável de ambiente ou `apiUrl` em config.json na pasta de dados do aplicativo do terminal. */
-function lerApiUrl(): string {
-  let config: unknown;
+/** config.json da pasta de dados do aplicativo do terminal; ausente ou ilegível, vale o padrão. */
+function lerConfig(): unknown {
   try {
-    config = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8'));
   } catch {
-    // sem config.json: vale o padrão
+    return undefined;
   }
-  return escolherApiUrl(process.env.MERCADINHO_API_URL, config);
 }
 
 // O esquema próprio dá à interface uma origem estável (https-like) e permite encaminhar /api/ para a API
@@ -115,7 +116,8 @@ function confiavel(evento: IpcMainInvokeEvent): boolean {
   return origemConfiavel(evento.senderFrame?.url) && evento.senderFrame === evento.sender.mainFrame;
 }
 
-function registrarIpc(apiUrl: string): void {
+function registrarIpc(apiUrl: string, config: unknown): void {
+  const perifericos = criarPerifericos(lerConfigPerifericos(config));
   const cofre = criarCofreDeSessao(path.join(app.getPath('userData'), 'sessao.bin'), {
     disponivel: () => safeStorage.isEncryptionAvailable(),
     cifrar: (texto) => safeStorage.encryptString(texto),
@@ -134,6 +136,18 @@ function registrarIpc(apiUrl: string): void {
     return cofre.guardar(sessao);
   });
   ipcMain.handle(CANAIS.sessaoLimpar, (e) => (confiavel(e) ? cofre.limpar() : negar()));
+
+  // Periféricos: a venda já foi registrada pela API; cada operação devolve um resultado e nunca derruba a venda.
+  ipcMain.handle(CANAIS.perifericosStatus, (e) => (confiavel(e) ? perifericos.status() : negar()));
+  ipcMain.handle(CANAIS.imprimirComprovante, (e, valor: unknown) => {
+    if (!confiavel(e)) return negar();
+    const pedido = validarPedidoImpressao(valor);
+    if (!pedido) return { ok: false, codigo: 'DADOS_INVALIDOS', mensagem: 'Dados do comprovante inválidos.' };
+    return perifericos.imprimirComprovante(pedido.comprovante, { reimpressao: pedido.reimpressao, abrirGaveta: pedido.abrirGaveta });
+  });
+  ipcMain.handle(CANAIS.imprimirTeste, (e) => (confiavel(e) ? perifericos.imprimirTeste() : negar()));
+  ipcMain.handle(CANAIS.abrirGaveta, (e) => (confiavel(e) ? perifericos.abrirGaveta() : negar()));
+  ipcMain.handle(CANAIS.lerPeso, (e) => (confiavel(e) ? perifericos.lerPeso() : negar()));
 }
 
 // Uma instância por terminal: a segunda abertura só traz a janela existente para a frente.
@@ -148,12 +162,13 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
-    const apiUrl = lerApiUrl();
+    const config = lerConfig();
+    const apiUrl = escolherApiUrl(process.env.MERCADINHO_API_URL, config);
     // Sem permissões de dispositivo para o renderer (câmera, geolocalização etc.).
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     registrarInterface(apiUrl);
-    registrarIpc(apiUrl);
+    registrarIpc(apiUrl, config);
     criarJanela();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) criarJanela();
