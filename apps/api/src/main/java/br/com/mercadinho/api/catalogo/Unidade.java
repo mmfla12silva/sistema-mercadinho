@@ -13,4 +13,9 @@ public enum Unidade {
     public String descricao() {
         return descricao;
     }
+
+    /** Unidades contadas em peças inteiras; as demais aceitam fração (ex.: 0,350 kg). */
+    public boolean inteira() {
+        return this == UN || this == CX || this == PCT;
+    }
 }

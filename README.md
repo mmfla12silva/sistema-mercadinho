@@ -64,6 +64,17 @@ Produtos, unidades, códigos e preços ficam em `/api/v1/lojas/{lojaId}/produtos
 - **Inativar:** `PUT .../produtos/{id}` com `"ativo": false` tira o produto da busca padrão sem apagar nada.
 - **Fora desta entrega:** produto pesável, conversão de embalagem (CAT-02, #27), promoções (CAT-03, #37), importação e telas dos clientes. `packages/contracts` traz `clienteCatalogo`.
 
+### Recebimentos e movimentos de estoque (EST-01)
+
+Recebimentos, saldo e movimentos ficam em `/api/v1/lojas/{lojaId}/estoque`, sempre filtrados pela loja da sessão. Registrar recebimento e cadastrar fornecedor exige `ESTOQUE_MOVIMENTAR`; consultar também aceita `CONTAGEM_REGISTRAR`, `CATALOGO_GERENCIAR`, `AJUSTE_APROVAR` ou `RELATORIO_CONSULTAR`. Toda confirmação é auditada.
+
+- **Confirmar recebimento:** `POST .../estoque/recebimentos` com `chaveOperacao`, fornecedor (opcional), `documentoRef` (ex.: nota) e itens (`produtoId`, `quantidade`, `custoUnitario`, `lote` e `validade` opcionais). Numa única transação a API grava o recebimento, um movimento `ENTRADA_RECEBIMENTO` por item, soma o saldo e audita; qualquer item inválido desfaz tudo.
+- **Reenvio seguro:** o cliente gera a `chaveOperacao` uma vez por recebimento e a reutiliza no reenvio (inclusive de fila offline). A primeira confirmação responde `201`; o reenvio com a mesma chave responde `200` com o recebimento original e **não** cria nova entrada, nem sob requisições simultâneas (índice único por loja e chave). A mesma chave com conteúdo diferente é recusada com `409 CHAVE_OPERACAO_REUTILIZADA`.
+- **Quantidades e custos:** quantidade maior que zero com até 3 casas (inteira para `UN`, `CX` e `PCT`); custo unitário com até 4 casas, sem negativos. Produto inativo ou de outra loja é recusado.
+- **Saldo e movimentos:** `GET .../estoque/saldos?q=` e `.../saldos/{produtoId}` (produto sem movimento tem saldo zero); `GET .../estoque/movimentos?produtoId=` lista o razão. O saldo é sempre a soma dos movimentos. Recebimentos e movimentos são imutáveis no banco.
+- **Fornecedores:** `POST` e `GET .../fornecedores` (nome único por loja), cadastro mínimo para identificar a origem; o cadastro completo e pedidos de compra ficam em COM-01 (#25).
+- **Fora desta entrega:** saldo por lote, validade e alertas de reposição (EST-03, #26), contagem e ajustes (EST-02, #8), vendas e devoluções (os tipos de movimento já estão previstos no banco), recebimento parcial contra pedido (COM-01) e telas dos clientes. A política de saldo negativo e quais produtos exigem lote e validade seguem pendentes de decisão da loja; por ora `lote` e `validade` são opcionais e apenas registrados. `packages/contracts` traz `clienteEstoque`.
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:

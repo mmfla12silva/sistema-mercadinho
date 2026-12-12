@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCatalogo, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCatalogo, clienteEstoque, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -96,5 +96,48 @@ describe('clienteCatalogo', () => {
   it('traduz código duplicado em ErroApi', async () => {
     const c = clienteCatalogo('l', 't', '', f({ codigo: 'CODIGO_DUPLICADO', mensagem: 'Já cadastrado' }, 409));
     await expect(c.adicionarCodigo('p', '123')).rejects.toMatchObject({ status: 409, codigo: 'CODIGO_DUPLICADO' });
+  });
+});
+
+describe('clienteEstoque', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('envia o recebimento com a chave de operação e o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteEstoque('loja 1', 'tok', 'http://api', f({ id: 'r1', itens: [] }));
+    await c.receber({
+      chaveOperacao: 'op-1',
+      itens: [{ produtoId: 'p1', quantidade: 2.5, custoUnitario: 4.2, lote: 'L1' }],
+    });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/estoque/recebimentos');
+    expect(chamadas[0]?.init?.method).toBe('POST');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('op-1');
+  });
+
+  it('consulta saldos e movimentos com filtros codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteEstoque('l', 'tok', '', f([]));
+    await c.saldos({ q: 'arroz 5kg', limite: 10 });
+    await c.movimentos({ produtoId: 'p 1', deslocamento: 20 });
+    await c.saldo('p/1');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/estoque/saldos?q=arroz+5kg&limite=10',
+      '/api/v1/lojas/l/estoque/movimentos?produtoId=p+1&deslocamento=20',
+      '/api/v1/lojas/l/estoque/saldos/p%2F1',
+    ]);
+  });
+
+  it('traduz erro da API em ErroApi com código', async () => {
+    const c = clienteEstoque('l', 'tok', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
+    await expect(c.receber({ chaveOperacao: 'a', itens: [] })).rejects.toMatchObject({
+      status: 409,
+      codigo: 'CHAVE_OPERACAO_REUTILIZADA',
+    });
   });
 });
