@@ -135,3 +135,95 @@ export async function sair(token: string, baseUrl = '', fetchImpl: typeof fetch 
 export function temPermissao(sessao: Pick<SessaoResposta, 'permissoes'>, permissao: Permissao): boolean {
   return sessao.permissoes.includes(permissao);
 }
+
+// ---------- Catálogo: produtos, códigos e preços (CAT-01) ----------
+
+export type Unidade = 'UN' | 'KG' | 'G' | 'L' | 'ML' | 'CX' | 'PCT';
+
+export interface CodigoProduto {
+  id: string;
+  codigo: string;
+}
+
+/** Produto da loja da sessão. `preco` é o vigente, em reais com 2 casas. */
+export interface Produto {
+  id: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  preco: number;
+  ativo: boolean;
+  codigos: CodigoProduto[];
+}
+
+export interface PrecoHistorico {
+  id: string;
+  preco: number;
+  vigenteDe: string;
+  /** Ausente no preço vigente. */
+  vigenteAte?: string | null;
+  operadorId?: string | null;
+  motivo?: string | null;
+}
+
+export interface NovoProduto {
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  preco: number;
+  codigos?: string[];
+}
+
+export interface BuscaProdutos {
+  q?: string;
+  incluirInativos?: boolean;
+  limite?: number;
+  deslocamento?: number;
+}
+
+/** Cliente HTTP do catálogo. A API valida loja e permissão; os métodos só repassam o token da sessão. */
+export function clienteCatalogo(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/produtos`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+
+  return {
+    buscar(filtro: BuscaProdutos = {}): Promise<Produto[]> {
+      const p = new URLSearchParams();
+      if (filtro.q) p.set('q', filtro.q);
+      if (filtro.incluirInativos) p.set('incluirInativos', 'true');
+      if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
+      if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
+      const qs = p.toString();
+      return chamar<Produto[]>(qs ? `?${qs}` : '');
+    },
+    /** Busca exata por código de barras ou SKU; rejeita com ErroApi 404 se não existir. */
+    porCodigo: (codigo: string) => chamar<Produto>(`/codigo/${id(codigo)}`),
+    obter: (produtoId: string) => chamar<Produto>(`/${id(produtoId)}`),
+    criar: (produto: NovoProduto) => chamar<Produto>('', 'POST', produto),
+    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean }) =>
+      chamar<Produto>(`/${id(produtoId)}`, 'PUT', dados),
+    alterarPreco: (produtoId: string, preco: number, motivo?: string) =>
+      chamar<Produto>(`/${id(produtoId)}/preco`, 'PUT', { preco, motivo }),
+    historicoPrecos: (produtoId: string) => chamar<PrecoHistorico[]>(`/${id(produtoId)}/precos`),
+    adicionarCodigo: (produtoId: string, codigo: string) =>
+      chamar<Produto>(`/${id(produtoId)}/codigos`, 'POST', { codigo }),
+    removerCodigo: (produtoId: string, codigoId: string) =>
+      chamar<Produto>(`/${id(produtoId)}/codigos/${id(codigoId)}`, 'DELETE'),
+  };
+}

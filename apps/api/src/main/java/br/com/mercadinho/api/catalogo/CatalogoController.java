@@ -1,0 +1,140 @@
+package br.com.mercadinho.api.catalogo;
+
+import br.com.mercadinho.api.acesso.Acesso;
+import br.com.mercadinho.api.acesso.Permissao;
+import br.com.mercadinho.api.catalogo.CatalogoService.PrecoHistorico;
+import br.com.mercadinho.api.catalogo.CatalogoService.Produto;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Catálogo da loja. Consultar exige uma permissão que use o catálogo (catálogo, PDV, estoque ou contagem);
+ * alterar exige CATALOGO_GERENCIAR. A loja da sessão deve ser a da rota.
+ */
+@RestController
+@RequestMapping("/api/v1/lojas/{lojaId}/produtos")
+@Tag(name = "Catálogo")
+public class CatalogoController {
+
+    public record ProdutoRequisicao(
+            @NotBlank @Size(max = 40) String sku,
+            @NotBlank @Size(max = 160) String descricao,
+            @NotNull Unidade unidade,
+            @NotNull BigDecimal preco,
+            Set<@NotBlank @Size(max = 64) String> codigos) {
+    }
+
+    public record AtualizarProdutoRequisicao(
+            @NotBlank @Size(max = 160) String descricao,
+            @NotNull Unidade unidade,
+            @NotNull Boolean ativo) {
+    }
+
+    public record PrecoRequisicao(@NotNull BigDecimal preco, @Size(max = 200) String motivo) {
+    }
+
+    public record CodigoRequisicao(@NotBlank @Size(max = 64) String codigo) {
+    }
+
+    private static final Set<Permissao> LEITURA = Set.of(
+            Permissao.CATALOGO_GERENCIAR, Permissao.PDV_OPERAR, Permissao.ESTOQUE_MOVIMENTAR, Permissao.CONTAGEM_REGISTRAR);
+
+    private final Acesso acesso;
+    private final CatalogoService catalogo;
+
+    public CatalogoController(Acesso acesso, CatalogoService catalogo) {
+        this.acesso = acesso;
+        this.catalogo = catalogo;
+    }
+
+    @GetMapping
+    @Operation(summary = "Busca produtos por descrição, SKU ou código (parcial)")
+    public List<Produto> buscar(@PathVariable UUID lojaId,
+                                @RequestParam(required = false) String q,
+                                @RequestParam(defaultValue = "false") boolean incluirInativos,
+                                @RequestParam(defaultValue = "50") int limite,
+                                @RequestParam(defaultValue = "0") int deslocamento) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return catalogo.buscar(lojaId, q, incluirInativos, limite, deslocamento);
+    }
+
+    @GetMapping("/codigo/{codigo}")
+    @Operation(summary = "Busca exata por código de barras ou SKU; 404 se não existir")
+    public Produto porCodigo(@PathVariable UUID lojaId, @PathVariable String codigo) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return catalogo.porCodigo(lojaId, codigo);
+    }
+
+    @GetMapping("/{produtoId}")
+    @Operation(summary = "Consulta um produto")
+    public Produto obter(@PathVariable UUID lojaId, @PathVariable UUID produtoId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return catalogo.obter(lojaId, produtoId);
+    }
+
+    @GetMapping("/{produtoId}/precos")
+    @Operation(summary = "Histórico de preços do produto, do mais recente ao mais antigo")
+    public List<PrecoHistorico> precos(@PathVariable UUID lojaId, @PathVariable UUID produtoId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return catalogo.historicoPrecos(lojaId, produtoId);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Cadastra produto com SKU, unidade, preço inicial e códigos (recusa duplicados)")
+    public Produto criar(@PathVariable UUID lojaId, @Valid @RequestBody ProdutoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.criar(sessao, r.sku(), r.descricao(), r.unidade(), r.preco(), r.codigos());
+    }
+
+    @PutMapping("/{produtoId}")
+    @Operation(summary = "Altera descrição, unidade e situação (inativar preserva o histórico)")
+    public Produto atualizar(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
+                             @Valid @RequestBody AtualizarProdutoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.atualizar(sessao, produtoId, r.descricao(), r.unidade(), r.ativo());
+    }
+
+    @PutMapping("/{produtoId}/preco")
+    @Operation(summary = "Altera o preço; o anterior permanece no histórico")
+    public Produto alterarPreco(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
+                                @Valid @RequestBody PrecoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.alterarPreco(sessao, produtoId, r.preco(), r.motivo());
+    }
+
+    @PostMapping("/{produtoId}/codigos")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Adiciona um código ao produto (recusa código já cadastrado)")
+    public Produto adicionarCodigo(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
+                                   @Valid @RequestBody CodigoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.adicionarCodigo(sessao, produtoId, r.codigo());
+    }
+
+    @DeleteMapping("/{produtoId}/codigos/{codigoId}")
+    @Operation(summary = "Remove um código do produto")
+    public Produto removerCodigo(@PathVariable UUID lojaId, @PathVariable UUID produtoId, @PathVariable UUID codigoId) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.removerCodigo(sessao, produtoId, codigoId);
+    }
+}

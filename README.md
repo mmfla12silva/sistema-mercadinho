@@ -54,6 +54,16 @@ Invoke-RestMethod http://localhost:8080/api/v1/lojas/$($r.sessao.loja.id)/perfis
 
 As telas de login dos clientes ficam para uma próxima entrega; `packages/contracts` já traz `entrar`, `consultarSessao`, `sair` e `temPermissao`.
 
+### Catálogo de produtos (CAT-01)
+
+Produtos, unidades, códigos e preços ficam em `/api/v1/lojas/{lojaId}/produtos`, sempre filtrados pela loja da sessão. Consultar exige `CATALOGO_GERENCIAR`, `PDV_OPERAR`, `ESTOQUE_MOVIMENTAR` ou `CONTAGEM_REGISTRAR`; cadastrar e alterar exige `CATALOGO_GERENCIAR`. Toda mudança é auditada.
+
+- **Cadastro:** SKU (único por loja, sem diferenciar maiúsculas), descrição, unidade (`UN`, `KG`, `G`, `L`, `ML`, `CX`, `PCT`), preço inicial maior que zero com até 2 casas e nenhum, um ou vários códigos de barras. Código já cadastrado na loja, ou igual ao SKU de outro produto, é recusado com `409 CODIGO_DUPLICADO`; SKU repetido, com `409 SKU_DUPLICADO`. O banco garante a unicidade também sob requisições simultâneas.
+- **Busca:** `GET .../produtos?q=` procura por descrição, SKU ou código (parcial); `GET .../produtos/codigo/{codigo}` faz a busca exata por código de barras ou SKU e devolve `404` se não existir.
+- **Preços:** `PUT .../produtos/{id}/preco` fecha a vigência do preço atual e abre a nova; `GET .../produtos/{id}/precos` lista o histórico. O banco impede apagar ou reescrever o histórico, para preservar o preço aplicado em vendas concluídas.
+- **Inativar:** `PUT .../produtos/{id}` com `"ativo": false` tira o produto da busca padrão sem apagar nada.
+- **Fora desta entrega:** produto pesável, conversão de embalagem (CAT-02, #27), promoções (CAT-03, #37), importação e telas dos clientes. `packages/contracts` traz `clienteCatalogo`.
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:
