@@ -780,3 +780,71 @@ export function clienteDevolucoes(
       chamar<ElegibilidadeDevolucao>(vendaId, '/elegibilidade-devolucao'),
   };
 }
+
+export type SituacaoFiscal =
+  | 'PENDENTE'
+  | 'ENVIANDO'
+  | 'AUTORIZADO'
+  | 'REJEITADO'
+  | 'INCERTO'
+  | 'CANCELANDO'
+  | 'CANCELAMENTO_INCERTO'
+  | 'CANCELADO';
+
+export interface EventoFiscal {
+  id: string;
+  tipo: 'ENVIO' | 'CONSULTA' | 'CANCELAMENTO';
+  resultado: string;
+  detalhe: string | null;
+  criadoEm: string;
+}
+
+export interface DocumentoFiscal {
+  id: string;
+  vendaId: string;
+  correlacao: string;
+  situacao: SituacaoFiscal;
+  numeroFiscal: string | null;
+  chaveAcesso: string | null;
+  protocolo: string | null;
+  motivo: string | null;
+  tentativas: number;
+  atualizadoEm: string;
+  eventos: EventoFiscal[];
+}
+
+/**
+ * Cliente HTTP do documento fiscal da venda. Há um documento por venda: emitir de novo nunca cria outro. Rejeição
+ * volta `situacao: 'REJEITADO'` com `motivo`; retorno perdido volta `INCERTO` (HTTP 202) e a API consulta o emissor
+ * antes de qualquer novo envio. Erros: FISCAL_NAO_CONFIGURADO, VENDA_CANCELADA, EMISSAO_EM_ANDAMENTO,
+ * RETORNO_INCERTO, CANCELAMENTO_EXIGE_VENDA_CANCELADA, DOCUMENTO_NAO_AUTORIZADO, EMISSAO_INCERTA,
+ * DOCUMENTO_FISCAL_NAO_ENCONTRADO. Emitir exige PDV_OPERAR; cancelar exige ESTORNO_APROVAR.
+ */
+export function clienteFiscal(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = (vendaId: string) =>
+    `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/vendas/${encodeURIComponent(vendaId)}/fiscal`;
+  const chamar = async (vendaId: string, caminho = '', metodo = 'GET', corpo?: unknown): Promise<DocumentoFiscal> =>
+    lerJson<DocumentoFiscal>(
+      await fetchImpl(`${raiz(vendaId)}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    documento: (vendaId: string) => chamar(vendaId),
+    emitir: (vendaId: string) => chamar(vendaId, '/emissao', 'POST'),
+    /** Consulta o emissor e reconcilia um documento com retorno incerto, sem reenviar. */
+    consultar: (vendaId: string) => chamar(vendaId, '/consulta', 'POST'),
+    cancelar: (vendaId: string, motivo: string) => chamar(vendaId, '/cancelamento', 'POST', { motivo }),
+  };
+}

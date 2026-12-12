@@ -75,6 +75,17 @@ Recebimentos, saldo e movimentos ficam em `/api/v1/lojas/{lojaId}/estoque`, semp
 - **Fornecedores:** `POST` e `GET .../fornecedores` (nome único por loja), cadastro mínimo para identificar a origem; o cadastro completo e pedidos de compra ficam em COM-01 (#25).
 - **Fora desta entrega:** saldo por lote, validade e alertas de reposição (EST-03, #26), vendas e devoluções (os tipos de movimento já estão previstos no banco), recebimento parcial contra pedido (COM-01) e telas dos clientes. A política de saldo negativo e quais produtos exigem lote e validade seguem pendentes de decisão da loja; por ora `lote` e `validade` são opcionais e apenas registrados. `packages/contracts` traz `clienteEstoque`.
 
+### Documento fiscal da venda (FISC-01)
+
+Ciclo do documento fiscal em `/api/v1/lojas/{lojaId}/vendas/{vendaId}/fiscal`, independente do emissor (porta `EmissorFiscal`). **Emitir** exige `PDV_OPERAR`; **cancelar** exige `ESTORNO_APROVAR`; **consultar o emissor** aceita as duas. Sempre na loja da sessão.
+
+- **Emissor:** `mercadinho.fiscal.emissor` (env `MERCADINHO_FISCAL_EMISSOR`). O padrão `desativado` recusa a emissão com `409 FISCAL_NAO_CONFIGURADO`, porque o cenário fiscal ainda depende da DISC-02 (#2). `simulado` ativa o emissor de homologação, **sem valor fiscal e nunca para produção**.
+- **Um documento por venda:** `POST .../fiscal/emissao` repetido não cria outro documento. Rejeição volta `200` com `situacao: REJEITADO` e o motivo.
+- **Retorno incerto:** perda de retorno volta `202` com `INCERTO`; a API consulta o emissor pela correlação **antes** de qualquer novo envio (`POST .../fiscal/consulta` faz só a consulta). Consulta sem resposta responde `409 RETORNO_INCERTO`.
+- **Cancelamento:** `POST .../fiscal/cancelamento` só vale para venda já cancelada no PDV e documento autorizado.
+- **Matriz de homologação, decisão de aplicabilidade e pendências:** [docs/homologacao-fiscal.md](docs/homologacao-fiscal.md). `packages/contracts` traz `clienteFiscal`.
+- **Fora desta entrega:** emissor real, devolução parcial com documento, contingência (#30), emissão automática na finalização da venda e telas.
+
 ### Contagem, perdas e ajustes de estoque (EST-02)
 
 Pedidos de contagem, perda e ajuste ficam em `/api/v1/lojas/{lojaId}/estoque/ajustes`, sempre filtrados pela loja da sessão. **Registrar** exige `CONTAGEM_REGISTRAR` (Estoquista, Gerente, Administrador); **aprovar e rejeitar** exigem `AJUSTE_APROVAR` (Gerente, Administrador); consultar aceita também `RELATORIO_CONSULTAR`. Registro, aprovação e rejeição são auditados.
@@ -121,7 +132,7 @@ Vendas ficam em `/api/v1/lojas/{lojaId}/vendas`, sempre filtradas pela loja da s
 - **Timeout de cartão ou Pix:** a referência é única por loja e meio. Após o timeout, `GET .../vendas?referenciaPagamento=<referência>` localiza a tentativa original (`clienteVendas.localizarPorReferencia`): com resultado, retome com a mesma chave; lista vazia indica que nada foi registrado e o caso segue para a conciliação (FIN-02, #29). Registrar a mesma transação sob outra chave é `409 REFERENCIA_PAGAMENTO_JA_REGISTRADA`.
 - **Última unidade e saldo negativo:** a baixa é uma atualização atômica do saldo, então vendas simultâneas nunca perdem baixa. **Política aprovada para o piloto:** a venda pode deixar o saldo negativo (o saldo e o razão de movimentos registram o negativo). `ESTOQUE_PERMITIR_SALDO_NEGATIVO=false` recusa a venda que passaria do saldo: só vence a que encontra saldo suficiente e as demais recebem `409 ESTOQUE_INSUFICIENTE`.
 - **Consulta e reimpressão:** `GET .../vendas/{id}` devolve a venda original (base da reimpressão do comprovante) e `GET .../vendas?turnoId=` lista as do turno. Vendas, itens e pagamentos são imutáveis no banco; cancelamento e devolução são eventos que referenciam a venda (PDV-03, abaixo).
-- **Fora desta entrega:** tela de pagamento e comprovante nos clientes (o carrinho do PDV-01 ainda não chama a finalização), contingência offline (PDV-04, #30), documento fiscal, devolução e estorno, desconto sobre o total e desconto no total da venda. `packages/contracts` traz `clienteVendas`.
+- **Fora desta entrega:** tela de pagamento e comprovante nos clientes (o carrinho do PDV-01 ainda não chama a finalização), contingência offline (PDV-04, #30), documento fiscal (FISC-01, abaixo), devolução e estorno, desconto sobre o total e desconto no total da venda. `packages/contracts` traz `clienteVendas`.
 
 ### Cancelar e devolver vendas (PDV-03)
 
