@@ -113,6 +113,16 @@ Vendas ficam em `/api/v1/lojas/{lojaId}/vendas`, sempre filtradas pela loja da s
 - **Consulta e reimpressão:** `GET .../vendas/{id}` devolve a venda original (base da reimpressão do comprovante) e `GET .../vendas?turnoId=` lista as do turno. Vendas, itens e pagamentos são imutáveis no banco; cancelamento e devolução serão eventos que referenciam a venda.
 - **Fora desta entrega:** tela de pagamento e comprovante nos clientes (o carrinho do PDV-01 ainda não chama a finalização), contingência offline (PDV-04, #30), documento fiscal, devolução e estorno, desconto sobre o total e aprovação de desconto em tempo real. `packages/contracts` traz `clienteVendas`.
 
+### Carrinho do PDV por teclado (PDV-01)
+
+Tela de venda no Web (`apps/web/src/pdv`), reaproveitada pelo Desktop. Usa só `clienteCatalogo` (busca exata por código e busca por descrição); a baixa de estoque, o pagamento efetivo e o registro no caixa ficam em PDV-02 (#11). Até AUTH-02 (#44) há uma entrada provisória de e-mail e senha (token só em memória). Exige `PDV_OPERAR`; o turno aberto (CX-01) é apenas exibido.
+
+- **Leitor:** o campo de leitura fica sempre em foco; o leitor digita o código e tecla Enter. Leituras seguidas entram em fila e são atendidas na ordem. `3*codigo` define a quantidade antes da leitura.
+- **Teclado:** Enter adiciona (ou escolhe na lista de busca); ↑/↓ escolhem a linha (ou o produto da lista); +/− ajustam a quantidade; F4 edita; Delete remove; F2 abre o pagamento (1–4 escolhem, Enter confirma); F8 limpa com confirmação; Esc cancela.
+- **Código desconhecido:** o carrinho nunca é alterado. A tela avisa, devolve o código ao campo para corrigir e permite continuar lendo ou buscar pela descrição. Falha de rede também mantém o carrinho; Enter tenta de novo.
+- **Valores:** centavos e milésimos inteiros, sem ponto flutuante; a linha arredonda meio centavo para cima (regra para pesáveis ainda a validar em CAT-02, #27). Quantidade inteira para `UN`, `CX` e `PCT`, até 3 casas nas demais.
+- **Pendências:** Fiado aparece indisponível até CLI-01 (#34) e a decisão da loja; rascunho do carrinho offline (por operador e loja), Mobile, descontos e promoções ficam fora desta entrega. **A demonstração com leitor real (critério de aceite) ainda precisa ser feita na loja.**
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:

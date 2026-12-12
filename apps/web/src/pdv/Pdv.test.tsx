@@ -1,0 +1,124 @@
+import { ErroApi, type Produto } from '@mercadinho/contracts';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Pdv, type CatalogoPdv } from './Pdv';
+
+afterEach(cleanup);
+
+const produtos: Produto[] = [
+  { id: 'p1', sku: 'ARROZ5', descricao: 'Arroz 5kg', unidade: 'UN', preco: 24.9, ativo: true, codigos: [{ id: 'c1', codigo: '7891000100103' }] },
+  { id: 'p2', sku: 'FEIJAO1', descricao: 'Feijão 1kg', unidade: 'UN', preco: 8.5, ativo: true, codigos: [{ id: 'c2', codigo: '7891000200202' }] },
+  { id: 'p3', sku: 'QUEIJO', descricao: 'Queijo prato', unidade: 'KG', preco: 39.99, ativo: true, codigos: [{ id: 'c3', codigo: '7891000300301' }] },
+];
+
+function catalogoFalso(): CatalogoPdv & { porCodigo: ReturnType<typeof vi.fn>; buscar: ReturnType<typeof vi.fn> } {
+  return {
+    porCodigo: vi.fn(async (codigo: string) => {
+      const p = produtos.find((x) => x.sku.toLowerCase() === codigo.toLowerCase() || x.codigos.some((c) => c.codigo === codigo));
+      if (!p) throw new ErroApi(404, 'PRODUTO_NAO_ENCONTRADO', 'Produto não encontrado');
+      return p;
+    }),
+    buscar: vi.fn(async ({ q = '' } = {}) => produtos.filter((p) => p.descricao.toLowerCase().includes(q.toLowerCase()))),
+  };
+}
+
+const campo = () => screen.getByLabelText(/Código de barras/) as HTMLInputElement;
+const total = () => screen.getByTestId('total').textContent?.replace(/\s/g, ' ');
+
+/** Simula o leitor: digita o código e tecla Enter. */
+async function ler(codigo: string) {
+  fireEvent.change(campo(), { target: { value: codigo } });
+  await act(async () => {
+    fireEvent.keyDown(campo(), { key: 'Enter' });
+  });
+}
+
+describe('PDV: carrinho por teclado', () => {
+  it('lê códigos, soma o total e junta o mesmo produto', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja Centro" operador="Ana" turno={null} />);
+    await ler('7891000100103');
+    await ler('7891000200202');
+    await ler('2*7891000100103');
+    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3));
+    expect(total()).toBe('R$ 83,20'); // 3×24,90 + 8,50
+    expect(campo().value).toBe('');
+    expect(screen.getByText(/Nenhum turno aberto/)).toBeTruthy();
+  });
+
+  it('código desconhecido avisa, mantém o carrinho e devolve o código para correção', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    await ler('9999999999999');
+    expect(screen.getByRole('status').textContent).toMatch(/9999999999999 não encontrado.*carrinho foi mantido/);
+    expect(campo().value).toBe('9999999999999');
+    expect(total()).toBe('R$ 24,90');
+    await ler('7891000200202');
+    expect(total()).toBe('R$ 33,40');
+  });
+
+  it('busca por descrição, escolhe com setas e Enter', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('1kg');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.keyDown(campo(), { key: 'Escape' });
+    fireEvent.change(campo(), { target: { value: 'a' } });
+    await act(async () => {
+      fireEvent.keyDown(campo(), { key: 'Enter' });
+    });
+    const opcoes = await screen.findAllByRole('option');
+    expect(opcoes.length).toBeGreaterThan(1);
+    fireEvent.keyDown(campo(), { key: 'ArrowDown' });
+    fireEvent.keyDown(campo(), { key: 'Enter' });
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
+  });
+
+  it('edita quantidade (F4), ajusta com +/−, recusa inválida e remove com Delete', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    fireEvent.keyDown(campo(), { key: '+' });
+    expect(total()).toBe('R$ 49,80');
+    fireEvent.keyDown(campo(), { key: 'F4' });
+    const q = screen.getByLabelText(/Quantidade de Arroz/) as HTMLInputElement;
+    fireEvent.change(q, { target: { value: '1,5' } });
+    fireEvent.keyDown(q, { key: 'Enter' });
+    expect(screen.getByRole('status').textContent).toMatch(/inválida/);
+    fireEvent.change(q, { target: { value: '4' } });
+    fireEvent.keyDown(q, { key: 'Enter' });
+    expect(total()).toBe('R$ 99,60');
+    fireEvent.keyDown(campo(), { key: 'Delete' });
+    expect(total()).toBe('R$ 0,00');
+  });
+
+  it('F2 abre o pagamento por teclado; carrinho vazio não abre; F8 limpa com confirmação', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await ler('7891000100103');
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    const dialogo = screen.getByRole('dialog');
+    fireEvent.keyDown(dialogo.firstElementChild!, { key: '4' });
+    fireEvent.keyDown(dialogo.firstElementChild!, { key: 'Enter' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/Pagamento: Pix/)).toBeTruthy();
+    fireEvent.keyDown(campo(), { key: 'F8' });
+    fireEvent.keyDown(screen.getByRole('dialog').firstElementChild!, { key: 'Escape' });
+    expect(total()).toBe('R$ 24,90');
+    fireEvent.keyDown(campo(), { key: 'F8' });
+    fireEvent.keyDown(screen.getByRole('dialog').firstElementChild!, { key: 'Enter' });
+    expect(total()).toBe('R$ 0,00');
+  });
+
+  it('falha de rede não perde o carrinho e permite tentar de novo', async () => {
+    const catalogo = catalogoFalso();
+    render(<Pdv catalogo={catalogo} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    catalogo.porCodigo.mockRejectedValueOnce(new Error('rede'));
+    await ler('7891000200202');
+    expect(screen.getByRole('status').textContent).toMatch(/rede.*carrinho foi mantido/);
+    expect(campo().value).toBe('7891000200202');
+    await act(async () => {
+      fireEvent.keyDown(campo(), { key: 'Enter' });
+    });
+    expect(total()).toBe('R$ 33,40');
+  });
+});
