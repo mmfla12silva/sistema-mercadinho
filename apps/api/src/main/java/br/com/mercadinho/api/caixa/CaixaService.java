@@ -37,7 +37,7 @@ public class CaixaService {
 
     public static final Set<String> STATUS_TURNO = Set.of("ABERTO", "FECHADO");
     public static final Set<String> STATUS_MOVIMENTO = Set.of("CONFIRMADO", "PENDENTE", "REJEITADO");
-    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA");
+    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA", "VENDA");
 
     /** Saldo e totais consideram só movimentos confirmados; `sangriasPendentes` conta as aguardando autorização. */
     public record Turno(UUID id, String terminal, UUID operadorId, String status, BigDecimal fundoInicial,
@@ -233,6 +233,42 @@ public class CaixaService {
         return new ResultadoMovimento(obterMovimento(lojaId, id), false);
     }
 
+    // ---------- venda (PDV-02) ----------
+
+    /**
+     * Trava o turno e confirma que é do operador da sessão e está aberto. Chamado pela venda, na mesma
+     * transação, antes de baixar estoque: a trava serializa as vendas do turno e os demais movimentos dele.
+     */
+    public void travarTurnoParaVenda(SessaoUsuario ator, UUID turnoId) {
+        TurnoTrava turno = travarTurno(ator.lojaId(), turnoId);
+        if (!turno.operadorId().equals(ator.usuarioId())) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "TURNO_DE_OUTRO_OPERADOR",
+                    "Só o operador que abriu o turno pode registrar vendas nele.");
+        }
+        if (!turno.status().equals("ABERTO")) {
+            throw new NegocioException(HttpStatus.CONFLICT, "TURNO_FECHADO", "O turno está fechado.");
+        }
+    }
+
+    /**
+     * Lança no numerário do turno (já travado por {@link #travarTurnoParaVenda}) o dinheiro líquido da venda:
+     * entregue menos troco. O movimento é único por venda.
+     */
+    public void lancarVenda(UUID lojaId, UUID operadorId, UUID turnoId, UUID movimentoId, UUID vendaId, long numero,
+                            BigDecimal dinheiroLiquido) {
+        BigDecimal antes = saldo(turnoId);
+        BigDecimal depois = antes.add(dinheiroLiquido);
+        jdbc.sql("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                             operador_id, saldo_antes, saldo_depois)
+                values (:id, :l, :t, 'VENDA', 'CONFIRMADO', :v, :m, :chave, :imp, :op, :antes, :depois)
+                """)
+                .param("id", movimentoId).param("l", lojaId).param("t", turnoId).param("v", dinheiroLiquido)
+                .param("m", "Venda " + numero).param("chave", "VENDA:" + vendaId)
+                .param("imp", impressao("VENDA", vendaId.toString(), dinheiroLiquido.toPlainString()))
+                .param("op", operadorId).param("antes", antes).param("depois", depois).update();
+    }
+
     // ---------- autorização ----------
 
     /** Autoriza a sangria pendente: grava o autorizador e lança o impacto no saldo do turno. */
@@ -351,7 +387,7 @@ public class CaixaService {
         }
         if (tipo != null && !TIPOS_MOVIMENTO.contains(tipo)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TIPO_INVALIDO",
-                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO ou SANGRIA.");
+                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO, SANGRIA ou VENDA.");
         }
         return jdbc.sql(SELECT_MOVIMENTO + """
                  where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)

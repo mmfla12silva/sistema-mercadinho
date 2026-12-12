@@ -1,0 +1,442 @@
+package br.com.mercadinho.api.venda;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import br.com.mercadinho.api.acesso.PerfisPadrao;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/** Dados sintéticos; PostgreSQL isolado com as migrações Flyway reais. */
+@Testcontainers
+@SpringBootTest
+@AutoConfigureMockMvc
+class VendaIntegracaoTest {
+
+    static final String SENHA = "senha-de-teste-123";
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder encoder;
+    @Autowired PerfisPadrao perfisPadrao;
+    @Autowired ObjectMapper json;
+
+    UUID loja1;
+    UUID loja2;
+    String caixa;
+    String gerente;
+    String estoquista;
+    String outraLoja;
+    String turno;
+    UUID arroz;   // UN, R$ 10,00, saldo 10
+    UUID queijo;  // KG, R$ 40,00, saldo 5
+
+    @BeforeEach
+    void cenario() throws Exception {
+        loja1 = novaLoja("Loja 1");
+        loja2 = novaLoja("Loja 2");
+        caixa = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
+        gerente = entrar(criarUsuario(loja1, PerfisPadrao.GERENTE), loja1);
+        estoquista = entrar(criarUsuario(loja1, PerfisPadrao.ESTOQUISTA), loja1);
+        outraLoja = entrar(criarUsuario(loja2, PerfisPadrao.OPERADOR_CAIXA), loja2);
+        arroz = novoProduto(loja1, "UN", "10.00", "10");
+        queijo = novoProduto(loja1, "KG", "40.00", "5");
+        turno = abrirTurno(caixa, loja1, "PDV-1", "100.00");
+    }
+
+    // ---------- caminho principal ----------
+
+    @Test
+    void vendaMistaGravaTudoJuntoComTrocoBaixaDeEstoqueELancamentoNoCaixa() throws Exception {
+        // 2 arroz (20,00) + 0,5 kg de queijo (20,00) com R$ 5,00 de desconto = 35,00; Pix 20,00 + dinheiro 20,00 (troco 5,00)
+        // o operador não aprova desconto: a API recusa
+        vender(caixa, "v-1", turno, "[" + item(arroz, "2", null, "10.00") + "," + item(queijo, "0.5", "5.00", null) + "]",
+                "[" + pagamento("PIX", "20.00", "TX-123") + "," + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.codigo").value("DESCONTO_NAO_AUTORIZADO"));
+        assertThat(contagem("venda")).isZero();
+
+        // o gerente (pode aprovar desconto) vende no próprio turno
+        String turnoGerente = abrirTurno(gerente, loja1, "PDV-2", "50.00");
+        JsonNode v = corpo(vender(gerente, "v-2", turnoGerente,
+                "[" + item(arroz, "2", null, "10.00") + "," + item(queijo, "0.5", "5.00", null) + "]",
+                "[" + pagamento("PIX", "20.00", "TX-123") + "," + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.numero").value(1))
+                .andExpect(jsonPath("$.subtotal").value(40.00))
+                .andExpect(jsonPath("$.descontoTotal").value(5.00))
+                .andExpect(jsonPath("$.total").value(35.00))
+                .andExpect(jsonPath("$.totalPago").value(40.00))
+                .andExpect(jsonPath("$.troco").value(5.00)));
+        assertThat(v.get("itens")).hasSize(2);
+        assertThat(v.get("pagamentos")).hasSize(2);
+
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("8");
+        assertThat(saldoEstoque(queijo)).isEqualByComparingTo("4.5");
+        assertThat(jdbc.queryForObject("select count(*) from estoque_movimento where tipo = 'VENDA' and quantidade < 0 and loja_id = ?",
+                Integer.class, loja1)).isEqualTo(2);
+        // numerário do turno: fundo 50 + (dinheiro 20 - troco 5) = 65; o Pix não entra no caixa físico
+        assertThat(jdbc.queryForObject("select valor from caixa_movimento where tipo = 'VENDA' and turno_id = ?::uuid", BigDecimal.class,
+                turnoGerente)).isEqualByComparingTo("15.00");
+        mvc.perform(get("/api/v1/lojas/{l}/caixa/turnos/{t}", loja1, turnoGerente).header("Authorization", "Bearer " + gerente))
+                .andExpect(jsonPath("$.saldo").value(65.00));
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'VENDA_CONCLUIDA'", Integer.class, loja1))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void vendaPagaSoNoCartaoNaoMexeNoNumerario() throws Exception {
+        vender(caixa, "v-cartao", turno, "[" + item(arroz, "1", null, null) + "]",
+                "[" + pagamento("CARTAO_CREDITO", "10.00", "NSU-1") + "]").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.troco").value(0));
+        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("9");
+    }
+
+    @Test
+    void precoEQuantidadeSaoValidadosENumeroDoComprovanteEhSequencial() throws Exception {
+        vender(caixa, "p-1", turno, "[" + item(arroz, "1.5", null, null) + "]", "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isBadRequest()); // UN só aceita inteiro
+        vender(caixa, "p-2", turno, "[" + item(arroz, "1", null, "9.00") + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("PRECO_ALTERADO"));
+        vender(caixa, "p-3", turno, "[" + item(arroz, "1", null, "10.00") + "]", "[" + pagamento("DINHEIRO", "9.99", null) + "]")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("PAGAMENTO_INSUFICIENTE"));
+        vender(caixa, "p-4", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("PIX", "11.00", "TX-9") + "]")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("PAGAMENTO_EXCEDE_TOTAL"));
+        vender(caixa, "p-5", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("PIX", "10.00", null) + "]")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("REFERENCIA_INVALIDA"));
+        vender(caixa, "ok-1", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.numero").value(1));
+        vender(caixa, "ok-2", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.numero").value(2));
+        // as tentativas recusadas não deixaram numeração nem estoque pendurados
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("8");
+    }
+
+    @Test
+    void precoDaVendaFicaPreservadoDepoisDeAlteracaoNoCatalogo() throws Exception {
+        JsonNode v = corpo(vender(caixa, "hist-1", turno, "[" + item(arroz, "1", null, null) + "]",
+                "[" + pagamento("DINHEIRO", "10.00", null) + "]").andExpect(status().isCreated()));
+        jdbc.update("update produto set preco_atual = 99.00, descricao = 'Renomeado' where id = ?", arroz);
+        JsonNode lida = corpo(mvc.perform(get("/api/v1/lojas/{l}/vendas/{v}", loja1, v.get("id").asText())
+                .header("Authorization", "Bearer " + caixa)).andExpect(status().isOk()));
+        assertThat(lida.get("itens").get(0).get("precoUnitario").decimalValue()).isEqualByComparingTo("10.00");
+        assertThat(lida.get("itens").get(0).get("descricao").asText()).startsWith("Produto ");
+    }
+
+    // ---------- atomicidade e reenvio ----------
+
+    @Test
+    void falhaNoMeioDaVendaDesfazTudo() throws Exception {
+        // o segundo item não tem saldo: o primeiro não pode ficar baixado, nem o caixa, nem a venda, nem a numeração
+        vender(caixa, "atom-1", turno, "[" + item(arroz, "2", null, null) + "," + item(queijo, "6", null, null) + "]",
+                "[" + pagamento("DINHEIRO", "500.00", null) + "]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("ESTOQUE_INSUFICIENTE"));
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("10");
+        assertThat(saldoEstoque(queijo)).isEqualByComparingTo("5");
+        assertThat(contagem("venda")).isZero();
+        assertThat(contagem("venda_item")).isZero();
+        assertThat(contagem("venda_pagamento")).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from estoque_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from venda_contador where loja_id = ?", Integer.class, loja1)).isZero();
+        // depois da falha a mesma chave pode ser usada com um carrinho válido
+        vender(caixa, "atom-1", turno, "[" + item(arroz, "2", null, null) + "]", "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.numero").value(1));
+    }
+
+    @Test
+    void reenvioDevolveAMesmaVendaSemNovaBaixaNemLancamento() throws Exception {
+        String itens = "[" + item(arroz, "3", null, null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "50.00", null) + "]";
+        JsonNode primeira = corpo(vender(caixa, "dup-1", turno, itens, pagamentos).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.troco").value(20.00)));
+        JsonNode segunda = corpo(vender(caixa, "dup-1", turno, itens, pagamentos).andExpect(status().isOk()));
+        assertThat(segunda.get("id").asText()).isEqualTo(primeira.get("id").asText());
+        assertThat(segunda.get("numero").asLong()).isEqualTo(primeira.get("numero").asLong());
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("7");
+        assertThat(contagem("venda")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where acao = 'VENDA_CONCLUIDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+    }
+
+    @Test
+    void reenvioDepoisDoFechamentoDoTurnoAindaDevolveAVendaOriginal() throws Exception {
+        String itens = "[" + item(arroz, "1", null, null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "10.00", null) + "]";
+        corpo(vender(caixa, "fecha-1", turno, itens, pagamentos).andExpect(status().isCreated()));
+        jdbc.update("update turno_caixa set status = 'FECHADO', fechado_em = now() where id = ?::uuid", turno);
+        vender(caixa, "fecha-1", turno, itens, pagamentos).andExpect(status().isOk());
+        vender(caixa, "fecha-2", turno, itens, pagamentos).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("TURNO_FECHADO"));
+    }
+
+    @Test
+    void mesmaChaveComOutroConteudoEhRecusada() throws Exception {
+        vender(caixa, "chave-1", turno, "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isCreated());
+        vender(caixa, "chave-1", turno, "[" + item(arroz, "2", null, null) + "]", "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("CHAVE_OPERACAO_REUTILIZADA"));
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("9");
+    }
+
+    @Test
+    void reenviosSimultaneosDaMesmaVendaGravamUmaSo() throws Exception {
+        int n = 6;
+        String itens = "[" + item(arroz, "1", null, null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "10.00", null) + "]";
+        List<Integer> codigos = emParalelo(n, i -> vender(caixa, "corrida-1", turno, itens, pagamentos).andReturn().getResponse().getStatus());
+        assertThat(codigos.stream().filter(s -> s == 201).count()).isEqualTo(1);
+        assertThat(codigos.stream().filter(s -> s == 200).count()).isEqualTo(n - 1);
+        assertThat(contagem("venda")).isEqualTo(1);
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("9");
+        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+    }
+
+    // ---------- última unidade ----------
+
+    @Test
+    void vendasSimultaneasDaUltimaUnidadeVendemSoUmaVez() throws Exception {
+        UUID ultimo = novoProduto(loja1, "UN", "7.00", "1");
+        List<String> tokens = new ArrayList<>();
+        List<String> turnos = new ArrayList<>();
+        int n = 5;
+        for (int i = 0; i < n; i++) {
+            String t = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
+            tokens.add(t);
+            turnos.add(abrirTurno(t, loja1, "CX-" + i, "0"));
+        }
+        List<Integer> codigos = emParalelo(n, i -> vender(tokens.get(i), "ultima-" + i, turnos.get(i),
+                "[" + item(ultimo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "7.00", null) + "]")
+                .andReturn().getResponse().getStatus());
+        assertThat(codigos.stream().filter(s -> s == 201).count()).isEqualTo(1);
+        assertThat(codigos.stream().filter(s -> s == 409).count()).isEqualTo(n - 1);
+        assertThat(saldoEstoque(ultimo)).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("select count(*) from estoque_movimento where produto_id = ? and tipo = 'VENDA'", Integer.class, ultimo))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+    }
+
+    @Test
+    void produtoSemSaldoRegistradoNaoVendePelaPoliticaPadrao() throws Exception {
+        UUID semSaldo = novoProduto(loja1, "UN", "3.00", null);
+        vender(caixa, "sem-1", turno, "[" + item(semSaldo, "1", null, null) + "]", "[" + pagamento("DINHEIRO", "3.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("ESTOQUE_INSUFICIENTE"));
+    }
+
+    // ---------- pagamento confirmado externamente e timeout ----------
+
+    @Test
+    void retomadaAposTimeoutDePixNaoCobraNemBaixaNemDuplicaComprovante() throws Exception {
+        String itens = "[" + item(arroz, "2", null, null) + "]";
+        String pagamentos = "[" + pagamento("PIX", "20.00", "E2E-ABC-123") + "]";
+        JsonNode original = corpo(vender(caixa, "pix-1", turno, itens, pagamentos).andExpect(status().isCreated()));
+        // o PDV não viu a resposta (timeout). Localiza a tentativa pela referência original...
+        JsonNode achadas = corpo(mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("referenciaPagamento", "e2e-abc-123")
+                .header("Authorization", "Bearer " + caixa)).andExpect(status().isOk()));
+        assertThat(achadas).hasSize(1);
+        assertThat(achadas.get(0).get("id").asText()).isEqualTo(original.get("id").asText());
+        // ...e retoma: o reenvio com a mesma chave devolve a venda, sem novo comprovante
+        JsonNode retomada = corpo(vender(caixa, "pix-1", turno, itens, pagamentos).andExpect(status().isOk()));
+        assertThat(retomada.get("numero").asLong()).isEqualTo(original.get("numero").asLong());
+        // uma nova tentativa (outra chave) com a mesma transação também não cobra nem baixa de novo
+        vender(caixa, "pix-2", turno, itens, pagamentos).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("REFERENCIA_PAGAMENTO_JA_REGISTRADA"));
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("8");
+        assertThat(contagem("venda")).isEqualTo(1);
+        assertThat(contagem("venda_pagamento")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where acao = 'VENDA_CONCLUIDA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
+    }
+
+    @Test
+    void referenciaSemVendaEncaminhaParaConciliacaoComListaVazia() throws Exception {
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("referenciaPagamento", "NAO-EXISTE")
+                .header("Authorization", "Bearer " + caixa)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void transacoesSimultaneasComAMesmaReferenciaGravamUmaVendaSo() throws Exception {
+        List<String> tokens = new ArrayList<>();
+        List<String> turnos = new ArrayList<>();
+        int n = 4;
+        for (int i = 0; i < n; i++) {
+            String t = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
+            tokens.add(t);
+            turnos.add(abrirTurno(t, loja1, "TX-" + i, "0"));
+        }
+        List<Integer> codigos = emParalelo(n, i -> vender(tokens.get(i), "tx-" + i, turnos.get(i),
+                "[" + item(arroz, "1", null, null) + "]", "[" + pagamento("CARTAO_DEBITO", "10.00", "NSU-DUP") + "]")
+                .andReturn().getResponse().getStatus());
+        assertThat(codigos.stream().filter(s -> s == 201).count()).isEqualTo(1);
+        assertThat(codigos.stream().filter(s -> s == 409).count()).isEqualTo(n - 1);
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("9");
+        assertThat(contagem("venda")).isEqualTo(1);
+    }
+
+    // ---------- acesso por loja e permissão ----------
+
+    @Test
+    void permissaoTurnoDoOperadorELojaSaoValidadosNaApi() throws Exception {
+        String itens = "[" + item(arroz, "1", null, null) + "]";
+        String pagamentos = "[" + pagamento("DINHEIRO", "10.00", null) + "]";
+        vender(estoquista, "perm-1", turno, itens, pagamentos).andExpect(status().isForbidden());
+        vender(gerente, "perm-2", turno, itens, pagamentos).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("TURNO_DE_OUTRO_OPERADOR"));
+        // sessão de outra loja nem na rota desta loja nem com produto desta loja
+        vender(outraLoja, "perm-3", turno, itens, pagamentos).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/lojas/{l}/vendas", loja2).header("Authorization", "Bearer " + outraLoja)
+                .contentType(MediaType.APPLICATION_JSON).content(corpoVenda("perm-4", turno, itens, pagamentos)))
+                .andExpect(status().isNotFound());
+        assertThat(contagem("venda")).isZero();
+        assertThat(saldoEstoque(arroz)).isEqualByComparingTo("10");
+        // a venda de uma loja não aparece na outra
+        String id = corpo(vender(caixa, "perm-5", turno, itens, pagamentos).andExpect(status().isCreated())).get("id").asText();
+        mvc.perform(get("/api/v1/lojas/{l}/vendas/{v}", loja2, id).header("Authorization", "Bearer " + outraLoja))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/lojas/{l}/vendas/{v}", loja1, id).header("Authorization", "Bearer " + estoquista))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void bancoProtegeVendaItensEPagamentos() throws Exception {
+        String id = corpo(vender(caixa, "imut-1", turno, "[" + item(arroz, "1", null, null) + "]",
+                "[" + pagamento("DINHEIRO", "10.00", null) + "]").andExpect(status().isCreated())).get("id").asText();
+        for (String sql : List.of("update venda set total = 1 where id = ?::uuid", "delete from venda where id = ?::uuid",
+                "update venda_item set quantidade = 9 where venda_id = ?::uuid", "delete from venda_pagamento where venda_id = ?::uuid")) {
+            try {
+                jdbc.update(sql, id);
+                throw new AssertionError("deveria ser imutável: " + sql);
+            } catch (org.springframework.dao.DataAccessException esperado) {
+                assertThat(esperado.getMostSpecificCause().getMessage()).contains("imutável");
+            }
+        }
+    }
+
+    // ---------- apoio ----------
+
+    String item(UUID produto, String qtd, String desconto, String precoEsperado) {
+        return "{\"produtoId\":\"" + produto + "\",\"quantidade\":" + qtd
+                + (desconto == null ? "" : ",\"desconto\":" + desconto)
+                + (precoEsperado == null ? "" : ",\"precoEsperado\":" + precoEsperado) + "}";
+    }
+
+    String pagamento(String meio, String valor, String referencia) {
+        return "{\"meio\":\"" + meio + "\",\"valor\":" + valor
+                + (referencia == null ? "" : ",\"referenciaExterna\":\"" + referencia + "\"") + "}";
+    }
+
+    String corpoVenda(String chave, String turnoId, String itens, String pagamentos) {
+        return "{\"chaveOperacao\":\"" + chave + "\",\"turnoId\":\"" + turnoId + "\",\"itens\":" + itens
+                + ",\"pagamentos\":" + pagamentos + "}";
+    }
+
+    ResultActions vender(String token, String chave, String turnoId, String itens, String pagamentos) throws Exception {
+        return mvc.perform(post("/api/v1/lojas/{l}/vendas", loja1).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(corpoVenda(chave, turnoId, itens, pagamentos)));
+    }
+
+    interface Tarefa {
+        int executar(int i) throws Exception;
+    }
+
+    List<Integer> emParalelo(int n, Tarefa tarefa) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch largada = new CountDownLatch(1);
+        List<Future<Integer>> futuros = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            int indice = i;
+            Callable<Integer> c = () -> {
+                largada.await();
+                return tarefa.executar(indice);
+            };
+            futuros.add(pool.submit(c));
+        }
+        largada.countDown();
+        List<Integer> codigos = new ArrayList<>();
+        for (Future<Integer> f : futuros) {
+            codigos.add(f.get());
+        }
+        pool.shutdown();
+        return codigos;
+    }
+
+    String abrirTurno(String token, UUID loja, String terminal, String fundo) throws Exception {
+        String corpo = "{\"chaveOperacao\":\"t-" + UUID.randomUUID() + "\",\"terminal\":\"" + terminal + "\",\"fundoInicial\":" + fundo + "}";
+        return corpo(mvc.perform(post("/api/v1/lojas/{l}/caixa/turnos", loja).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(corpo)).andExpect(status().isCreated())).get("id").asText();
+    }
+
+    int contagem(String tabela) {
+        return jdbc.queryForObject("select count(*) from " + tabela + " where loja_id = ?", Integer.class, loja1);
+    }
+
+    BigDecimal saldoEstoque(UUID produto) {
+        return jdbc.queryForObject("select coalesce((select quantidade from estoque_saldo where produto_id = ?), 0)", BigDecimal.class, produto);
+    }
+
+    UUID novoProduto(UUID loja, String unidade, String preco, String saldo) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into produto (id, loja_id, sku, descricao, unidade, preco_atual) values (?,?,?,?,?,?)",
+                id, loja, "SKU-" + id, "Produto " + id, unidade, new BigDecimal(preco));
+        if (saldo != null) {
+            jdbc.update("insert into estoque_saldo (produto_id, loja_id, quantidade) values (?,?,?)", id, loja, new BigDecimal(saldo));
+        }
+        return id;
+    }
+
+    UUID novaLoja(String nome) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into loja (id, nome) values (?, ?)", id, nome);
+        perfisPadrao.garantir(id);
+        return id;
+    }
+
+    String criarUsuario(UUID loja, String perfil) {
+        UUID perfilId = jdbc.queryForObject("select id from perfil where loja_id = ? and nome = ?", UUID.class, loja, perfil);
+        UUID id = UUID.randomUUID();
+        String email = id + "@teste.local";
+        jdbc.update("insert into usuario (id, nome, email, senha_hash) values (?,?,?,?)", id, "Teste", email, encoder.encode(SENHA));
+        jdbc.update("insert into vinculo_loja (id, usuario_id, loja_id, perfil_id) values (?,?,?,?)", UUID.randomUUID(), id, loja, perfilId);
+        return email;
+    }
+
+    String entrar(String email, UUID loja) throws Exception {
+        String corpo = "{\"email\":\"" + email + "\",\"senha\":\"" + SENHA + "\",\"lojaId\":\"" + loja + "\"}";
+        String resp = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(corpo))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return json.readTree(resp).get("token").asText();
+    }
+
+    JsonNode corpo(ResultActions r) throws Exception {
+        return json.readTree(r.andReturn().getResponse().getContentAsString());
+    }
+}

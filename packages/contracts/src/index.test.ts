@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteEstoque, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteEstoque, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -202,5 +202,42 @@ describe('clienteCaixa', () => {
       status: 409,
       codigo: 'TERMINAL_COM_TURNO_ABERTO',
     });
+  });
+});
+
+describe('clienteVendas', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('finaliza a venda com a chave de operação, o turno e o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteVendas('loja 1', 'tok', 'http://api', f({ id: 'v1', numero: 1 }));
+    await c.finalizar({
+      chaveOperacao: 'v-1',
+      turnoId: 't1',
+      itens: [{ produtoId: 'p1', quantidade: 2, precoEsperado: 10 }],
+      pagamentos: [{ meio: 'PIX', valor: 20, referenciaExterna: 'TX-1' }],
+    });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/vendas');
+    expect(chamadas[0]?.init?.method).toBe('POST');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('v-1');
+  });
+
+  it('localiza a venda pela referência do pagamento e devolve null quando nada foi registrado', async () => {
+    chamadas.length = 0;
+    const achou = await clienteVendas('l', 'tok', '', f([{ id: 'v1' }])).localizarPorReferencia('E2E 1');
+    expect(achou).toEqual({ id: 'v1' });
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/vendas?referenciaPagamento=E2E+1');
+    expect(await clienteVendas('l', 'tok', '', f([])).localizarPorReferencia('X')).toBeNull();
+  });
+
+  it('propaga o erro de estoque insuficiente com o código da API', async () => {
+    const c = clienteVendas('l', 'tok', '', f({ codigo: 'ESTOQUE_INSUFICIENTE', mensagem: 'Estoque insuficiente' }, 409));
+    await expect(c.venda('v1')).rejects.toBeInstanceOf(ErroApi);
   });
 });
