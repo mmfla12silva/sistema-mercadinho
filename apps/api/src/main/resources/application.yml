@@ -32,6 +32,10 @@ mercadinho:
   seguranca:
     # Duração da sessão em horas. A API revalida a sessão, o usuário, a loja e o perfil a cada requisição.
     sessao-horas: ${SESSAO_HORAS:12}
+  caixa:
+    # Sangria até este valor (R$) é lançada direto; acima dele fica pendente até alguém com CAIXA_AUTORIZAR
+    # autorizar. Valor provisório: a política de autorização da loja ainda precisa ser definida.
+    limite-sangria-sem-autorizacao: ${CAIXA_LIMITE_SANGRIA:200.00}
   bootstrap:
     # Preenchidos apenas para criar a primeira loja e o primeiro administrador em banco vazio.
     # Informe por variável de ambiente (.env fora do Git); nunca versione a senha.

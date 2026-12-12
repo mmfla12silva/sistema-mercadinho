@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCatalogo, clienteEstoque, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteEstoque, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -158,6 +158,49 @@ describe('clienteEstoque', () => {
     await expect(c.receber({ chaveOperacao: 'a', itens: [] })).rejects.toMatchObject({
       status: 409,
       codigo: 'CHAVE_OPERACAO_REUTILIZADA',
+    });
+  });
+});
+
+describe('clienteCaixa', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('abre o turno com a chave de operação e o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteCaixa('loja 1', 'tok', 'http://api', f({ id: 't1' }));
+    await c.abrirTurno({ chaveOperacao: 'ab-1', terminal: 'PDV-1', fundoInicial: 100 });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/caixa/turnos');
+    expect(chamadas[0]?.init?.method).toBe('POST');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).fundoInicial).toBe(100);
+  });
+
+  it('lança sangria, filtra pendentes e decide com o id codificado', async () => {
+    chamadas.length = 0;
+    const c = clienteCaixa('l', 'tok', '', f({}));
+    await c.sangrar('t/1', { chaveOperacao: 's1', valor: 250, motivo: 'Cofre' });
+    await c.movimentos({ status: 'PENDENTE' });
+    await c.autorizarSangria('m 1');
+    await c.rejeitarSangria('m2', 'Sem comprovante');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/caixa/turnos/t%2F1/sangrias',
+      '/api/v1/lojas/l/caixa/movimentos?status=PENDENTE',
+      '/api/v1/lojas/l/caixa/movimentos/m%201/autorizar',
+      '/api/v1/lojas/l/caixa/movimentos/m2/rejeitar',
+    ]);
+    expect(JSON.parse(String(chamadas[3]?.init?.body))).toEqual({ motivo: 'Sem comprovante' });
+  });
+
+  it('propaga o código estável do erro da API', async () => {
+    const c = clienteCaixa('l', 'tok', '', f({ codigo: 'TERMINAL_COM_TURNO_ABERTO', mensagem: 'x' }, 409));
+    await expect(c.abrirTurno({ chaveOperacao: 'a', terminal: 'P', fundoInicial: 0 })).rejects.toMatchObject({
+      status: 409,
+      codigo: 'TERMINAL_COM_TURNO_ABERTO',
     });
   });
 });
