@@ -28,11 +28,40 @@ services:
       BOOTSTRAP_ADMIN_NOME: ${BOOTSTRAP_ADMIN_NOME:-Administrador}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_SENHA: ${BOOTSTRAP_ADMIN_SENHA:-}
+      # Logs em JSON (formato ECS) com requisicaoId, lojaId e usuarioId; use LOG_FORMATO=logstash ou gelf se preferir.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ${LOG_FORMATO:-ecs}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
       db:
         condition: service_healthy
 
+  # Backup criptografado (OPS-01). Fora do fluxo padrão: docker compose --profile ops up -d backup
+  # Defina BACKUP_PASSPHRASE no .env (16+ caracteres) e guarde-a fora do servidor; sem ela não há restauração.
+  backup:
+    profiles: [ops]
+    build: ./ops/backup
+    image: mercadinho-backup:local
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: ${DB_USER:-mercadinho}
+      PGPASSWORD: ${DB_PASSWORD:-mercadinho_dev}
+      PGDATABASE: ${DB_NAME:-mercadinho}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_INTERVALO_HORAS: ${BACKUP_INTERVALO_HORAS:-24}
+      BACKUP_RETENCAO_DIAS: ${BACKUP_RETENCAO_DIAS:-14}
+      BACKUP_COPIA_RETENCAO_DIAS: ${BACKUP_COPIA_RETENCAO_DIAS:-30}
+      BACKUP_ALERTA_WEBHOOK: ${BACKUP_ALERTA_WEBHOOK:-}
+    volumes:
+      - mercadinho-backups:/backups
+      # Cópia isolada: em produção aponte para outro disco, host ou bucket (ver ops/RUNBOOK-RECUPERACAO.md).
+      - mercadinho-backups-copia:/copia
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   mercadinho-db:
+  mercadinho-backups:
+  mercadinho-backups-copia:

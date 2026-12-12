@@ -10,6 +10,7 @@ Sistema para Mercadinho com PDV, estoque e caixa para Web, Mobile e PWA.
 | `apps/desktop` | Desktop em Electron; empacota a interface do `apps/web` e gera o instalador Windows |
 | `apps/mobile` | Mobile em React Native (Expo) com TypeScript |
 | `packages/contracts` | Contratos e cliente HTTP compartilhados entre Web, Desktop e Mobile |
+| `ops` | Backup criptografado, restauração isolada, ensaio de RPO e RTO e runbook de recuperação (OPS-01) |
 | `.github/workflows/ci.yml` | Pipeline: build e verificações da API e dos clientes, instalador Windows e ambiente Docker |
 
 O Desktop reaproveita a interface do Web e os contratos de `packages/contracts`. O renderer roda com
@@ -191,6 +192,13 @@ App Expo em `apps/mobile` (Android prioritário no piloto). Perfil e loja vêm d
 - **Pendências:** o protocolo de sincronização bidirecional e incremental é de #16 (PWA-01); aqui o catálogo é baixado por inteiro e a fila usa os contratos atuais. **A validação em dispositivo real (câmera, modo avião, reinício com contagem na fila, celular e tablet) ainda precisa ser feita.** Sem recebimento em lote, lote e validade, nem aprovação de ajustes no app.
 
 Testes automatizados da lógica (fila, catálogo, sessão, quantidade) rodam com `npm test -w @mercadinho/mobile`.
+
+### Auditoria, observabilidade e recuperação (OPS-01)
+
+- **Consulta da auditoria:** `GET /api/v1/lojas/{lojaId}/auditoria` (permissão `AUDITORIA_CONSULTAR`) devolve, por registro, **usuário** (`operadorId`, `operadorNome`, `operadorEmail`), **loja** (`lojaId`), **horário** (`criadaEm`), a ação, o alvo e o `requisicaoId`. Filtros opcionais: `operadorId`, `acao`, `de` (inclusivo) e `ate` (exclusivo) em ISO-8601, além de `limite` (até 200). Sempre restrita à loja da sessão; a trilha é imutável no banco.
+- **Logs estruturados:** no Docker a API escreve JSON (ECS; mude com `LOG_FORMATO=logstash|gelf`). Cada requisição recebe um `X-Request-Id` (o do cliente, se for um identificador seguro de 8 a 64 caracteres; senão um UUID), devolvido no cabeçalho da resposta e presente em todas as linhas de log (`requisicaoId`, `lojaId`, `usuarioId`) e na auditoria, o que permite seguir uma operação do log até o registro. A linha de acesso traz método, rota, status e duração; nunca query string, corpo, token nem dados pessoais.
+- **Backup e restauração:** backups criptografados do PostgreSQL com cópia isolada, retenção e alertas (perfil `ops` do Compose). O procedimento, as metas de RPO e RTO e os ensaios registrados estão em [ops/RUNBOOK-RECUPERACAO.md](ops/RUNBOOK-RECUPERACAO.md) e [ops/registro-restauracoes.md](ops/registro-restauracoes.md). Para ensaiar: `./ops/ensaio-restauracao.ps1` (precisa de `BACKUP_PASSPHRASE` no `.env`).
+- **Pendente:** ensaio em homologação (o registro atual é local), definição final das metas de RPO e RTO com a operação e destino real da cópia isolada.
 
 ### API fora do Docker (desenvolvimento)
 
