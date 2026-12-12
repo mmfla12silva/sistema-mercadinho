@@ -37,9 +37,9 @@ mercadinho:
     # autorizar. Valor provisório: a política de autorização da loja ainda precisa ser definida.
     limite-sangria-sem-autorizacao: ${CAIXA_LIMITE_SANGRIA:200.00}
   estoque:
-    # A venda recusa a baixa que deixaria o saldo negativo (409 ESTOQUE_INSUFICIENTE). Valor provisório: a política
-    # de saldo negativo da loja ainda precisa ser definida; true permite vender além do saldo.
-    permitir-saldo-negativo: ${ESTOQUE_PERMITIR_SALDO_NEGATIVO:false}
+    # Política aprovada para o piloto: a venda pode deixar o saldo negativo. Com false, a venda que passaria do saldo
+    # é recusada (409 ESTOQUE_INSUFICIENTE).
+    permitir-saldo-negativo: ${ESTOQUE_PERMITIR_SALDO_NEGATIVO:true}
   bootstrap:
     # Preenchidos apenas para criar a primeira loja e o primeiro administrador em banco vazio.
     # Informe por variável de ambiente (.env fora do Git); nunca versione a senha.

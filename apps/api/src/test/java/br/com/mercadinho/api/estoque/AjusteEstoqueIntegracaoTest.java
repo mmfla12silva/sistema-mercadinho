@@ -53,6 +53,7 @@ class AjusteEstoqueIntegracaoTest {
     @Autowired PasswordEncoder encoder;
     @Autowired PerfisPadrao perfisPadrao;
     @Autowired ObjectMapper json;
+    @Autowired AjusteEstoqueService ajustes;
     @Autowired PlatformTransactionManager transacoes;
 
     UUID loja1;
@@ -237,18 +238,35 @@ class AjusteEstoqueIntegracaoTest {
     }
 
     @Test
-    void ajusteQueDeixariaSaldoNegativoEBarradoESegueAprovavelDepois() throws Exception {
+    void ajusteQueDeixariaSaldoNegativoEAprovadoPelaPoliticaDoPiloto() throws Exception {
         receber(arroz, "5", "r1");
         String id = registrarOk(estoquista, "c1", "CONTAGEM", arroz, "0", "Prateleira vazia"); // -5
         venda(arroz, "3");                                                                      // saldo 2
-        aprovar(gerente, loja1, id).andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("SALDO_INSUFICIENTE"));
-        assertThat(saldo(arroz)).isEqualByComparingTo("2");
-        assertThat(movimentosDeAjuste()).isZero();
-        assertThat(jdbc.queryForObject("select status from ajuste_estoque where id = ?", String.class, UUID.fromString(id)))
-                .isEqualTo("PENDENTE");
-        receber(arroz, "3", "r2"); // chegou mercadoria: saldo 5, agora cabe a divergência
-        aprovar(gerente, loja1, id).andExpect(status().isOk());
-        assertThat(saldo(arroz)).isZero();
+        aprovar(gerente, loja1, id).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO"));
+        assertThat(saldo(arroz)).isEqualByComparingTo("-3");
+        assertThat(movimentosDeAjuste()).isEqualTo(1);
+        assertSaldoIgualASomaDosMovimentos(arroz);
+    }
+
+    @Test
+    void comSaldoNegativoDesligadoOAjusteEBarradoESegueAprovavelDepois() throws Exception {
+        boolean original = (boolean) org.springframework.test.util.ReflectionTestUtils.getField(ajustes, "permitirSaldoNegativo");
+        org.springframework.test.util.ReflectionTestUtils.setField(ajustes, "permitirSaldoNegativo", false);
+        try {
+            receber(arroz, "5", "r1");
+            String id = registrarOk(estoquista, "c1", "CONTAGEM", arroz, "0", "Prateleira vazia"); // -5
+            venda(arroz, "3");                                                                      // saldo 2
+            aprovar(gerente, loja1, id).andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("SALDO_INSUFICIENTE"));
+            assertThat(saldo(arroz)).isEqualByComparingTo("2");
+            assertThat(movimentosDeAjuste()).isZero();
+            assertThat(jdbc.queryForObject("select status from ajuste_estoque where id = ?", String.class, UUID.fromString(id)))
+                    .isEqualTo("PENDENTE");
+            receber(arroz, "3", "r2"); // chegou mercadoria: saldo 5, agora cabe a divergência
+            aprovar(gerente, loja1, id).andExpect(status().isOk());
+            assertThat(saldo(arroz)).isZero();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(ajustes, "permitirSaldoNegativo", original);
+        }
     }
 
     // ---------- decisão ----------

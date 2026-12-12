@@ -283,3 +283,21 @@ describe('clienteDevolucoes', () => {
     expect((erro as ErroApi).codigo).toBe('DEVOLUCAO_ACIMA_DO_ELEGIVEL');
   });
 });
+
+describe('clienteVendas com aprovação de desconto', () => {
+  it('envia as credenciais do gerente presente apenas no corpo da venda', async () => {
+    let corpo = '';
+    const f = (async (_url: string, init?: RequestInit) => {
+      corpo = String(init?.body);
+      return new Response(JSON.stringify({ id: 'v1' }), { status: 201 });
+    }) as unknown as typeof fetch;
+    await clienteVendas('l', 'tok', '', f).finalizar({
+      chaveOperacao: 'd-1',
+      turnoId: 't1',
+      itens: [{ produtoId: 'p1', quantidade: 1, desconto: 2 }],
+      pagamentos: [{ meio: 'DINHEIRO', valor: 10 }],
+      aprovacaoDesconto: { email: 'gerente@teste.local', senha: 'x' },
+    });
+    expect(JSON.parse(corpo).aprovacaoDesconto.email).toBe('gerente@teste.local');
+  });
+});
