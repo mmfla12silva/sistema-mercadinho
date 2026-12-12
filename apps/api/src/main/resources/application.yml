@@ -27,3 +27,15 @@ springdoc:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+
+mercadinho:
+  seguranca:
+    # Duração da sessão em horas. A API revalida a sessão, o usuário, a loja e o perfil a cada requisição.
+    sessao-horas: ${SESSAO_HORAS:12}
+  bootstrap:
+    # Preenchidos apenas para criar a primeira loja e o primeiro administrador em banco vazio.
+    # Informe por variável de ambiente (.env fora do Git); nunca versione a senha.
+    loja-nome: ${BOOTSTRAP_LOJA_NOME:Mercadinho}
+    admin-nome: ${BOOTSTRAP_ADMIN_NOME:Administrador}
+    admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    admin-senha: ${BOOTSTRAP_ADMIN_SENHA:}

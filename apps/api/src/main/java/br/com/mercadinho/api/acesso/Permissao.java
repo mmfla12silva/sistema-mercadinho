@@ -1,0 +1,27 @@
+package br.com.mercadinho.api.acesso;
+
+/** Permissões por ação. Cada operação protegida da API exige uma delas na loja da sessão. */
+public enum Permissao {
+    USUARIO_GERENCIAR("Criar usuários, vinculá-los à loja, alterar perfil e revogar acesso"),
+    PERFIL_GERENCIAR("Criar e configurar perfis da loja"),
+    AUDITORIA_CONSULTAR("Consultar a trilha de auditoria da loja"),
+    AJUSTE_APROVAR("Aprovar ajustes de estoque"),
+    DESCONTO_APROVAR("Aprovar descontos"),
+    ESTORNO_APROVAR("Aprovar estornos"),
+    CATALOGO_GERENCIAR("Gerenciar produtos, códigos e preços"),
+    ESTOQUE_MOVIMENTAR("Registrar recebimentos e movimentos de estoque"),
+    CONTAGEM_REGISTRAR("Registrar contagens de estoque"),
+    PDV_OPERAR("Operar o PDV e registrar vendas"),
+    CAIXA_OPERAR("Abrir, movimentar e fechar o caixa"),
+    RELATORIO_CONSULTAR("Consultar relatórios da loja");
+
+    private final String descricao;
+
+    Permissao(String descricao) {
+        this.descricao = descricao;
+    }
+
+    public String descricao() {
+        return descricao;
+    }
+}

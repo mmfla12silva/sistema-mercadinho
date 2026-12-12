@@ -23,6 +23,11 @@ services:
       DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-mercadinho}
       DB_USER: ${DB_USER:-mercadinho}
       DB_PASSWORD: ${DB_PASSWORD:-mercadinho_dev}
+      # Primeiro administrador (só cria em banco sem usuários). Defina no .env, fora do Git.
+      BOOTSTRAP_LOJA_NOME: ${BOOTSTRAP_LOJA_NOME:-Mercadinho}
+      BOOTSTRAP_ADMIN_NOME: ${BOOTSTRAP_ADMIN_NOME:-Administrador}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_SENHA: ${BOOTSTRAP_ADMIN_SENHA:-}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
