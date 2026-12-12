@@ -193,6 +193,16 @@ App Expo em `apps/mobile` (Android prioritário no piloto). Perfil e loja vêm d
 
 Testes automatizados da lógica (fila, catálogo, sessão, quantidade) rodam com `npm test -w @mercadinho/mobile`.
 
+### Carga inicial de produtos e saldos (MIG-01)
+
+Importa a planilha de produtos e o inventário inicial em `/api/v1/lojas/{lojaId}/migracao/cargas`. Simular e importar exigem **`CATALOGO_GERENCIAR` e `ESTOQUE_MOVIMENTAR`** (cria produtos e lança saldo); consultar aceita qualquer uma das duas. Sempre filtrado pela loja da sessão.
+
+- **Planilha:** CSV (exportar do Excel/LibreOffice), separador `;`, `,` ou tabulação, com aspas e BOM. O cabeçalho é reconhecido por sinônimos (`sku`/`código`, `descrição`/`produto`, `un`/`unidade`, `preço`/`preço venda`, `saldo`/`estoque`/`qtd`, `ean`/`código de barras`) ou pelo campo `mapeamento` (`{"sku":"Ref"}`). Obrigatórias: SKU, descrição, unidade e preço; saldo e códigos (separados por `|`, `,` ou espaço) são opcionais. Números aceitam `1234.56`, `1234,56` e `1.234,56`. Até 5000 linhas por envio.
+- **Simulação (`POST .../simulacao`):** aplica as mesmas regras da importação **sem gravar nada** e devolve, por linha, `NOVO`, `EXISTENTE` ou `ERRO`, o saldo atual, o inventário da planilha, o ajuste que seria lançado e os problemas. Erros (a linha não é importada): campo inválido, SKU ou código repetido na planilha, código ou SKU já usado por outro produto, unidade diferente do catálogo, produto inativo, saldo fracionado em unidade inteira. Avisos (a linha entra): descrição ou preço diferentes do catálogo (o catálogo é mantido), saldo diferente do atual, saldo não informado.
+- **Importação (`POST .../cargas`, com `chaveCarga`):** cadastra os produtos novos (preço inicial e códigos pelo catálogo), acrescenta códigos novos aos existentes e lança o saldo como **diferença** entre o inventário e o saldo atual (movimento `CARGA_INICIAL`, só quando a diferença não é zero), com o saldo do produto travado durante o cálculo. Todas as linhas, inclusive as com erro, ficam registradas na carga (`GET .../cargas/{id}`) e a importação é auditada.
+- **Reenvio seguro:** a primeira confirmação responde `201`. A mesma `chaveCarga`, ou a mesma planilha com outra chave, responde `200` com a carga original e **não** lança nada de novo; a mesma chave com outra planilha é `409 CHAVE_OPERACAO_REUTILIZADA`. Cargas da mesma loja são serializadas, então envios simultâneos gravam uma só vez. Uma planilha corrigida (outro conteúdo) reconcilia apenas a diferença: o que já entrou não soma de novo.
+- **Pendências:** a planilha real da loja e o mapeamento definitivo dependem do inventário do piloto (DISC-01, #1). Não há tela de importação nos clientes; `packages/contracts` traz `clienteMigracao`. Custo e lote iniciais ficam fora (entram por recebimento) e a política de saldo negativo segue pendente de decisão da loja.
+
 ### Auditoria, observabilidade e recuperação (OPS-01)
 
 - **Consulta da auditoria:** `GET /api/v1/lojas/{lojaId}/auditoria` (permissão `AUDITORIA_CONSULTAR`) devolve, por registro, **usuário** (`operadorId`, `operadorNome`, `operadorEmail`), **loja** (`lojaId`), **horário** (`criadaEm`), a ação, o alvo e o `requisicaoId`. Filtros opcionais: `operadorId`, `acao`, `de` (inclusivo) e `ate` (exclusivo) em ISO-8601, além de `limite` (até 200). Sempre restrita à loja da sessão; a trilha é imutável no banco.
