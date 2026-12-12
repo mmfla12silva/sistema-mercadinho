@@ -29,6 +29,11 @@ springdoc:
     path: /swagger-ui.html
 
 mercadinho:
+  fiscal:
+    # desativado (padrão): recusa a emissão até a descoberta fiscal (DISC-02) definir o emissor.
+    # simulado: emissor de homologação sem valor fiscal; nunca usar em produção.
+    emissor: ${MERCADINHO_FISCAL_EMISSOR:desativado}
+    envio-timeout-segundos: ${MERCADINHO_FISCAL_ENVIO_TIMEOUT:60}
   seguranca:
     # Duração da sessão em horas. A API revalida a sessão, o usuário, a loja e o perfil a cada requisição.
     sessao-horas: ${SESSAO_HORAS:12}
