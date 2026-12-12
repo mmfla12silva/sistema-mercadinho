@@ -471,6 +471,54 @@ export interface NovoMovimentoCaixa {
   motivo: string;
 }
 
+/** Composição do numerário esperado do turno; cartão e Pix são só para conferência (não entram no numerário). */
+export interface ConciliacaoTurno {
+  turnoId: string;
+  status: StatusTurnoCaixa;
+  fundoInicial: number;
+  totalVendas: number;
+  totalSuprimentos: number;
+  totalSangrias: number;
+  totalDevolucoes: number;
+  /** Fundo + vendas em dinheiro + suprimentos - sangrias - devoluções. */
+  esperado: number;
+  /** Sangria pendente impede o fechamento (SANGRIAS_PENDENTES). */
+  sangriasPendentes: number;
+  totalCartaoDebito: number;
+  totalCartaoCredito: number;
+  totalPix: number;
+  /** Diferença (em módulo) aceita sem justificativa. */
+  toleranciaDiferenca: number;
+}
+
+export interface FechamentoTurno {
+  id: string;
+  turnoId: string;
+  operadorId: string;
+  fundoInicial: number;
+  totalVendas: number;
+  totalSuprimentos: number;
+  totalSangrias: number;
+  totalDevolucoes: number;
+  esperado: number;
+  contado: number;
+  /** Contado - esperado: negativo é falta, positivo é sobra. */
+  diferenca: number;
+  justificativa: string | null;
+  totalCartaoDebito: number;
+  totalCartaoCredito: number;
+  totalPix: number;
+  fechadoEm: string;
+}
+
+export interface NovoFechamentoTurno {
+  /** Gere uma vez por fechamento e reutilize no reenvio. */
+  chaveOperacao: string;
+  valorContado: number;
+  /** Obrigatória quando a diferença excede a tolerância (JUSTIFICATIVA_OBRIGATORIA). */
+  justificativa?: string;
+}
+
 /** Cliente HTTP do caixa. A API valida loja, permissão e regra de turno; os métodos só repassam o token da sessão. */
 export function clienteCaixa(
   lojaId: string,
@@ -495,7 +543,17 @@ export function clienteCaixa(
 
   return {
     /** Limite de sangria lançada sem autorização. */
-    politica: () => chamar<{ limiteSangriaSemAutorizacao: number }>('/politica'),
+    politica: () =>
+      chamar<{ limiteSangriaSemAutorizacao: number; toleranciaDiferencaFechamento: number }>('/politica'),
+    /** Numerário esperado do turno, sem fechar. */
+    conciliacao: (turnoId: string) => chamar<ConciliacaoTurno>(`/turnos/${encodeURIComponent(turnoId)}/conciliacao`),
+    /**
+     * Fecha o turno do operador. Erros: JUSTIFICATIVA_OBRIGATORIA, SANGRIAS_PENDENTES, TURNO_FECHADO,
+     * TURNO_DE_OUTRO_OPERADOR. Depois de fechado, novas vendas e movimentos são recusados (TURNO_FECHADO).
+     */
+    fecharTurno: (turnoId: string, fechamento: NovoFechamentoTurno) =>
+      chamar<FechamentoTurno>(`/turnos/${encodeURIComponent(turnoId)}/fechar`, 'POST', fechamento),
+    fechamento: (turnoId: string) => chamar<FechamentoTurno>(`/turnos/${encodeURIComponent(turnoId)}/fechamento`),
     /** Abre o turno do operador da sessão. Erros: TERMINAL_COM_TURNO_ABERTO, OPERADOR_COM_TURNO_ABERTO. */
     abrirTurno: (abertura: NovaAberturaCaixa) => chamar<TurnoCaixa>('/turnos', 'POST', abertura),
     turnos(filtro: { status?: StatusTurnoCaixa; terminal?: string; operadorId?: string } = {}) {

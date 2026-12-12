@@ -196,6 +196,25 @@ describe('clienteCaixa', () => {
     expect(JSON.parse(String(chamadas[3]?.init?.body))).toEqual({ motivo: 'Sem comprovante' });
   });
 
+  it('concilia, fecha o turno com a chave e consulta o fechamento', async () => {
+    chamadas.length = 0;
+    const c = clienteCaixa('l', 'tok', '', f({}));
+    await c.conciliacao('t/1');
+    await c.fecharTurno('t1', { chaveOperacao: 'f1', valorContado: 115, justificativa: 'Falta de troco' });
+    await c.fechamento('t1');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/caixa/turnos/t%2F1/conciliacao',
+      '/api/v1/lojas/l/caixa/turnos/t1/fechar',
+      '/api/v1/lojas/l/caixa/turnos/t1/fechamento',
+    ]);
+    expect(chamadas[1]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(chamadas[1]?.init?.body))).toEqual({
+      chaveOperacao: 'f1',
+      valorContado: 115,
+      justificativa: 'Falta de troco',
+    });
+  });
+
   it('propaga o código estável do erro da API', async () => {
     const c = clienteCaixa('l', 'tok', '', f({ codigo: 'TERMINAL_COM_TURNO_ABERTO', mensagem: 'x' }, 409));
     await expect(c.abrirTurno({ chaveOperacao: 'a', terminal: 'P', fundoInicial: 0 })).rejects.toMatchObject({
