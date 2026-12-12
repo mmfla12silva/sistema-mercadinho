@@ -8,7 +8,7 @@ export function arquivoDaInterface(raiz: string, pathname: string): string | nul
   } catch {
     return null;
   }
-  if (relativo.includes('\0')) return null;
+  if (relativo.includes('\0') || relativo.includes('\\')) return null;
   if (relativo === '/' || relativo === '') relativo = '/index.html';
   const base = path.resolve(raiz);
   const alvo = path.resolve(base, `.${relativo}`);
