@@ -37,7 +37,7 @@ public class CaixaService {
 
     public static final Set<String> STATUS_TURNO = Set.of("ABERTO", "FECHADO");
     public static final Set<String> STATUS_MOVIMENTO = Set.of("CONFIRMADO", "PENDENTE", "REJEITADO");
-    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA", "VENDA");
+    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA", "VENDA", "DEVOLUCAO");
 
     /** Saldo e totais consideram só movimentos confirmados; `sangriasPendentes` conta as aguardando autorização. */
     public record Turno(UUID id, String terminal, UUID operadorId, String status, BigDecimal fundoInicial,
@@ -70,7 +70,7 @@ public class CaixaService {
 
     private static final String SELECT_TURNO = """
             select t.id, t.terminal, t.operador_id, t.status, t.fundo_inicial, t.aberto_em, t.fechado_em,
-                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SANGRIA' then -m.valor
+                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo in ('SANGRIA', 'DEVOLUCAO') then -m.valor
                                      when m.status = 'CONFIRMADO' then m.valor end), 0) as saldo,
                    coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SUPRIMENTO' then m.valor end), 0) as total_suprimentos,
                    coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SANGRIA' then m.valor end), 0) as total_sangrias,
@@ -269,6 +269,28 @@ public class CaixaService {
                 .param("op", operadorId).param("antes", antes).param("depois", depois).update();
     }
 
+    /**
+     * Lança a saída do dinheiro restituído numa devolução ou cancelamento (turno já travado por
+     * {@link #travarTurnoParaVenda}). Não deixa o saldo do turno ficar negativo. O movimento é único por devolução.
+     */
+    public void lancarDevolucao(UUID lojaId, UUID operadorId, UUID turnoId, UUID movimentoId, UUID devolucaoId,
+                                long numeroVenda, BigDecimal dinheiro) {
+        BigDecimal antes = saldo(turnoId);
+        if (antes.compareTo(dinheiro) < 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "SALDO_CAIXA_INSUFICIENTE", "A restituição em dinheiro de "
+                    + dinheiro.toPlainString() + " é maior que o saldo do turno (" + antes.toPlainString() + ").");
+        }
+        jdbc.sql("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                             operador_id, saldo_antes, saldo_depois)
+                values (:id, :l, :t, 'DEVOLUCAO', 'CONFIRMADO', :v, :m, :chave, :imp, :op, :antes, :depois)
+                """)
+                .param("id", movimentoId).param("l", lojaId).param("t", turnoId).param("v", dinheiro)
+                .param("m", "Devolução da venda " + numeroVenda).param("chave", "DEVOLUCAO:" + devolucaoId)
+                .param("imp", impressao("DEVOLUCAO", devolucaoId.toString(), dinheiro.toPlainString()))
+                .param("op", operadorId).param("antes", antes).param("depois", antes.subtract(dinheiro)).update();
+    }
+
     // ---------- autorização ----------
 
     /** Autoriza a sangria pendente: grava o autorizador e lança o impacto no saldo do turno. */
@@ -387,7 +409,7 @@ public class CaixaService {
         }
         if (tipo != null && !TIPOS_MOVIMENTO.contains(tipo)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TIPO_INVALIDO",
-                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO, SANGRIA ou VENDA.");
+                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO, SANGRIA, VENDA ou DEVOLUCAO.");
         }
         return jdbc.sql(SELECT_MOVIMENTO + """
                  where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
@@ -409,7 +431,7 @@ public class CaixaService {
 
     private BigDecimal saldo(UUID turnoId) {
         return jdbc.sql("""
-                select coalesce(sum(case when tipo = 'SANGRIA' then -valor else valor end), 0)
+                select coalesce(sum(case when tipo in ('SANGRIA', 'DEVOLUCAO') then -valor else valor end), 0)
                 from caixa_movimento where turno_id = :t and status = 'CONFIRMADO'
                 """).param("t", turnoId).query(BigDecimal.class).single();
     }
