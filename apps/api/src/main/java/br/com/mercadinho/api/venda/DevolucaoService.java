@@ -1,10 +1,12 @@
 package br.com.mercadinho.api.venda;
 
+import br.com.mercadinho.api.acesso.Permissao;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import br.com.mercadinho.api.venda.VendaService.Meio;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -117,8 +119,11 @@ public class DevolucaoService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final CaixaService caixa;
+    private final ConfiguracaoService configuracao;
 
-    public DevolucaoService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa) {
+    public DevolucaoService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
+                            ConfiguracaoService configuracao) {
+        this.configuracao = configuracao;
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
@@ -222,6 +227,14 @@ public class DevolucaoService {
             }
         }
         BigDecimal valorTotal = linhas.stream().map(Linha::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // Alçada da loja: estorno acima do limite só é aprovado por quem tem ALCADA_SUPERIOR.
+        BigDecimal alcadaEstorno = configuracao.politica(lojaId).estornoLimite();
+        if (alcadaEstorno != null && valorTotal.compareTo(alcadaEstorno) > 0
+                && !ator.permissoes().contains(Permissao.ALCADA_SUPERIOR)) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "ALCADA_SUPERIOR_NECESSARIA", "O estorno de "
+                    + valorTotal.toPlainString() + " passa da alçada da loja (" + alcadaEstorno.toPlainString()
+                    + "). Peça a aprovação de quem tem alçada superior.");
+        }
 
         // Restituição: soma exatamente o valor devolvido e, por meio, nunca passa do que foi pago e ainda não restituído.
         BigDecimal somaRestituicoes = restituicoes.stream().map(Restituicao::valor).reduce(BigDecimal.ZERO, BigDecimal::add);

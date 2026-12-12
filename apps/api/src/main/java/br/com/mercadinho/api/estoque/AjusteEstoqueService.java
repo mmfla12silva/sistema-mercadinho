@@ -1,9 +1,11 @@
 package br.com.mercadinho.api.estoque;
 
+import br.com.mercadinho.api.acesso.Permissao;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -40,21 +42,21 @@ public class AjusteEstoqueService {
                          String descricao, Unidade unidade, BigDecimal saldoSistema, BigDecimal quantidadeContada,
                          BigDecimal variacao, BigDecimal saldoAtual, String motivo, UUID solicitanteId,
                          OffsetDateTime criadoEm, UUID decisorId, OffsetDateTime decididoEm, String decisaoMotivo,
-                         UUID movimentoId) {
+                         UUID movimentoId, boolean exigeAlcadaSuperior) {
     }
 
     /** `repetido` é verdadeiro quando o reenvio devolve o pedido já registrado (registro) ou já decidido. */
     public record Resultado(Ajuste ajuste, boolean repetido) {
     }
 
-    private record ProdutoLinha(UUID id, Unidade unidade) {
+    private record ProdutoLinha(UUID id, Unidade unidade, BigDecimal precoAtual) {
     }
 
     private record ExistenteLinha(UUID id, String impressao) {
     }
 
     private record DecisaoLinha(UUID id, String tipo, String status, UUID produtoId, BigDecimal variacao,
-                                UUID solicitanteId) {
+                                UUID solicitanteId, boolean exigeAlcadaSuperior) {
     }
 
     private static final BigDecimal MAX_QUANTIDADE = new BigDecimal("99999999999.999");
@@ -65,7 +67,7 @@ public class AjusteEstoqueService {
             select a.id, a.chave_operacao, a.tipo, a.status, a.produto_id, p.sku, p.descricao, p.unidade,
                    a.saldo_sistema, a.quantidade_contada, a.variacao, coalesce(s.quantidade, 0) as saldo_atual,
                    a.motivo, a.solicitante_id, a.criado_em, a.decisor_id, a.decidido_em, a.decisao_motivo,
-                   a.movimento_id
+                   a.movimento_id, a.exige_alcada_superior
             from ajuste_estoque a
             join produto p on p.id = a.produto_id
             left join estoque_saldo s on s.produto_id = a.produto_id
@@ -73,13 +75,15 @@ public class AjusteEstoqueService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
+    private final ConfiguracaoService configuracao;
     private final boolean permitirSaldoNegativo;
 
-    public AjusteEstoqueService(JdbcClient jdbc, AuditoriaService auditoria,
+    public AjusteEstoqueService(JdbcClient jdbc, AuditoriaService auditoria, ConfiguracaoService configuracao,
                                 @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.permitirSaldoNegativo = permitirSaldoNegativo;
         this.jdbc = jdbc;
         this.auditoria = auditoria;
+        this.configuracao = configuracao;
     }
 
     // ---------- registro ----------
@@ -109,7 +113,7 @@ public class AjusteEstoqueService {
                     "Informe o motivo, de 3 a 200 caracteres.");
         }
         BigDecimal qtd = validarQuantidade(tipo, quantidade);
-        ProdutoLinha produto = jdbc.sql("select id, unidade from produto where id = :id and loja_id = :l")
+        ProdutoLinha produto = jdbc.sql("select id, unidade, preco_atual from produto where id = :id and loja_id = :l")
                 .param("id", produtoId).param("l", lojaId).query(ProdutoLinha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",
                         "Produto não encontrado nesta loja."));
@@ -129,19 +133,23 @@ public class AjusteEstoqueService {
             default -> qtd;
         };
         String status = variacao.signum() == 0 ? "SEM_DIVERGENCIA" : "PENDENTE";
+        // Alçada da loja no momento do registro: o pedido guarda se exige ALCADA_SUPERIOR e mantém essa regra até a decisão.
+        BigDecimal alcada = configuracao.politica(lojaId).ajusteLimite();
+        boolean exigeAlcadaSuperior = alcada != null
+                && variacao.abs().multiply(produto.precoAtual()).setScale(2, java.math.RoundingMode.HALF_UP).compareTo(alcada) > 0;
 
         UUID id = UUID.randomUUID();
         // A chave única (loja, chave) garante um só pedido por operação, inclusive em reenvios simultâneos.
         int criado = jdbc.sql("""
                 insert into ajuste_estoque (id, loja_id, chave_operacao, impressao, tipo, status, produto_id,
-                                            saldo_sistema, quantidade_contada, variacao, motivo, solicitante_id)
-                values (:id, :l, :chave, :imp, :tipo, :status, :p, :saldo, :contada, :var, :motivo, :op)
+                                            saldo_sistema, quantidade_contada, variacao, motivo, solicitante_id, exige_alcada_superior)
+                values (:id, :l, :chave, :imp, :tipo, :status, :p, :saldo, :contada, :var, :motivo, :op, :alcada)
                 on conflict (loja_id, chave_operacao) do nothing
                 """)
                 .param("id", id).param("l", lojaId).param("chave", chaveNorm).param("imp", impressao)
                 .param("tipo", tipo).param("status", status).param("p", produtoId).param("saldo", saldoSistema)
                 .param("contada", contagem ? qtd : null).param("var", variacao).param("motivo", motivoNorm)
-                .param("op", ator.usuarioId()).update();
+                .param("op", ator.usuarioId()).param("alcada", exigeAlcadaSuperior).update();
         if (criado == 0) {
             ExistenteLinha existente = jdbc.sql("select id, impressao from ajuste_estoque where loja_id = :l and chave_operacao = :c")
                     .param("l", lojaId).param("c", chaveNorm).query(ExistenteLinha.class).single();
@@ -173,6 +181,10 @@ public class AjusteEstoqueService {
             case "SEM_DIVERGENCIA" -> throw new NegocioException(HttpStatus.CONFLICT, "AJUSTE_SEM_DIVERGENCIA",
                     "A contagem confere com o saldo; não há o que aprovar.");
             default -> { }
+        }
+        if (a.exigeAlcadaSuperior() && !ator.permissoes().contains(Permissao.ALCADA_SUPERIOR)) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "ALCADA_SUPERIOR_NECESSARIA",
+                    "Este ajuste passa da alçada da loja e só pode ser aprovado por quem tem alçada superior.");
         }
         // Garante a linha do saldo e a trava: vendas e recebimentos do produto esperam até a transação acabar.
         jdbc.sql("insert into estoque_saldo (produto_id, loja_id, quantidade) values (:p, :l, 0) on conflict (produto_id) do nothing")
@@ -242,7 +254,7 @@ public class AjusteEstoqueService {
     /** Trava o pedido: decisões simultâneas do mesmo ajuste ficam em fila e a segunda vê o resultado da primeira. */
     private DecisaoLinha travar(UUID lojaId, UUID ajusteId) {
         return jdbc.sql("""
-                select id, tipo, status, produto_id, variacao, solicitante_id
+                select id, tipo, status, produto_id, variacao, solicitante_id, exige_alcada_superior
                 from ajuste_estoque where id = :id and loja_id = :l for update
                 """).param("id", ajusteId).param("l", lojaId).query(DecisaoLinha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "AJUSTE_NAO_ENCONTRADO",

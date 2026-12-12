@@ -14,7 +14,9 @@ public enum Permissao {
     PDV_OPERAR("Operar o PDV e registrar vendas"),
     CAIXA_OPERAR("Abrir, movimentar e fechar o caixa"),
     CAIXA_AUTORIZAR("Autorizar sangrias acima do limite do caixa"),
-    RELATORIO_CONSULTAR("Consultar relatórios da loja");
+    RELATORIO_CONSULTAR("Consultar relatórios da loja"),
+    LOJA_CONFIGURAR("Configurar loja, terminais, meios de pagamento e alçadas"),
+    ALCADA_SUPERIOR("Aprovar estornos e ajustes acima da alçada configurada da loja");
 
     private final String descricao;
 

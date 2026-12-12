@@ -3,6 +3,7 @@ package br.com.mercadinho.api.caixa;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.comum.NegocioException;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -109,15 +110,14 @@ public class CaixaService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
-    private final BigDecimal limiteSemAutorizacao;
+    private final ConfiguracaoService configuracao;
     private final BigDecimal toleranciaFechamento;
 
-    public CaixaService(JdbcClient jdbc, AuditoriaService auditoria,
-                        @Value("${mercadinho.caixa.limite-sangria-sem-autorizacao:200.00}") BigDecimal limiteSemAutorizacao,
+    public CaixaService(JdbcClient jdbc, AuditoriaService auditoria, ConfiguracaoService configuracao,
                         @Value("${mercadinho.caixa.tolerancia-diferenca-fechamento:0.00}") BigDecimal toleranciaFechamento) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
-        this.limiteSemAutorizacao = limiteSemAutorizacao;
+        this.configuracao = configuracao;
         this.toleranciaFechamento = toleranciaFechamento.abs();
     }
 
@@ -125,8 +125,9 @@ public class CaixaService {
         return toleranciaFechamento;
     }
 
-    public BigDecimal limiteSemAutorizacao() {
-        return limiteSemAutorizacao;
+    /** Limite de sangria sem autorização vigente na loja (política da loja; o valor de application.yml é só o padrão). */
+    public BigDecimal limiteSemAutorizacao(UUID lojaId) {
+        return configuracao.politica(lojaId).sangriaLimite();
     }
 
     // ---------- abertura ----------
@@ -174,6 +175,8 @@ public class CaixaService {
             }
             return new ResultadoTurno(obterTurno(lojaId, existente.id()), true);
         }
+        // Reenvio já foi devolvido acima; só uma abertura nova passa pela regra de terminal (a transação desfaz o turno).
+        configuracao.conferirTerminalParaTurno(lojaId, terminalNorm);
         jdbc.sql("""
                 insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, operador_id, saldo_antes, saldo_depois)
                 values (:id, :l, :t, 'FUNDO_INICIAL', 'CONFIRMADO', :v, :op, 0, :v)
@@ -227,6 +230,7 @@ public class CaixaService {
 
         BigDecimal antes = saldo(turnoId);
         boolean sangria = tipo.equals("SANGRIA");
+        BigDecimal limiteSemAutorizacao = limiteSemAutorizacao(lojaId);
         boolean exigeAutorizacao = sangria && v.compareTo(limiteSemAutorizacao) > 0;
         if (sangria && !exigeAutorizacao) {
             exigirSaldo(antes, v);
