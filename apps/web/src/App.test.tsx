@@ -41,7 +41,7 @@ describe('App no Desktop (sessão guardada)', () => {
     });
   }
 
-  function ponte(inicial: typeof guardada | null) {
+  function ponte(inicial: (typeof guardada & { sessao?: typeof sessaoApi }) | null) {
     memoria();
     const ponte = {
       consultarSaude: async () => ({ status: 'UP', banco: 'UP' }),
@@ -128,6 +128,46 @@ describe('App no Desktop (sessão guardada)', () => {
     fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-de-teste' } });
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
     expect(await screen.findByText('Ana Operadora')).toBeTruthy();
-    expect(p.sessao.guardar).toHaveBeenCalledWith({ token: guardada.token, expiraEm: guardada.expiraEm });
+    expect(p.sessao.guardar).toHaveBeenCalledWith({ token: guardada.token, expiraEm: guardada.expiraEm, sessao: sessaoApi });
+  });
+
+  it('sem rede reabre com a última sessão verificada, avisa e mantém o escopo do operador', async () => {
+    const p = ponte({ ...guardada, sessao: sessaoApi });
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('rede');
+    });
+    render(<App />);
+    expect(await screen.findByText('Ana Operadora')).toBeTruthy();
+    expect(await screen.findByText(/Terminal reaberto sem rede/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Contagem/ })).toBeTruthy();
+    expect(p.sessao.limpar).not.toHaveBeenCalled();
+  });
+
+  it('ao reconectar, revalida na API e adota as permissões atuais (perda de permissão vale na hora)', async () => {
+    const p = ponte({ ...guardada, sessao: sessaoApi });
+    let comRede = false;
+    const semPermissoes = { ...sessaoApi, permissoes: [] as string[] };
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!comRede) throw new TypeError('rede');
+      if (String(url).endsWith('/api/v1/saude')) return new Response('{"status":"UP","banco":"UP"}');
+      if (String(url).endsWith('/api/v1/auth/sessao')) return new Response(JSON.stringify(semPermissoes));
+      return new Response('[]');
+    });
+    render(<App />);
+    expect(await screen.findByText(/Terminal reaberto sem rede/)).toBeTruthy();
+    comRede = true;
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(screen.queryByText(/Terminal reaberto sem rede/)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Contagem/ })).toBeNull());
+    expect(p.sessao.guardar).toHaveBeenCalledWith({ token: guardada.token, expiraEm: guardada.expiraEm, sessao: semPermissoes });
+  });
+
+  it('sessão guardada sem instantâneo (versão anterior) continua exigindo a API', async () => {
+    ponte(guardada);
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('rede');
+    });
+    render(<App />);
+    expect(await screen.findByText(/Não foi possível verificar a sessão/)).toBeTruthy();
   });
 });

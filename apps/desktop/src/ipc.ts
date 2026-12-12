@@ -94,18 +94,69 @@ export function urlDaApi(urlRequisicao: string, apiUrl: string): string | null {
 /** Cabeçalhos que não devem seguir para a API: a origem da interface não é uma origem web. */
 export const CABECALHOS_NAO_ENCAMINHADOS = ['origin', 'referer', 'host', 'connection', 'content-length'] as const;
 
+/**
+ * Instantâneo da última resposta de `GET /auth/sessao` aceita pela API (operador, loja, perfil e permissões).
+ * Permite reabrir o terminal sem rede com o mesmo escopo de dados locais; a API volta a decidir tudo na
+ * reconexão e em cada operação protegida.
+ */
+export interface SessaoVerificada {
+  usuario: { id: string; nome: string; email: string };
+  loja: { id: string; nome: string };
+  perfil: { id: string; nome: string };
+  permissoes: string[];
+}
+
 export interface SessaoGuardada {
   token: string;
   expiraEm: string;
+  /** Ausente em sessões guardadas antes do DESK-03: sem rede, essas não reabrem. */
+  sessao?: SessaoVerificada;
 }
 
-/** Valida o que veio do renderer antes de gravar: formato do token opaco da API e data de expiração. */
+const MAX_PERMISSOES = 200;
+
+function texto(valor: unknown, max = 200): string | null {
+  return typeof valor === 'string' && valor.length > 0 && valor.length <= max ? valor : null;
+}
+
+function campos(origem: unknown, nomes: string[]): Record<string, string> | null {
+  if (typeof origem !== 'object' || origem === null) return null;
+  const saida: Record<string, string> = {};
+  for (const nome of nomes) {
+    const t = texto((origem as Record<string, unknown>)[nome]);
+    if (t === null) return null;
+    saida[nome] = t;
+  }
+  return saida;
+}
+
+/** Copia só os campos esperados; qualquer desvio descarta o instantâneo (a sessão em si continua válida). */
+export function validarSessaoVerificada(valor: unknown): SessaoVerificada | null {
+  if (typeof valor !== 'object' || valor === null) return null;
+  const v = valor as Record<string, unknown>;
+  const usuario = campos(v.usuario, ['id', 'nome', 'email']);
+  const loja = campos(v.loja, ['id', 'nome']);
+  const perfil = campos(v.perfil, ['id', 'nome']);
+  if (!usuario || !loja || !perfil) return null;
+  if (!Array.isArray(v.permissoes) || v.permissoes.length > MAX_PERMISSOES) return null;
+  const permissoes = v.permissoes.map((p) => texto(p, 64));
+  if (permissoes.some((p) => p === null)) return null;
+  return {
+    usuario: usuario as SessaoVerificada['usuario'],
+    loja: loja as SessaoVerificada['loja'],
+    perfil: perfil as SessaoVerificada['perfil'],
+    permissoes: permissoes as string[],
+  };
+}
+
+/** Valida o que veio do renderer antes de gravar: token opaco da API, validade e instantâneo da sessão. */
 export function validarSessaoGuardada(valor: unknown): SessaoGuardada | null {
   if (typeof valor !== 'object' || valor === null) return null;
-  const { token, expiraEm } = valor as Record<string, unknown>;
+  const { token, expiraEm, sessao } = valor as Record<string, unknown>;
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,256}$/.test(token)) return null;
   if (typeof expiraEm !== 'string' || Number.isNaN(Date.parse(expiraEm))) return null;
-  return { token, expiraEm };
+  const verificada = sessao === undefined ? null : validarSessaoVerificada(sessao);
+  return verificada ? { token, expiraEm, sessao: verificada } : { token, expiraEm };
 }
 
 export function sessaoExpirada(sessao: SessaoGuardada, agora: Date = new Date()): boolean {

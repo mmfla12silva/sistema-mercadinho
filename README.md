@@ -258,12 +258,23 @@ O renderer carrega a interface empacotada pelo esquema próprio `mercadinho-app:
 - **Logout e troca de operador:** apagam o registro local, voltam à entrada e revogam a sessão na API (sem rede, ela só deixa de valer ao expirar). Catálogo e fila de contagens ficam isolados por usuário e loja.
 - **Escopo:** a entrada de e-mail e senha ainda é a provisória do Web; telas, seleção de loja e demais estados de AUTH-02 (#44) serão integrados quando entregues. O isolamento entre lojas continua sendo imposto pela API (testes de `AcessoIntegracaoTest`).
 
+### Sincronização online e offline do Desktop (DESK-03)
+
+O Desktop reaproveita o protocolo de #16 (`apps/web/src/offline`): catálogo, fila de contagens e rascunhos (contagem e carrinho do PDV) ficam no armazenamento do renderer, que o Electron mantém no perfil do usuário do Windows (`%APPDATA%\Sistema Mercadinho`), sob chaves `loja + operador`; outro operador ou loja no mesmo terminal não vê nem envia as pendências.
+
+- **Reabertura sem rede:** o login guarda, junto do token cifrado (`sessao.bin`), o instantâneo da última resposta de `GET /auth/sessao` aceita pela API (operador, loja, perfil, permissões). Se a API não responde ao reabrir, o terminal entra com esse instantâneo até a validade do token e mostra "Terminal reaberto sem rede". Catálogo salvo e contagens funcionam; venda, pagamento, caixa e fiscal continuam exigindo a API (nada é concluído offline). Sessão guardada por versão anterior (sem instantâneo) segue exigindo a API. 401 ao reabrir apaga o registro e pede nova entrada.
+- **Reconexão:** ao voltar a rede, a sessão é revalidada antes de qualquer envio; as permissões atuais da API substituem as do instantâneo (perda de permissão some da interface na hora e o instantâneo é regravado); 401 pausa o envio e pede nova entrada. A fila reenvia com a mesma `chaveOperacao`, então a API não duplica o movimento. Rejeição, conflito e falta de permissão ficam visíveis na fila, sem sobrescrever nada.
+- **Pendências e conflitos:** faixa de conexão, contador de contagens pendentes e com problema em todas as áreas, última sincronização e data do catálogo na tela de contagem.
+- **Decisão pendente (#30):** a política de contingência de venda, caixa, pagamento e fiscal ainda não foi definida com a loja, então **nenhuma venda é feita offline**; o PDV bloqueia a finalização sem a API. O critério "venda offline, fechamento com operação pendente e sincronização tardia no turno original" fica para depois dessa decisão. **Também precisa de decisão da loja:** reabrir o terminal sem rede com a última sessão verificada permite operar o catálogo e as contagens locais até a reconexão, mesmo que a sessão tenha sido revogada nesse intervalo (a API nega os envios com 401/403 na reconexão).
+- **Homologação no terminal Windows (queda de rede e falha de periférico) ainda precisa ser feita na loja.** O ensaio automatizado abaixo cobre queda, reinício offline, reconexão e idempotência no Electron real.
+
 Ensaio ponta a ponta no Electron real contra uma API simulada (Windows; precisa do build do Web e do Desktop e do binário do Electron):
 
 ```powershell
 npm run build -w @mercadinho/web; npm run build -w @mercadinho/desktop
 npm run e2e -w @mercadinho/desktop                    # usa o Electron do repositório
 node apps/desktop/e2e/smoke.mjs "C:\caminho\Sistema Mercadinho.exe"   # ou um executável empacotado/instalado
+node apps/desktop/e2e/offline.mjs                     # DESK-03: queda, reinício offline, reconexão e idempotência
 ```
 
 ### Instalador Windows

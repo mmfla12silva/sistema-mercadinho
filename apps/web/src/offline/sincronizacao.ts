@@ -4,6 +4,7 @@ import {
   clienteEstoque,
   consultarSessao,
   type NovoAjusteEstoque,
+  type SessaoResposta,
   type Produto,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -62,6 +63,8 @@ interface Entrada {
   apiUrl: string;
   online: boolean;
   aoFalharRede?: () => void;
+  /** Chamada com o perfil e as permissões atuais sempre que a API confirma a sessão (revalidação ao reconectar). */
+  aoRevalidar?: (sessao: SessaoResposta) => void;
   /** Injeção para teste. */
   clientes?: { catalogo: ApiCatalogo; estoque: Pick<ReturnType<typeof clienteEstoque>, 'registrarAjuste'>; sessao: () => Promise<unknown> };
 }
@@ -71,7 +74,7 @@ interface Entrada {
  * (revogação ou perda de permissão valem na hora), depois envia a fila, e só então traz o catálogo atual.
  * A API reconfere a autorização de cada envio; aqui nada é enviado com sessão recusada.
  */
-export function useSincronizacao({ arm, escopo, token, apiUrl, online, aoFalharRede, clientes }: Entrada): Sincronizacao | null {
+export function useSincronizacao({ arm, escopo, token, apiUrl, online, aoFalharRede, aoRevalidar, clientes }: Entrada): Sincronizacao | null {
   const { lojaId, usuarioId } = escopo;
   const fila = useMemo(() => new FilaOperacoes(arm, { lojaId, usuarioId }), [arm, lojaId, usuarioId]);
   const [pronta, setPronta] = useState(false);
@@ -81,6 +84,8 @@ export function useSincronizacao({ arm, escopo, token, apiUrl, online, aoFalharR
     sessaoInvalida: false,
   });
   const emCurso = useRef(false);
+  const revalidarAtual = useRef(aoRevalidar);
+  revalidarAtual.current = aoRevalidar;
 
   useEffect(() => {
     let ativo = true;
@@ -106,7 +111,8 @@ export function useSincronizacao({ arm, escopo, token, apiUrl, online, aoFalharR
       const catalogoApi = clientes?.catalogo ?? clienteCatalogo(lojaId, token, apiUrl);
       const estoque = clientes?.estoque ?? clienteEstoque(lojaId, token, apiUrl);
       try {
-        await sessao();
+        const atual = await sessao();
+        if (atual) revalidarAtual.current?.(atual as SessaoResposta);
       } catch (e) {
         if (e instanceof ErroApi && (e.status === 401 || e.status === 403)) {
           setEstado((s) => ({ ...s, sessaoInvalida: true, aviso: 'Sessão encerrada ou revogada. Entre de novo para enviar as pendências.' }));
