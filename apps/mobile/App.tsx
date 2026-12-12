@@ -1,31 +1,48 @@
-import { consultarSaude, type SaudeResposta } from '@mercadinho/contracts';
 import { useEffect, useState } from 'react';
-import { SafeAreaView, StyleSheet, Text } from 'react-native';
-
-// 10.0.2.2 é o host da máquina vista pelo emulador Android.
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:8080';
+import { ActivityIndicator, SafeAreaView } from 'react-native';
+import { encerrarSessao, restaurarSessao, type SessaoLocal } from './src/dominio/sessao';
+import { API_URL, armazenamentoSeguro } from './src/plataforma';
+import { estilos } from './src/tema';
+import { Estoque } from './src/telas/Estoque';
+import { Login } from './src/telas/Login';
 
 export default function App() {
-  const [saude, setSaude] = useState<SaudeResposta | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [sessao, setSessao] = useState<SessaoLocal | null>(null);
+  const [aviso, setAviso] = useState<string | undefined>();
 
   useEffect(() => {
-    consultarSaude(API_URL)
-      .then(setSaude)
-      .catch((e: unknown) => setErro(e instanceof Error ? e.message : 'Falha desconhecida'));
+    void restaurarSessao(API_URL, armazenamentoSeguro).then((r) => {
+      if (r.situacao === 'ativa' || r.situacao === 'offline') setSessao(r.sessao);
+      if (r.situacao === 'expirada') setAviso('Sua sessão expirou ou foi revogada. Entre novamente; as pendências deste aparelho foram mantidas.');
+      setCarregando(false);
+    });
   }, []);
 
+  if (carregando) {
+    return (
+      <SafeAreaView style={estilos.tela}>
+        <ActivityIndicator style={{ marginTop: 48 }} accessibilityLabel="Carregando" />
+      </SafeAreaView>
+    );
+  }
+  if (!sessao) {
+    return <Login aviso={aviso} aoEntrar={(s) => { setAviso(undefined); setSessao(s); }} />;
+  }
   return (
-    <SafeAreaView style={styles.tela}>
-      <Text style={styles.titulo}>Sistema Mercadinho</Text>
-      {saude && <Text>✔ API: {saude.status} · Banco: {saude.banco}</Text>}
-      {erro && <Text>✖ API indisponível: {erro}</Text>}
-      {!saude && !erro && <Text>Verificando API…</Text>}
-    </SafeAreaView>
+    <Estoque
+      key={`${sessao.sessao.loja.id}:${sessao.sessao.usuario.id}`}
+      sessao={sessao}
+      aoAtualizarSessao={setSessao}
+      aoExpirar={() => {
+        setAviso('Sua sessão expirou ou foi revogada. Entre novamente; as pendências deste aparelho foram mantidas.');
+        setSessao(null);
+      }}
+      aoSair={() => {
+        void encerrarSessao(sessao, API_URL, armazenamentoSeguro);
+        setAviso(undefined);
+        setSessao(null);
+      }}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  tela: { flex: 1, padding: 24, justifyContent: 'center' },
-  titulo: { fontSize: 24, fontWeight: '600', marginBottom: 16 },
-});
