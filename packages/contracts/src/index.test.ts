@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCatalogo, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -59,5 +59,42 @@ describe('acesso', () => {
   it('temPermissao reflete as permissões da sessão', () => {
     expect(temPermissao(sessao as never, 'PDV_OPERAR')).toBe(true);
     expect(temPermissao(sessao as never, 'AJUSTE_APROVAR')).toBe(false);
+  });
+});
+
+describe('clienteCatalogo', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('busca com filtros codificados e token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteCatalogo('loja 1', 'tok', 'http://api', f([]));
+    await c.buscar({ q: 'arroz 5kg', incluirInativos: true, limite: 10 });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/produtos?q=arroz+5kg&incluirInativos=true&limite=10');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('busca por código codifica o código e devolve o produto', async () => {
+    chamadas.length = 0;
+    const produto = { id: 'p', sku: 'A', descricao: 'Arroz', unidade: 'UN', preco: 25.9, ativo: true, codigos: [] };
+    const r = await clienteCatalogo('l', 't', '', f(produto)).porCodigo('78/91');
+    expect(r.sku).toBe('A');
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/produtos/codigo/78%2F91');
+  });
+
+  it('altera preço com PUT e corpo JSON', async () => {
+    chamadas.length = 0;
+    await clienteCatalogo('l', 't', '', f({})).alterarPreco('p', 27.5, 'Reajuste');
+    expect(chamadas[0]?.init?.method).toBe('PUT');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toEqual({ preco: 27.5, motivo: 'Reajuste' });
+  });
+
+  it('traduz código duplicado em ErroApi', async () => {
+    const c = clienteCatalogo('l', 't', '', f({ codigo: 'CODIGO_DUPLICADO', mensagem: 'Já cadastrado' }, 409));
+    await expect(c.adicionarCodigo('p', '123')).rejects.toMatchObject({ status: 409, codigo: 'CODIGO_DUPLICADO' });
   });
 });

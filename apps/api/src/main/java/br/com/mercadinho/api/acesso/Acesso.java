@@ -41,6 +41,18 @@ public class Acesso {
         return sessao;
     }
 
+    /** Como {@link #exigir}, mas basta o perfil ter qualquer uma das permissões (ex.: consulta de catálogo). */
+    public SessaoUsuario exigirAlguma(UUID lojaId, java.util.Set<Permissao> permissoes) {
+        SessaoUsuario sessao = sessaoAtual();
+        if (!sessao.lojaId().equals(lojaId)) {
+            throw negar(sessao, "ACESSO_OUTRA_LOJA", "loja solicitada=" + lojaId);
+        }
+        if (permissoes.stream().noneMatch(sessao.permissoes()::contains)) {
+            throw negar(sessao, "ACESSO_NEGADO", "permissoes exigidas=" + permissoes);
+        }
+        return sessao;
+    }
+
     /** Registra a negativa na auditoria e devolve a exceção 403 (mensagem genérica, sem detalhes internos). */
     public NegocioException negar(SessaoUsuario sessao, String acao, String detalhe) {
         auditoria.registrar(sessao.lojaId(), sessao.usuarioId(), acao, "SESSAO", sessao.sessaoId().toString(), detalhe);
