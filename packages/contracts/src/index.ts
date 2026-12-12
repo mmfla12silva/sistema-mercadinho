@@ -39,6 +39,7 @@ export type Permissao =
   | 'CONTAGEM_REGISTRAR'
   | 'PDV_OPERAR'
   | 'CAIXA_OPERAR'
+  | 'CAIXA_AUTORIZAR'
   | 'RELATORIO_CONSULTAR';
 
 /** Corpo padrão de erro da API. */
@@ -416,5 +417,112 @@ export function clienteEstoque(
     },
     criarFornecedor: (nome: string, documento?: string) =>
       chamar<Fornecedor>('/fornecedores', 'POST', { nome, documento }),
+  };
+}
+
+export type StatusTurnoCaixa = 'ABERTO' | 'FECHADO';
+export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA';
+export type StatusMovimentoCaixa = 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO';
+
+/** Turno de caixa. Saldo e totais consideram só movimentos confirmados. */
+export interface TurnoCaixa {
+  id: string;
+  terminal: string;
+  operadorId: string;
+  status: StatusTurnoCaixa;
+  fundoInicial: number;
+  abertoEm: string;
+  fechadoEm: string | null;
+  saldo: number;
+  totalSuprimentos: number;
+  totalSangrias: number;
+  sangriasPendentes: number;
+}
+
+/** Movimento de numerário. Sangria `PENDENTE` ainda não afetou o saldo; `autorizadorId` é quem decidiu. */
+export interface MovimentoCaixa {
+  id: string;
+  turnoId: string;
+  tipo: TipoMovimentoCaixa;
+  status: StatusMovimentoCaixa;
+  valor: number;
+  motivo: string | null;
+  operadorId: string;
+  exigiuAutorizacao: boolean;
+  autorizadorId: string | null;
+  decididoEm: string | null;
+  decisaoMotivo: string | null;
+  saldoAntes: number | null;
+  saldoDepois: number | null;
+  criadoEm: string;
+}
+
+export interface NovaAberturaCaixa {
+  /** Gere uma vez por abertura e reutilize no reenvio. */
+  chaveOperacao: string;
+  terminal: string;
+  fundoInicial: number;
+}
+
+export interface NovoMovimentoCaixa {
+  /** Gere uma vez por lançamento e reutilize no reenvio. */
+  chaveOperacao: string;
+  valor: number;
+  motivo: string;
+}
+
+/** Cliente HTTP do caixa. A API valida loja, permissão e regra de turno; os métodos só repassam o token da sessão. */
+export function clienteCaixa(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/caixa`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const consulta = (p: URLSearchParams) => (p.size > 0 ? `?${p.toString()}` : '');
+
+  return {
+    /** Limite de sangria lançada sem autorização. */
+    politica: () => chamar<{ limiteSangriaSemAutorizacao: number }>('/politica'),
+    /** Abre o turno do operador da sessão. Erros: TERMINAL_COM_TURNO_ABERTO, OPERADOR_COM_TURNO_ABERTO. */
+    abrirTurno: (abertura: NovaAberturaCaixa) => chamar<TurnoCaixa>('/turnos', 'POST', abertura),
+    turnos(filtro: { status?: StatusTurnoCaixa; terminal?: string; operadorId?: string } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.terminal) p.set('terminal', filtro.terminal);
+      if (filtro.operadorId) p.set('operadorId', filtro.operadorId);
+      return chamar<TurnoCaixa[]>(`/turnos${consulta(p)}`);
+    },
+    turno: (turnoId: string) => chamar<TurnoCaixa>(`/turnos/${id(turnoId)}`),
+    suprir: (turnoId: string, m: NovoMovimentoCaixa) =>
+      chamar<MovimentoCaixa>(`/turnos/${id(turnoId)}/suprimentos`, 'POST', m),
+    /** Até o limite, `CONFIRMADO`; acima dele, `PENDENTE` até um autorizador decidir. */
+    sangrar: (turnoId: string, m: NovoMovimentoCaixa) =>
+      chamar<MovimentoCaixa>(`/turnos/${id(turnoId)}/sangrias`, 'POST', m),
+    movimentos(filtro: { turnoId?: string; status?: StatusMovimentoCaixa; tipo?: TipoMovimentoCaixa } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.turnoId) p.set('turnoId', filtro.turnoId);
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.tipo) p.set('tipo', filtro.tipo);
+      return chamar<MovimentoCaixa[]>(`/movimentos${consulta(p)}`);
+    },
+    movimento: (movimentoId: string) => chamar<MovimentoCaixa>(`/movimentos/${id(movimentoId)}`),
+    /** Exige CAIXA_AUTORIZAR. Lança o impacto no saldo do turno. */
+    autorizarSangria: (movimentoId: string) =>
+      chamar<MovimentoCaixa>(`/movimentos/${id(movimentoId)}/autorizar`, 'POST'),
+    rejeitarSangria: (movimentoId: string, motivo: string) =>
+      chamar<MovimentoCaixa>(`/movimentos/${id(movimentoId)}/rejeitar`, 'POST', { motivo }),
   };
 }

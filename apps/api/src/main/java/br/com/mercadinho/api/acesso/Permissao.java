@@ -13,6 +13,7 @@ public enum Permissao {
     CONTAGEM_REGISTRAR("Registrar contagens de estoque"),
     PDV_OPERAR("Operar o PDV e registrar vendas"),
     CAIXA_OPERAR("Abrir, movimentar e fechar o caixa"),
+    CAIXA_AUTORIZAR("Autorizar sangrias acima do limite do caixa"),
     RELATORIO_CONSULTAR("Consultar relatórios da loja");
 
     private final String descricao;

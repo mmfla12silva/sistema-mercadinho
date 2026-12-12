@@ -1,0 +1,431 @@
+package br.com.mercadinho.api.caixa;
+
+import br.com.mercadinho.api.acesso.SessaoUsuario;
+import br.com.mercadinho.api.auditoria.AuditoriaService;
+import br.com.mercadinho.api.comum.NegocioException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Turno de caixa por terminal, fundo inicial, suprimentos e sangrias.
+ *
+ * <p><b>Regra de turno:</b> no máximo um turno aberto por terminal e um por operador, garantido por índices
+ * únicos parciais no banco (aberturas simultâneas: uma vence, a outra recebe 409).
+ *
+ * <p><b>Saldo:</b> soma dos movimentos CONFIRMADOS (fundo e suprimentos somam, sangrias subtraem). Todo
+ * lançamento trava a linha do turno, então movimentos e decisões do mesmo turno são serializados e o saldo
+ * nunca fica negativo.
+ *
+ * <p><b>Autorização:</b> sangria até o limite configurado é lançada na hora; acima dele fica PENDENTE, sem
+ * efeito no saldo, até alguém com CAIXA_AUTORIZAR aprovar (a aprovação grava autorizador e o saldo antes e
+ * depois) ou rejeitar.
+ */
+@Service
+public class CaixaService {
+
+    public static final Set<String> STATUS_TURNO = Set.of("ABERTO", "FECHADO");
+    public static final Set<String> STATUS_MOVIMENTO = Set.of("CONFIRMADO", "PENDENTE", "REJEITADO");
+    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA");
+
+    /** Saldo e totais consideram só movimentos confirmados; `sangriasPendentes` conta as aguardando autorização. */
+    public record Turno(UUID id, String terminal, UUID operadorId, String status, BigDecimal fundoInicial,
+                        OffsetDateTime abertoEm, OffsetDateTime fechadoEm, BigDecimal saldo,
+                        BigDecimal totalSuprimentos, BigDecimal totalSangrias, int sangriasPendentes) {
+    }
+
+    public record Movimento(UUID id, UUID turnoId, String tipo, String status, BigDecimal valor, String motivo,
+                            UUID operadorId, boolean exigiuAutorizacao, UUID autorizadorId,
+                            OffsetDateTime decididoEm, String decisaoMotivo, BigDecimal saldoAntes,
+                            BigDecimal saldoDepois, OffsetDateTime criadoEm) {
+    }
+
+    /** `repetido` é verdadeiro quando o reenvio devolve o que já havia sido registrado ou decidido. */
+    public record ResultadoTurno(Turno turno, boolean repetido) {
+    }
+
+    public record ResultadoMovimento(Movimento movimento, boolean repetido) {
+    }
+
+    private record TurnoTrava(UUID id, UUID operadorId, String status) {
+    }
+
+    private record ExistenteLinha(UUID id, String impressao) {
+    }
+
+    private static final BigDecimal MAX_VALOR = new BigDecimal("9999999999.99");
+    private static final int LIMITE_PADRAO = 50;
+    private static final int LIMITE_MAXIMO = 200;
+
+    private static final String SELECT_TURNO = """
+            select t.id, t.terminal, t.operador_id, t.status, t.fundo_inicial, t.aberto_em, t.fechado_em,
+                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SANGRIA' then -m.valor
+                                     when m.status = 'CONFIRMADO' then m.valor end), 0) as saldo,
+                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SUPRIMENTO' then m.valor end), 0) as total_suprimentos,
+                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SANGRIA' then m.valor end), 0) as total_sangrias,
+                   cast(count(*) filter (where m.status = 'PENDENTE') as integer) as sangrias_pendentes
+            from turno_caixa t
+            left join caixa_movimento m on m.turno_id = t.id
+            """;
+    private static final String GROUP_TURNO = " group by t.id";
+
+    private static final String SELECT_MOVIMENTO = """
+            select id, turno_id, tipo, status, valor, motivo, operador_id, exigiu_autorizacao, autorizador_id,
+                   decidido_em, decisao_motivo, saldo_antes, saldo_depois, criado_em
+            from caixa_movimento
+            """;
+
+    private final JdbcClient jdbc;
+    private final AuditoriaService auditoria;
+    private final BigDecimal limiteSemAutorizacao;
+
+    public CaixaService(JdbcClient jdbc, AuditoriaService auditoria,
+                        @Value("${mercadinho.caixa.limite-sangria-sem-autorizacao:200.00}") BigDecimal limiteSemAutorizacao) {
+        this.jdbc = jdbc;
+        this.auditoria = auditoria;
+        this.limiteSemAutorizacao = limiteSemAutorizacao;
+    }
+
+    public BigDecimal limiteSemAutorizacao() {
+        return limiteSemAutorizacao;
+    }
+
+    // ---------- abertura ----------
+
+    /** Abre o turno do operador da sessão no terminal, com o fundo inicial. Reenvio com a mesma chave devolve o original. */
+    @Transactional
+    public ResultadoTurno abrir(SessaoUsuario ator, String chave, String terminal, BigDecimal fundoInicial) {
+        UUID lojaId = ator.lojaId();
+        String chaveNorm = chave(chave);
+        String terminalNorm = terminal == null ? "" : terminal.trim();
+        if (terminalNorm.isEmpty() || terminalNorm.length() > 40) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "TERMINAL_INVALIDO",
+                    "Informe o terminal (até 40 caracteres).");
+        }
+        BigDecimal fundo = valor(fundoInicial, true, "O fundo inicial deve ser zero ou mais");
+        String impressao = impressao("TURNO", ator.usuarioId().toString(), terminalNorm.toLowerCase(), fundo.toPlainString());
+
+        UUID id = UUID.randomUUID();
+        int criado;
+        try {
+            criado = jdbc.sql("""
+                    insert into turno_caixa (id, loja_id, chave_operacao, impressao, terminal, operador_id, fundo_inicial)
+                    values (:id, :l, :chave, :imp, :t, :op, :fundo)
+                    on conflict (loja_id, chave_operacao) do nothing
+                    """)
+                    .param("id", id).param("l", lojaId).param("chave", chaveNorm).param("imp", impressao)
+                    .param("t", terminalNorm).param("op", ator.usuarioId()).param("fundo", fundo).update();
+        } catch (DuplicateKeyException e) {
+            String causa = String.valueOf(e.getMostSpecificCause().getMessage());
+            if (causa.contains("ux_turno_terminal_aberto")) {
+                throw new NegocioException(HttpStatus.CONFLICT, "TERMINAL_COM_TURNO_ABERTO",
+                        "Já existe um turno aberto neste terminal. Feche-o antes de abrir outro.");
+            }
+            if (causa.contains("ux_turno_operador_aberto")) {
+                throw new NegocioException(HttpStatus.CONFLICT, "OPERADOR_COM_TURNO_ABERTO",
+                        "Você já tem um turno aberto. Feche-o antes de abrir outro.");
+            }
+            throw e;
+        }
+        if (criado == 0) {
+            ExistenteLinha existente = jdbc.sql("select id, impressao from turno_caixa where loja_id = :l and chave_operacao = :c")
+                    .param("l", lojaId).param("c", chaveNorm).query(ExistenteLinha.class).single();
+            if (!existente.impressao().equals(impressao)) {
+                throw conflitoChave();
+            }
+            return new ResultadoTurno(obterTurno(lojaId, existente.id()), true);
+        }
+        jdbc.sql("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, operador_id, saldo_antes, saldo_depois)
+                values (:id, :l, :t, 'FUNDO_INICIAL', 'CONFIRMADO', :v, :op, 0, :v)
+                """)
+                .param("id", UUID.randomUUID()).param("l", lojaId).param("t", id).param("v", fundo)
+                .param("op", ator.usuarioId()).update();
+        auditoria.registrar(lojaId, ator.usuarioId(), "CAIXA_TURNO_ABERTO", "TURNO_CAIXA", id.toString(),
+                "terminal=" + terminalNorm + " fundoInicial=" + fundo.toPlainString());
+        return new ResultadoTurno(obterTurno(lojaId, id), false);
+    }
+
+    // ---------- movimentos ----------
+
+    /** Suprimento: entrada de dinheiro no turno, lançada na hora. Só o operador do turno lança. */
+    @Transactional
+    public ResultadoMovimento suprir(SessaoUsuario ator, UUID turnoId, String chave, BigDecimal valor, String motivo) {
+        return lancar(ator, turnoId, "SUPRIMENTO", chave, valor, motivo);
+    }
+
+    /** Sangria: saída de dinheiro. Até o limite é lançada na hora; acima dele fica pendente de autorização. */
+    @Transactional
+    public ResultadoMovimento sangrar(SessaoUsuario ator, UUID turnoId, String chave, BigDecimal valor, String motivo) {
+        return lancar(ator, turnoId, "SANGRIA", chave, valor, motivo);
+    }
+
+    private ResultadoMovimento lancar(SessaoUsuario ator, UUID turnoId, String tipo, String chave, BigDecimal valorBruto,
+                                      String motivo) {
+        UUID lojaId = ator.lojaId();
+        String chaveNorm = chave(chave);
+        String motivoNorm = motivo(motivo, "MOTIVO_INVALIDO", "Informe o motivo, de 3 a 200 caracteres.");
+        BigDecimal v = valor(valorBruto, false, "O valor deve ser maior que zero");
+        String impressao = impressao(tipo, turnoId.toString(), v.toPlainString(), motivoNorm);
+
+        TurnoTrava turno = travarTurno(lojaId, turnoId);
+        if (!turno.operadorId().equals(ator.usuarioId())) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "TURNO_DE_OUTRO_OPERADOR",
+                    "Só o operador que abriu o turno pode movimentar o numerário dele.");
+        }
+        // Com o turno travado, um reenvio é visto aqui antes de qualquer novo lançamento.
+        var existente = jdbc.sql("select id, impressao from caixa_movimento where loja_id = :l and chave_operacao = :c")
+                .param("l", lojaId).param("c", chaveNorm).query(ExistenteLinha.class).optional();
+        if (existente.isPresent()) {
+            if (!existente.get().impressao().equals(impressao)) {
+                throw conflitoChave();
+            }
+            return new ResultadoMovimento(obterMovimento(lojaId, existente.get().id()), true);
+        }
+        if (!turno.status().equals("ABERTO")) {
+            throw new NegocioException(HttpStatus.CONFLICT, "TURNO_FECHADO", "O turno está fechado.");
+        }
+
+        BigDecimal antes = saldo(turnoId);
+        boolean sangria = tipo.equals("SANGRIA");
+        boolean exigeAutorizacao = sangria && v.compareTo(limiteSemAutorizacao) > 0;
+        if (sangria && !exigeAutorizacao) {
+            exigirSaldo(antes, v);
+        }
+        UUID id = UUID.randomUUID();
+        if (exigeAutorizacao) {
+            jdbc.sql("""
+                    insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                                 operador_id, exigiu_autorizacao)
+                    values (:id, :l, :t, :tipo, 'PENDENTE', :v, :m, :chave, :imp, :op, true)
+                    """)
+                    .param("id", id).param("l", lojaId).param("t", turnoId).param("tipo", tipo).param("v", v)
+                    .param("m", motivoNorm).param("chave", chaveNorm).param("imp", impressao)
+                    .param("op", ator.usuarioId()).update();
+            auditoria.registrar(lojaId, ator.usuarioId(), "CAIXA_SANGRIA_PENDENTE", "CAIXA_MOVIMENTO", id.toString(),
+                    "turno=" + turnoId + " valor=" + v.toPlainString() + " limite=" + limiteSemAutorizacao.toPlainString()
+                            + " saldo=" + antes.toPlainString());
+        } else {
+            BigDecimal depois = sangria ? antes.subtract(v) : antes.add(v);
+            jdbc.sql("""
+                    insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                                 operador_id, saldo_antes, saldo_depois)
+                    values (:id, :l, :t, :tipo, 'CONFIRMADO', :v, :m, :chave, :imp, :op, :antes, :depois)
+                    """)
+                    .param("id", id).param("l", lojaId).param("t", turnoId).param("tipo", tipo).param("v", v)
+                    .param("m", motivoNorm).param("chave", chaveNorm).param("imp", impressao)
+                    .param("op", ator.usuarioId()).param("antes", antes).param("depois", depois).update();
+            auditoria.registrar(lojaId, ator.usuarioId(), sangria ? "CAIXA_SANGRIA_LANCADA" : "CAIXA_SUPRIMENTO_LANCADO",
+                    "CAIXA_MOVIMENTO", id.toString(), "turno=" + turnoId + " valor=" + v.toPlainString()
+                            + " saldoAntes=" + antes.toPlainString() + " saldoDepois=" + depois.toPlainString());
+        }
+        return new ResultadoMovimento(obterMovimento(lojaId, id), false);
+    }
+
+    // ---------- autorização ----------
+
+    /** Autoriza a sangria pendente: grava o autorizador e lança o impacto no saldo do turno. */
+    @Transactional
+    public ResultadoMovimento autorizar(SessaoUsuario ator, UUID movimentoId) {
+        UUID lojaId = ator.lojaId();
+        Movimento m = travarPendente(lojaId, movimentoId);
+        switch (m.status()) {
+            case "CONFIRMADO" -> {
+                return new ResultadoMovimento(m, true);
+            }
+            case "REJEITADO" -> throw new NegocioException(HttpStatus.CONFLICT, "SANGRIA_JA_REJEITADA",
+                    "Esta sangria já foi rejeitada.");
+            default -> { }
+        }
+        TurnoTrava turno = jdbc.sql("select id, operador_id, status from turno_caixa where id = :id and loja_id = :l")
+                .param("id", m.turnoId()).param("l", lojaId).query(TurnoTrava.class).single();
+        if (!turno.status().equals("ABERTO")) {
+            throw new NegocioException(HttpStatus.CONFLICT, "TURNO_FECHADO",
+                    "O turno está fechado; a sangria pendente não pode mais ser autorizada.");
+        }
+        BigDecimal antes = saldo(m.turnoId());
+        exigirSaldo(antes, m.valor());
+        BigDecimal depois = antes.subtract(m.valor());
+        jdbc.sql("""
+                update caixa_movimento set status = 'CONFIRMADO', autorizador_id = :a, decidido_em = now(),
+                                           saldo_antes = :antes, saldo_depois = :depois
+                where id = :id and loja_id = :l
+                """)
+                .param("a", ator.usuarioId()).param("antes", antes).param("depois", depois)
+                .param("id", movimentoId).param("l", lojaId).update();
+        auditoria.registrar(lojaId, ator.usuarioId(), "CAIXA_SANGRIA_AUTORIZADA", "CAIXA_MOVIMENTO", movimentoId.toString(),
+                "turno=" + m.turnoId() + " valor=" + m.valor().toPlainString() + " operador=" + m.operadorId()
+                        + " saldoAntes=" + antes.toPlainString() + " saldoDepois=" + depois.toPlainString());
+        return new ResultadoMovimento(obterMovimento(lojaId, movimentoId), false);
+    }
+
+    /** Rejeita a sangria pendente com motivo, sem efeito no saldo. */
+    @Transactional
+    public ResultadoMovimento rejeitar(SessaoUsuario ator, UUID movimentoId, String motivo) {
+        UUID lojaId = ator.lojaId();
+        String motivoNorm = motivo(motivo, "MOTIVO_INVALIDO", "Informe o motivo da rejeição, de 3 a 200 caracteres.");
+        Movimento m = travarPendente(lojaId, movimentoId);
+        switch (m.status()) {
+            case "REJEITADO" -> {
+                return new ResultadoMovimento(m, true);
+            }
+            case "CONFIRMADO" -> throw new NegocioException(HttpStatus.CONFLICT, "SANGRIA_JA_AUTORIZADA",
+                    "Esta sangria já foi autorizada e lançada no caixa.");
+            default -> { }
+        }
+        jdbc.sql("""
+                update caixa_movimento set status = 'REJEITADO', autorizador_id = :a, decidido_em = now(), decisao_motivo = :m
+                where id = :id and loja_id = :l
+                """)
+                .param("a", ator.usuarioId()).param("m", motivoNorm).param("id", movimentoId).param("l", lojaId).update();
+        auditoria.registrar(lojaId, ator.usuarioId(), "CAIXA_SANGRIA_REJEITADA", "CAIXA_MOVIMENTO", movimentoId.toString(),
+                "turno=" + m.turnoId() + " valor=" + m.valor().toPlainString() + " operador=" + m.operadorId());
+        return new ResultadoMovimento(obterMovimento(lojaId, movimentoId), false);
+    }
+
+    /**
+     * Trava na ordem turno → movimento (a mesma de {@link #lancar}), para decisões e lançamentos do mesmo turno
+     * nunca se cruzarem, e devolve o movimento já relido sob a trava. Só sangria com autorização tem decisão.
+     */
+    private Movimento travarPendente(UUID lojaId, UUID movimentoId) {
+        Movimento previo = obterMovimento(lojaId, movimentoId);
+        if (!previo.exigiuAutorizacao()) {
+            throw new NegocioException(HttpStatus.CONFLICT, "MOVIMENTO_SEM_AUTORIZACAO",
+                    "Este movimento não depende de autorização.");
+        }
+        travarTurno(lojaId, previo.turnoId());
+        jdbc.sql("select 1 from caixa_movimento where id = :id and loja_id = :l for update")
+                .param("id", movimentoId).param("l", lojaId).query(Integer.class).single();
+        return obterMovimento(lojaId, movimentoId);
+    }
+
+    // ---------- consulta ----------
+
+    @Transactional(readOnly = true)
+    public Turno obterTurno(UUID lojaId, UUID id) {
+        return jdbc.sql(SELECT_TURNO + " where t.id = :id and t.loja_id = :l" + GROUP_TURNO)
+                .param("id", id).param("l", lojaId).query(Turno.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "TURNO_NAO_ENCONTRADO",
+                        "Turno não encontrado."));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Turno> listarTurnos(UUID lojaId, String status, String terminal, UUID operadorId, int limite, int deslocamento) {
+        if (status != null && !STATUS_TURNO.contains(status)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "STATUS_INVALIDO", "O status deve ser ABERTO ou FECHADO.");
+        }
+        return jdbc.sql(SELECT_TURNO + """
+                 where t.loja_id = :l and (cast(:st as varchar) is null or t.status = :st)
+                   and (cast(:term as varchar) is null or lower(t.terminal) = lower(:term))
+                   and (cast(:op as uuid) is null or t.operador_id = :op)
+                """ + GROUP_TURNO + " order by t.aberto_em desc, t.id limit :lim offset :off")
+                .param("l", lojaId).param("st", status).param("term", terminal == null ? null : terminal.trim())
+                .param("op", operadorId).param("lim", limite(limite)).param("off", Math.max(deslocamento, 0))
+                .query(Turno.class).list();
+    }
+
+    @Transactional(readOnly = true)
+    public Movimento obterMovimento(UUID lojaId, UUID id) {
+        return jdbc.sql(SELECT_MOVIMENTO + " where id = :id and loja_id = :l")
+                .param("id", id).param("l", lojaId).query(Movimento.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "MOVIMENTO_NAO_ENCONTRADO",
+                        "Movimento de caixa não encontrado."));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Movimento> listarMovimentos(UUID lojaId, UUID turnoId, String status, String tipo, int limite, int deslocamento) {
+        if (status != null && !STATUS_MOVIMENTO.contains(status)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "STATUS_INVALIDO",
+                    "O status deve ser CONFIRMADO, PENDENTE ou REJEITADO.");
+        }
+        if (tipo != null && !TIPOS_MOVIMENTO.contains(tipo)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "TIPO_INVALIDO",
+                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO ou SANGRIA.");
+        }
+        return jdbc.sql(SELECT_MOVIMENTO + """
+                 where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
+                   and (cast(:st as varchar) is null or status = :st) and (cast(:tp as varchar) is null or tipo = :tp)
+                 order by criado_em desc, id limit :lim offset :off
+                """)
+                .param("l", lojaId).param("t", turnoId).param("st", status).param("tp", tipo)
+                .param("lim", limite(limite)).param("off", Math.max(deslocamento, 0)).query(Movimento.class).list();
+    }
+
+    // ---------- apoio ----------
+
+    private TurnoTrava travarTurno(UUID lojaId, UUID turnoId) {
+        return jdbc.sql("select id, operador_id, status from turno_caixa where id = :id and loja_id = :l for update")
+                .param("id", turnoId).param("l", lojaId).query(TurnoTrava.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "TURNO_NAO_ENCONTRADO",
+                        "Turno não encontrado."));
+    }
+
+    private BigDecimal saldo(UUID turnoId) {
+        return jdbc.sql("""
+                select coalesce(sum(case when tipo = 'SANGRIA' then -valor else valor end), 0)
+                from caixa_movimento where turno_id = :t and status = 'CONFIRMADO'
+                """).param("t", turnoId).query(BigDecimal.class).single();
+    }
+
+    private static void exigirSaldo(BigDecimal saldo, BigDecimal valor) {
+        if (saldo.compareTo(valor) < 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "SALDO_CAIXA_INSUFICIENTE",
+                    "A sangria de " + valor.toPlainString() + " é maior que o saldo do turno (" + saldo.toPlainString() + ").");
+        }
+    }
+
+    private static String chave(String chave) {
+        String norm = chave == null ? "" : chave.trim();
+        if (norm.isEmpty() || norm.length() > 80) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CHAVE_OPERACAO_INVALIDA",
+                    "Informe a chave da operação (até 80 caracteres), gerada uma vez por operação.");
+        }
+        return norm;
+    }
+
+    private static String motivo(String motivo, String codigo, String mensagem) {
+        String norm = motivo == null ? "" : motivo.trim();
+        if (norm.length() < 3 || norm.length() > 200) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, codigo, mensagem);
+        }
+        return norm;
+    }
+
+    private static BigDecimal valor(BigDecimal v, boolean aceitaZero, String regra) {
+        boolean ok = v != null && v.stripTrailingZeros().scale() <= 2 && v.compareTo(MAX_VALOR) <= 0
+                && (aceitaZero ? v.signum() >= 0 : v.signum() > 0);
+        if (!ok) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "VALOR_INVALIDO", regra + ", com até 2 casas decimais.");
+        }
+        return v.setScale(2);
+    }
+
+    private static NegocioException conflitoChave() {
+        return new NegocioException(HttpStatus.CONFLICT, "CHAVE_OPERACAO_REUTILIZADA",
+                "Esta chave de operação já foi usada com outro conteúdo.");
+    }
+
+    private static int limite(int limite) {
+        return limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
+    }
+
+    private static String impressao(String... partes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(String.join("\n", partes).getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
