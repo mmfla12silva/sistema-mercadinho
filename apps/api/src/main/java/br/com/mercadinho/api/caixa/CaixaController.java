@@ -2,6 +2,8 @@ package br.com.mercadinho.api.caixa;
 
 import br.com.mercadinho.api.acesso.Acesso;
 import br.com.mercadinho.api.acesso.Permissao;
+import br.com.mercadinho.api.caixa.CaixaService.Conciliacao;
+import br.com.mercadinho.api.caixa.CaixaService.Fechamento;
 import br.com.mercadinho.api.caixa.CaixaService.Movimento;
 import br.com.mercadinho.api.caixa.CaixaService.ResultadoMovimento;
 import br.com.mercadinho.api.caixa.CaixaService.Turno;
@@ -46,10 +48,16 @@ public class CaixaController {
             @NotBlank @Size(max = 200) String motivo) {
     }
 
+    public record FechamentoRequisicao(
+            @NotBlank @Size(max = 80) String chaveOperacao,
+            @NotNull BigDecimal valorContado,
+            @Size(max = 200) String justificativa) {
+    }
+
     public record RejeicaoRequisicao(@NotBlank @Size(max = 200) String motivo) {
     }
 
-    public record Politica(BigDecimal limiteSangriaSemAutorizacao) {
+    public record Politica(BigDecimal limiteSangriaSemAutorizacao, BigDecimal toleranciaDiferencaFechamento) {
     }
 
     private static final Set<Permissao> LEITURA = Set.of(Permissao.CAIXA_OPERAR, Permissao.CAIXA_AUTORIZAR,
@@ -67,7 +75,7 @@ public class CaixaController {
     @Operation(summary = "Limite de sangria que o operador lança sem autorização (acima dele exige CAIXA_AUTORIZAR)")
     public Politica politica(@PathVariable UUID lojaId) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return new Politica(caixa.limiteSemAutorizacao());
+        return new Politica(caixa.limiteSemAutorizacao(), caixa.toleranciaFechamento());
     }
 
     @PostMapping("/turnos")
@@ -96,6 +104,33 @@ public class CaixaController {
     public Turno turno(@PathVariable UUID lojaId, @PathVariable UUID turnoId) {
         acesso.exigirAlguma(lojaId, LEITURA);
         return caixa.obterTurno(lojaId, turnoId);
+    }
+
+    @GetMapping("/turnos/{turnoId}/conciliacao")
+    @Operation(summary = "Composição do numerário esperado do turno (fundo, vendas em dinheiro, suprimentos, sangrias, "
+            + "devoluções), sangrias pendentes e totais de cartão e Pix para conferência. Não fecha o turno")
+    public Conciliacao conciliacao(@PathVariable UUID lojaId, @PathVariable UUID turnoId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return caixa.conciliar(lojaId, turnoId);
+    }
+
+    @PostMapping("/turnos/{turnoId}/fechar")
+    @Operation(summary = "Fecha o turno do operador da sessão: calcula o esperado, grava o valor contado e a diferença e "
+            + "bloqueia novas vendas e movimentos. Diferença acima da tolerância exige justificativa (422 "
+            + "JUSTIFICATIVA_OBRIGATORIA); sangria pendente impede o fechamento (409 SANGRIAS_PENDENTES). 201 na primeira "
+            + "vez; reenvio com a mesma chaveOperacao devolve 200 com o fechamento original")
+    public ResponseEntity<Fechamento> fechar(@PathVariable UUID lojaId, @PathVariable UUID turnoId,
+                                             @Valid @RequestBody FechamentoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CAIXA_OPERAR);
+        var res = caixa.fechar(sessao, turnoId, r.chaveOperacao(), r.valorContado(), r.justificativa());
+        return ResponseEntity.status(res.repetido() ? HttpStatus.OK : HttpStatus.CREATED).body(res.fechamento());
+    }
+
+    @GetMapping("/turnos/{turnoId}/fechamento")
+    @Operation(summary = "Consulta o fechamento do turno: esperado, contado, diferença e justificativa")
+    public Fechamento fechamento(@PathVariable UUID lojaId, @PathVariable UUID turnoId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return caixa.fechamentoDoTurno(lojaId, turnoId);
     }
 
     @PostMapping("/turnos/{turnoId}/suprimentos")
