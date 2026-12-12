@@ -2,6 +2,7 @@ import { ErroApi, type Produto, type TurnoCaixa, type clienteCatalogo } from '@m
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
   carrinhoVazio,
+  type Carrinho,
   passoQuantidade,
   pareceCodigoDeBarras,
   reduzirCarrinho,
@@ -26,6 +27,12 @@ export interface PdvProps {
   operador: string;
   /** Turno aberto do operador (CX-01), só informativo: a API valida o turno na finalização (PDV-02). */
   turno?: TurnoCaixa | null;
+  /** Conexão com a API. `false` mostra que a venda não pode ser confirmada (PWA-01). Padrão: online. */
+  online?: boolean;
+  /** Rascunho local do carrinho (por operador e loja): inicial restaurado e gravação a cada mudança. */
+  rascunho?: { inicial: Carrinho; aoMudar: (carrinho: Carrinho) => void };
+  /** Data do catálogo salvo, quando a leitura de produtos veio do aparelho por falta de rede. */
+  catalogoLocalEm?: string;
 }
 
 type Aviso = { nivel: 'info' | 'erro'; texto: string };
@@ -51,8 +58,8 @@ type FormaId = (typeof FORMAS_PAGAMENTO)[number]['id'];
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ catalogo, loja, operador, turno }: PdvProps) {
-  const [carrinho, despachar] = useReducer(reduzirCarrinho, carrinhoVazio);
+export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm }: PdvProps) {
+  const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [opcoes, setOpcoes] = useState<Opcoes | null>(null);
@@ -83,6 +90,15 @@ export function Pdv({ catalogo, loja, operador, turno }: PdvProps) {
   );
 
   useEffect(() => busca.current?.focus(), []);
+  const aoMudarRascunho = rascunho?.aoMudar;
+  const primeiroRender = useRef(true);
+  useEffect(() => {
+    if (primeiroRender.current) {
+      primeiroRender.current = false;
+      return;
+    }
+    aoMudarRascunho?.(carrinho);
+  }, [carrinho, aoMudarRascunho]);
   const emEdicao = editando !== null;
   useEffect(() => {
     if (emEdicao) edicao.current?.select();
@@ -334,6 +350,12 @@ export function Pdv({ catalogo, loja, operador, turno }: PdvProps) {
               ? `✔ Caixa aberto · terminal ${turno.terminal}`
               : '⚠ Nenhum turno aberto: abra o caixa para concluir vendas'}
         </p>
+        {!online && (
+          <p className="pdv__turno--alerta" role="status">
+            ⚠ Sem conexão com o servidor: venda, pagamento, caixa e fiscal só são confirmados com a rede.
+            {catalogoLocalEm && ` Produtos lidos do catálogo salvo em ${new Date(catalogoLocalEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (preços podem estar desatualizados).`}
+          </p>
+        )}
       </header>
 
       <section className="pdv__entrada" aria-label="Leitura e busca">
@@ -440,6 +462,12 @@ export function Pdv({ catalogo, loja, operador, turno }: PdvProps) {
           {pagamentoPronto
             ? `Pagamento: ${pagamentoNome}. A conclusão da venda, a baixa de estoque e o registro no caixa chegam com PDV-02.`
             : 'Pagamento: não escolhido'}
+          {!online && (
+            <strong className="pdv__rede" role="status">
+              {' '}
+              ⚠ Sem conexão: a venda só é confirmada pelo servidor. O carrinho fica salvo neste aparelho.
+            </strong>
+          )}
         </p>
         <button type="button" onClick={abrirPagamento}>
           Pagamento (F2)
@@ -452,6 +480,11 @@ export function Pdv({ catalogo, loja, operador, turno }: PdvProps) {
             {painel === 'pagamento' ? (
               <>
                 <h2>Forma de pagamento · {formatarMoeda(total)}</h2>
+                {!online && (
+                  <p role="status" className="pdv__aviso pdv__aviso--erro">
+                    Sem conexão: a confirmação do pagamento e da venda depende da rede.
+                  </p>
+                )}
                 <fieldset>
                   <legend>Escolha com 1–4 ou ↑↓ e confirme com Enter</legend>
                   {FORMAS_PAGAMENTO.map((f) => (
