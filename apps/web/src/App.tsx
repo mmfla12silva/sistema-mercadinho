@@ -2,13 +2,16 @@ import {
   clienteCaixa,
   clienteCatalogo,
   consultarSaude,
+  consultarSessao,
   entrar,
+  ErroApi,
+  sair,
   temPermissao,
   type LoginResposta,
   type SaudeResposta,
   type TurnoCaixa,
 } from '@mercadinho/contracts';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Contagem } from './estoque/Contagem';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
@@ -33,10 +36,10 @@ export function buscarSaude(): Promise<SaudeResposta> {
 }
 
 /**
- * Entrada provisória até AUTH-02 (#44) trazer login e sessão completos nos canais: pede e-mail e senha,
- * guarda o token só em memória e entrega a sessão ao PDV.
+ * Entrada provisória até AUTH-02 (#44) trazer login e sessão completos nos canais: pede e-mail e senha
+ * e entrega a sessão ao PDV. O token fica em memória; no Desktop, também cifrado pelo sistema (ver App).
  */
-function EntradaProvisoria({ aoEntrar }: { aoEntrar: (login: LoginResposta) => void }) {
+function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginResposta) => void; aviso: string | null }) {
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -57,6 +60,11 @@ function EntradaProvisoria({ aoEntrar }: { aoEntrar: (login: LoginResposta) => v
   return (
     <form onSubmit={enviar} className="entrada">
       <h2>Entrar</h2>
+      {aviso && (
+        <p role="status" className="estado estado--alerta">
+          {aviso}
+        </p>
+      )}
       <label>
         E-mail
         <input name="email" type="email" autoComplete="username" required />
@@ -136,9 +144,17 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
 }
 
 type Aba = 'pdv' | 'contagem';
+type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
+type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
+
+const AVISO: Record<MotivoEncerramento, string> = {
+  sair: 'Sessão encerrada.',
+  trocar: 'Informe o próximo operador.',
+  expirada: 'Sua sessão expirou ou foi revogada. Entre novamente.',
+};
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, aoFalharRede, aoSair }: { login: LoginResposta; online: boolean; aoFalharRede: () => void; aoSair: () => void }) {
+function AreaLogada({ login, online, aoFalharRede, aoEncerrar }: { login: LoginResposta; online: boolean; aoFalharRede: () => void; aoEncerrar: (motivo: MotivoEncerramento) => void }) {
   const { sessao, token } = login;
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
   const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede });
@@ -153,10 +169,21 @@ function AreaLogada({ login, online, aoFalharRede, aoSair }: { login: LoginRespo
 
   return (
     <>
+      <header className="operador">
+        <span>
+          Operador: <strong>{sessao.usuario.nome}</strong> · {sessao.loja.nome} · {sessao.perfil.nome}
+        </span>
+        <button type="button" onClick={() => aoEncerrar('trocar')}>
+          Trocar operador
+        </button>
+        <button type="button" onClick={() => aoEncerrar('sair')}>
+          Sair
+        </button>
+      </header>
       {sync?.sessaoInvalida && (
         <p role="alert" className="estado estado--erro">
           ✖ {sync.aviso}{' '}
-          <button type="button" onClick={aoSair}>
+          <button type="button" onClick={() => aoEncerrar('expirada')}>
             Entrar de novo
           </button>
         </p>
@@ -198,7 +225,69 @@ function AreaLogada({ login, online, aoFalharRede, aoSair }: { login: LoginRespo
 export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [login, setLogin] = useState<LoginResposta | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
+  const [recuperacao, setRecuperacao] = useState<Recuperacao>(window.mercadinho ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
+
+  /**
+   * Reabre a sessão guardada só depois de a API confirmá-la: sessão expirada ou revogada (401) é apagada
+   * e pede nova entrada; sem rede ou API fora do ar, nenhum acesso é concedido até conseguir verificar.
+   */
+  const recuperarSessao = useCallback(async () => {
+    const cofre = window.mercadinho?.sessao;
+    if (!cofre) return setRecuperacao('nenhuma');
+    setRecuperacao('verificando');
+    const guardada = await cofre.ler().catch(() => null);
+    if (!guardada) return setRecuperacao('nenhuma');
+    try {
+      const sessao = await consultarSessao(guardada.token, API_URL);
+      setLogin({ token: guardada.token, expiraEm: guardada.expiraEm, sessao });
+      setRecuperacao('nenhuma');
+    } catch (falha) {
+      if (falha instanceof ErroApi && falha.status === 401) {
+        await cofre.limpar().catch(() => undefined);
+        setAviso(AVISO.expirada);
+        setRecuperacao('nenhuma');
+      } else {
+        setRecuperacao('indisponivel');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void recuperarSessao();
+  }, [recuperarSessao]);
+
+  // Ao reconectar, revalida a sessão guardada antes de liberar qualquer operação protegida.
+  useEffect(() => {
+    if (recuperacao === 'indisponivel' && online) void recuperarSessao();
+  }, [recuperacao, online, recuperarSessao]);
+
+  const entrou = useCallback((novo: LoginResposta) => {
+    setAviso(null);
+    setLogin(novo);
+    void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm }).catch(() => undefined);
+  }, []);
+
+  /** Logout, troca de operador e sessão expirada: a tela volta à entrada e o aparelho esquece o token. */
+  const encerrar = useCallback(
+    async (motivo: MotivoEncerramento) => {
+      const anterior = login;
+      setLogin(null);
+      setAviso(AVISO[motivo]);
+      await window.mercadinho?.sessao.limpar().catch(() => undefined);
+      // Revoga no servidor; sem rede, a sessão só deixa de valer ao expirar.
+      if (anterior) await sair(anterior.token, API_URL).catch(() => undefined);
+    },
+    [login],
+  );
+
+  async function entrarComOutraConta() {
+    await window.mercadinho?.sessao.limpar().catch(() => undefined);
+    setAviso(null);
+    setRecuperacao('nenhuma');
+  }
 
   useEffect(() => {
     let ativo = true;
@@ -232,9 +321,23 @@ export function App() {
         {estado.tipo === 'erro' && <p className="estado estado--erro">✖ API indisponível: {estado.mensagem}</p>}
       </section>
       {login ? (
-        <AreaLogada login={login} online={online} aoFalharRede={informarFalhaDeRede} aoSair={() => setLogin(null)} />
+        <AreaLogada login={login} online={online} aoFalharRede={informarFalhaDeRede} aoEncerrar={(m) => void encerrar(m)} />
+      ) : recuperacao === 'verificando' ? (
+        <p role="status">Verificando a sessão deste terminal…</p>
+      ) : recuperacao === 'indisponivel' ? (
+        <section className="entrada" aria-label="Sessão guardada">
+          <p role="alert" className="estado estado--alerta">
+            ⚠ Não foi possível verificar a sessão deste terminal: sem conexão com a API. Nenhum acesso é liberado até a verificação.
+          </p>
+          <button type="button" onClick={() => void recuperarSessao()}>
+            Tentar novamente
+          </button>
+          <button type="button" onClick={() => void entrarComOutraConta()}>
+            Entrar com outra conta
+          </button>
+        </section>
       ) : (
-        <EntradaProvisoria aoEntrar={setLogin} />
+        <EntradaProvisoria aoEntrar={entrou} aviso={aviso} />
       )}
     </main>
   );
