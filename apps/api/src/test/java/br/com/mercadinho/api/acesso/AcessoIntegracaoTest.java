@@ -90,9 +90,9 @@ class AcessoIntegracaoTest {
         criarUsuario("ger@teste.local", loja1, PerfisPadrao.GERENTE);
         String token = entrar("ger@teste.local", loja1);
         UUID ajuste = UUID.randomUUID();
-        // autorizado: chega ao domínio (ainda não implementado → 501, e não 403)
+        // autorizado: chega ao domínio, que não encontra o ajuste (404, e não 403)
         mvc.perform(post("/api/v1/lojas/{l}/estoque/ajustes/{a}/aprovar", loja1, ajuste).header("Authorization", "Bearer " + token))
-                .andExpect(status().isNotImplemented());
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.codigo").value("AJUSTE_NAO_ENCONTRADO"));
         mvc.perform(post("/api/v1/lojas/{l}/estoque/ajustes/{a}/aprovar", loja2, ajuste).header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
     }

@@ -306,6 +306,51 @@ export interface MovimentoEstoque {
   criadoEm: string;
 }
 
+// ---------- Estoque: contagem, perdas e ajustes (EST-02) ----------
+
+export type TipoAjusteEstoque = 'CONTAGEM' | 'PERDA' | 'AJUSTE';
+export type StatusAjusteEstoque = 'PENDENTE' | 'APROVADO' | 'REJEITADO' | 'SEM_DIVERGENCIA';
+
+export interface NovoAjusteEstoque {
+  /** Gere uma vez por pedido (ex.: UUID) e reutilize no reenvio, inclusive da fila offline de contagens. */
+  chaveOperacao: string;
+  tipo: TipoAjusteEstoque;
+  produtoId: string;
+  /**
+   * CONTAGEM: quantidade física encontrada (zero ou mais). PERDA: quantidade perdida (maior que zero).
+   * AJUSTE: variação com sinal, diferente de zero. Até 3 casas (inteira para UN, CX e PCT).
+   */
+  quantidade: number;
+  /** De 3 a 200 caracteres. */
+  motivo: string;
+}
+
+export interface AjusteEstoque {
+  id: string;
+  chaveOperacao: string;
+  tipo: TipoAjusteEstoque;
+  status: StatusAjusteEstoque;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  /** Saldo do sistema no instante do registro. */
+  saldoSistema: number;
+  quantidadeContada?: number | null;
+  /** Com sinal; é o que a aprovação soma ao saldo atual (contagem: contada menos saldoSistema). */
+  variacao: number;
+  /** Saldo no momento da consulta, para o aprovador ver o que mudou desde o registro. */
+  saldoAtual: number;
+  motivo: string;
+  solicitanteId: string;
+  criadoEm: string;
+  decisorId?: string | null;
+  decididoEm?: string | null;
+  decisaoMotivo?: string | null;
+  /** Presente quando aprovado: o movimento do razão gerado pela aprovação. */
+  movimentoId?: string | null;
+}
+
 /** Cliente HTTP do estoque. A API valida loja e permissão; os métodos só repassam o token da sessão. */
 export function clienteEstoque(
   lojaId: string,
@@ -350,6 +395,19 @@ export function clienteEstoque(
       if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
       return chamar<MovimentoEstoque[]>(`/estoque/movimentos${paginacao(p, filtro.limite, filtro.deslocamento)}`);
     },
+    /** Registra contagem, perda ou ajuste pendente de aprovação. Reenviar com a mesma chave devolve o original. */
+    registrarAjuste: (ajuste: NovoAjusteEstoque) => chamar<AjusteEstoque>('/estoque/ajustes', 'POST', ajuste),
+    ajustes(filtro: { status?: StatusAjusteEstoque; produtoId?: string; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
+      return chamar<AjusteEstoque[]>(`/estoque/ajustes${paginacao(p, filtro.limite, filtro.deslocamento)}`);
+    },
+    ajuste: (ajusteId: string) => chamar<AjusteEstoque>(`/estoque/ajustes/${id(ajusteId)}`),
+    /** Exige AJUSTE_APROVAR. Gera um movimento e soma a variação ao saldo atual. */
+    aprovarAjuste: (ajusteId: string) => chamar<AjusteEstoque>(`/estoque/ajustes/${id(ajusteId)}/aprovar`, 'POST'),
+    rejeitarAjuste: (ajusteId: string, motivo: string) =>
+      chamar<AjusteEstoque>(`/estoque/ajustes/${id(ajusteId)}/rejeitar`, 'POST', { motivo }),
     fornecedores(q?: string) {
       const p = new URLSearchParams();
       if (q) p.set('q', q);

@@ -133,6 +133,26 @@ describe('clienteEstoque', () => {
     ]);
   });
 
+  it('registra, lista, aprova e rejeita ajustes', async () => {
+    chamadas.length = 0;
+    const c = clienteEstoque('l', 'tok', '', f({ id: 'a 1' }));
+    await c.registrarAjuste({ chaveOperacao: 'k1', tipo: 'CONTAGEM', produtoId: 'p1', quantidade: 7, motivo: 'Contagem' });
+    await c.ajustes({ status: 'PENDENTE', produtoId: 'p 1', limite: 5 });
+    await c.ajuste('a/1');
+    await c.aprovarAjuste('a/1');
+    await c.rejeitarAjuste('a/1', 'Recontar');
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'POST /api/v1/lojas/l/estoque/ajustes',
+      'GET /api/v1/lojas/l/estoque/ajustes?status=PENDENTE&produtoId=p+1&limite=5',
+      'GET /api/v1/lojas/l/estoque/ajustes/a%2F1',
+      'POST /api/v1/lojas/l/estoque/ajustes/a%2F1/aprovar',
+      'POST /api/v1/lojas/l/estoque/ajustes/a%2F1/rejeitar',
+    ]);
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('k1');
+    expect(JSON.parse(String(chamadas[4]?.init?.body))).toEqual({ motivo: 'Recontar' });
+    expect(chamadas[3]?.init?.body).toBeUndefined();
+  });
+
   it('traduz erro da API em ErroApi com código', async () => {
     const c = clienteEstoque('l', 'tok', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
     await expect(c.receber({ chaveOperacao: 'a', itens: [] })).rejects.toMatchObject({
