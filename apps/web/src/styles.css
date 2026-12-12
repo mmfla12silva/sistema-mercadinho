@@ -58,3 +58,5 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .contagem__fila li[data-estado='CONFLITO'] { border-color: #8a4b00; }
 .contagem__fila li[data-estado='PENDENTE'], .contagem__fila li[data-estado='ENVIANDO'] { border-style: dashed; }
 .contagem__erro { color: #8c1d18; font-weight: 600; }
+.operador { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0.5rem; }
+.operador span { flex: 1 1 14rem; }

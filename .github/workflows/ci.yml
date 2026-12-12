@@ -48,6 +48,16 @@ jobs:
       - run: npm ci
       - run: npm run build -w @mercadinho/web
       - run: npm run dist -w @mercadinho/desktop
+      # O runner é um terminal limpo: instala em silêncio, confere o executável e roda o ensaio ponta a ponta
+      # (login, reinício, troca de operador, logout e isolamento do renderer) no aplicativo instalado.
+      - name: Instalar o aplicativo e rodar o ensaio no instalado
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem apps/desktop/release/*Setup*.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Sistema Mercadinho\Sistema Mercadinho.exe'
+          if (-not (Test-Path $exe)) { throw "O instalador não deixou o executável em $exe" }
+          node apps/desktop/e2e/smoke.mjs $exe
       - uses: actions/upload-artifact@v4
         with:
           name: instalador-windows

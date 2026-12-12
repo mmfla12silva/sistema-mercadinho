@@ -245,11 +245,30 @@ Variáveis: `MERCADINHO_API_URL` (Desktop, padrão `http://localhost:8080`), `VI
 `EXPO_PUBLIC_API_URL` (Mobile). O binário do Electron é baixado no `npm install`; se o seu npm bloquear scripts de
 instalação, rode `npm rebuild electron`.
 
+### Desktop (DESK-01)
+
+O renderer carrega a interface empacotada pelo esquema próprio `mercadinho-app://interface` (nunca `file:` nem `http:`), com política de conteúdo restrita (`connect-src 'self'`). As chamadas `/api/...` do renderer são encaminhadas pelo processo principal para a API configurada, sem CORS; só caminhos `/api/` seguem e o destino é sempre a origem da API. O preload expõe apenas `consultarSaude` e `sessao.ler/guardar/limpar`; o processo principal só atende o quadro principal da interface empacotada e valida o formato do que recebe. O executável sai com os fuses do Electron endurecidos (`runAsNode` e inspeção por linha de comando desligados, só carrega do `asar` com verificação de integridade) e aceita uma única instância por terminal.
+
+- **URL da API do terminal:** variável `MERCADINHO_API_URL` ou `apiUrl` em `%APPDATA%\Sistema Mercadinho\config.json` (ex.: `{ "apiUrl": "https://api.minhaloja.com.br" }`). Padrão: `http://localhost:8080`. Só aceita http(s).
+- **Sessão do operador:** depois do login o token é guardado cifrado pelo Windows (`safeStorage`/DPAPI, perfil do usuário) em `sessao.bin`, um único registro por terminal. Ao reabrir, o app só libera o acesso depois que a API revalida a sessão (`GET /api/v1/auth/sessao`): 401 (expirada ou revogada) apaga o registro e pede nova entrada; sem rede ou API fora do ar, nenhum acesso é liberado e o app revalida sozinho ao reconectar. Sem cifra do sistema, nada é gravado. A duração da sessão é a da API (`mercadinho.seguranca.sessao-horas`, 12 h).
+- **Logout e troca de operador:** apagam o registro local, voltam à entrada e revogam a sessão na API (sem rede, ela só deixa de valer ao expirar). Catálogo e fila de contagens ficam isolados por usuário e loja.
+- **Escopo:** a entrada de e-mail e senha ainda é a provisória do Web; telas, seleção de loja e demais estados de AUTH-02 (#44) serão integrados quando entregues. O isolamento entre lojas continua sendo imposto pela API (testes de `AcessoIntegracaoTest`).
+
+Ensaio ponta a ponta no Electron real contra uma API simulada (Windows; precisa do build do Web e do Desktop e do binário do Electron):
+
+```powershell
+npm run build -w @mercadinho/web; npm run build -w @mercadinho/desktop
+npm run e2e -w @mercadinho/desktop                    # usa o Electron do repositório
+node apps/desktop/e2e/smoke.mjs "C:\caminho\Sistema Mercadinho.exe"   # ou um executável empacotado/instalado
+```
+
 ### Instalador Windows
 
 ```powershell
 npm run build -w @mercadinho/web; npm run dist -w @mercadinho/desktop   # gera apps/desktop/release/*.exe
 ```
+
+O instalador (NSIS, por usuário, sem assinatura de código por enquanto) é gerado no job `instalador-windows` do pipeline, que o instala em silêncio num runner limpo e roda o ensaio acima no aplicativo instalado. Assinatura de código, ícone da loja e atualização automática ficam pendentes.
 
 ## Verificações (as mesmas do pipeline)
 
