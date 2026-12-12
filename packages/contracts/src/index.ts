@@ -293,7 +293,13 @@ export interface SaldoEstoque {
   atualizadoEm?: string | null;
 }
 
-export type TipoMovimentoEstoque = 'ENTRADA_RECEBIMENTO' | 'VENDA' | 'DEVOLUCAO_CLIENTE' | 'PERDA' | 'AJUSTE';
+export type TipoMovimentoEstoque =
+  | 'ENTRADA_RECEBIMENTO'
+  | 'VENDA'
+  | 'DEVOLUCAO_CLIENTE'
+  | 'PERDA'
+  | 'AJUSTE'
+  | 'CARGA_INICIAL';
 
 export interface MovimentoEstoque {
   id: string;
@@ -904,5 +910,111 @@ export function clienteFiscal(
     /** Consulta o emissor e reconcilia um documento com retorno incerto, sem reenviar. */
     consultar: (vendaId: string) => chamar(vendaId, '/consulta', 'POST'),
     cancelar: (vendaId: string, motivo: string) => chamar(vendaId, '/cancelamento', 'POST', { motivo }),
+  };
+}
+
+// ---------- Carga inicial de produtos e saldos (MIG-01) ----------
+
+export type CampoPlanilhaCarga = 'sku' | 'descricao' | 'unidade' | 'preco' | 'saldo' | 'codigos';
+
+/** Planilha CSV e, opcionalmente, o nome da coluna de cada campo (sem ele, o cabeçalho é reconhecido por sinônimos). */
+export interface PlanilhaCarga {
+  csv: string;
+  mapeamento?: Partial<Record<CampoPlanilhaCarga, string>>;
+}
+
+export interface NovaCargaInicial extends PlanilhaCarga {
+  /** Gerada uma vez por planilha e reutilizada no reenvio. */
+  chaveCarga: string;
+  arquivoNome?: string;
+}
+
+export interface ProblemaCarga {
+  gravidade: 'ERRO' | 'AVISO';
+  codigo: string;
+  mensagem: string;
+}
+
+export interface LinhaAnaliseCarga {
+  linha: number;
+  sku: string;
+  descricao: string;
+  situacao: 'NOVO' | 'EXISTENTE' | 'ERRO';
+  produtoId?: string | null;
+  saldoAtual?: number | null;
+  saldoPlanilha?: number | null;
+  /** Inventário da planilha menos o saldo atual: o que a importação lançaria. */
+  ajuste?: number | null;
+  problemas: ProblemaCarga[];
+}
+
+export interface AnaliseCarga {
+  totalLinhas: number;
+  novos: number;
+  existentes: number;
+  comErro: number;
+  comAviso: number;
+  ajustes: number;
+  saldoAtualTotal: number;
+  saldoPlanilhaTotal: number;
+  ajusteTotal: number;
+  linhas: LinhaAnaliseCarga[];
+}
+
+export interface ItemCargaInicial {
+  linha: number;
+  sku: string;
+  descricao: string;
+  situacao: 'CRIADO' | 'EXISTENTE' | 'ERRO';
+  produtoId?: string | null;
+  saldoAnterior?: number | null;
+  saldoPlanilha?: number | null;
+  ajuste?: number | null;
+  erroCodigo?: string | null;
+  mensagem?: string | null;
+}
+
+export interface CargaInicial {
+  id: string;
+  chaveCarga: string;
+  arquivoNome?: string | null;
+  operadorId: string;
+  totalLinhas: number;
+  produtosCriados: number;
+  produtosExistentes: number;
+  linhasComErro: number;
+  ajustesSaldo: number;
+  criadoEm: string;
+  /** Vazio na listagem; a consulta de uma carga traz o resultado de cada linha. */
+  itens: ItemCargaInicial[];
+}
+
+/** Cliente HTTP da carga inicial. Exige catálogo e estoque; a API valida loja e permissão. */
+export function clienteMigracao(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/migracao/cargas`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    /** Não grava nada: mostra novos, existentes, erros, divergências e o ajuste de saldo de cada linha. */
+    simular: (planilha: PlanilhaCarga) => chamar<AnaliseCarga>('/simulacao', 'POST', planilha),
+    /** Reenviar com a mesma `chaveCarga` (ou a mesma planilha) devolve a carga original, sem somar saldo de novo. */
+    importar: (carga: NovaCargaInicial) => chamar<CargaInicial>('', 'POST', carga),
+    cargas: () => chamar<CargaInicial[]>(''),
+    carga: (cargaId: string) => chamar<CargaInicial>(`/${encodeURIComponent(cargaId)}`),
   };
 }

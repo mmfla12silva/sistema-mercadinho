@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -349,5 +349,35 @@ describe('clienteFiscal', () => {
   it('expõe o código de erro da API', async () => {
     const c = clienteFiscal('l', 'tok', '', f({ codigo: 'RETORNO_INCERTO', mensagem: 'Consulte de novo' }, 409));
     await expect(c.emitir('v1')).rejects.toMatchObject({ codigo: 'RETORNO_INCERTO' });
+  });
+});
+
+describe('clienteMigracao', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('simula e importa a planilha com a chave da carga e o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteMigracao('loja 1', 'tok', 'http://api', f({ totalLinhas: 1, linhas: [] }));
+    await c.simular({ csv: 'sku;descricao\nA;B', mapeamento: { sku: 'ref' } });
+    await c.importar({ chaveCarga: 'carga-1', csv: 'x', arquivoNome: 'inicial.csv' });
+    expect(chamadas.map((x) => x.url)).toEqual([
+      'http://api/api/v1/lojas/loja%201/migracao/cargas/simulacao',
+      'http://api/api/v1/lojas/loja%201/migracao/cargas',
+    ]);
+    expect((chamadas[1]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[1]?.init?.body)).chaveCarga).toBe('carga-1');
+  });
+
+  it('consulta cargas e traduz erro em ErroApi', async () => {
+    chamadas.length = 0;
+    await clienteMigracao('l', 't', '', f([])).carga('c/1');
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/migracao/cargas/c%2F1');
+    const c = clienteMigracao('l', 't', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
+    await expect(c.importar({ chaveCarga: 'k', csv: 'x' })).rejects.toMatchObject({ status: 409 });
   });
 });
