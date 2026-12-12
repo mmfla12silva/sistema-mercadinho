@@ -32,6 +32,11 @@ describe('escolherApiUrl', () => {
 describe('canais IPC', () => {
   it('expõe só as operações nomeadas esperadas', () => {
     expect(Object.values(CANAIS).sort()).toEqual([
+      'mercadinho:perifericos:abrir-gaveta',
+      'mercadinho:perifericos:imprimir-comprovante',
+      'mercadinho:perifericos:imprimir-teste',
+      'mercadinho:perifericos:ler-peso',
+      'mercadinho:perifericos:status',
       'mercadinho:saude:consultar',
       'mercadinho:sessao:guardar',
       'mercadinho:sessao:ler',

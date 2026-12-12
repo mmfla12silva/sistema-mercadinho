@@ -1,4 +1,4 @@
-import type { SaudeResposta } from '@mercadinho/contracts';
+import type { ComprovanteDados, ResultadoPeriferico, SaudeResposta, StatusPerifericos } from '@mercadinho/contracts';
 
 declare global {
   interface Window {
@@ -10,6 +10,18 @@ declare global {
         ler: () => Promise<{ token: string; expiraEm: string } | null>;
         guardar: (sessao: { token: string; expiraEm: string }) => Promise<boolean>;
         limpar: () => Promise<void>;
+      };
+      /** Periféricos do caixa (DESK-02). Falha de equipamento volta como resultado, nunca derruba a venda. */
+      perifericos: {
+        status: () => Promise<StatusPerifericos>;
+        imprimirComprovante: (pedido: {
+          comprovante: ComprovanteDados;
+          reimpressao: boolean;
+          abrirGaveta: boolean;
+        }) => Promise<ResultadoPeriferico>;
+        imprimirTeste: () => Promise<ResultadoPeriferico>;
+        abrirGaveta: () => Promise<ResultadoPeriferico>;
+        lerPeso: () => Promise<ResultadoPeriferico<number>>;
       };
     };
   }

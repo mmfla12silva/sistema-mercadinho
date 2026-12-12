@@ -1,12 +1,21 @@
+import type { ComprovanteDados } from '@mercadinho/contracts';
+import { validarComprovante } from './perifericos/comprovante';
+
 /**
  * Canais IPC permitidos. Qualquer outro canal não existe no preload.
- * Só há operações nomeadas: saúde da API e guarda da sessão do operador (sem leitura de arquivos, sem shell).
+ * Só há operações nomeadas: saúde da API, guarda da sessão do operador e periféricos do caixa
+ * (sem leitura de arquivos, sem shell, sem bytes crus para a impressora).
  */
 export const CANAIS = {
   consultarSaude: 'mercadinho:saude:consultar',
   sessaoLer: 'mercadinho:sessao:ler',
   sessaoGuardar: 'mercadinho:sessao:guardar',
   sessaoLimpar: 'mercadinho:sessao:limpar',
+  perifericosStatus: 'mercadinho:perifericos:status',
+  imprimirComprovante: 'mercadinho:perifericos:imprimir-comprovante',
+  imprimirTeste: 'mercadinho:perifericos:imprimir-teste',
+  abrirGaveta: 'mercadinho:perifericos:abrir-gaveta',
+  lerPeso: 'mercadinho:perifericos:ler-peso',
 } as const;
 
 /** A interface empacotada é servida por este esquema; o renderer nunca roda em file: nem em http:. */
@@ -101,4 +110,21 @@ export function validarSessaoGuardada(valor: unknown): SessaoGuardada | null {
 
 export function sessaoExpirada(sessao: SessaoGuardada, agora: Date = new Date()): boolean {
   return Date.parse(sessao.expiraEm) <= agora.getTime();
+}
+
+export interface PedidoImpressao {
+  comprovante: ComprovanteDados;
+  /** Segunda via da mesma venda (sem gaveta). */
+  reimpressao: boolean;
+  /** Venda em dinheiro: pulso da gaveta junto com o cupom. */
+  abrirGaveta: boolean;
+}
+
+/** Valida o pedido de impressão do renderer: dados do comprovante e dois sinalizadores booleanos. */
+export function validarPedidoImpressao(valor: unknown): PedidoImpressao | null {
+  if (typeof valor !== 'object' || valor === null) return null;
+  const { comprovante, reimpressao, abrirGaveta } = valor as Record<string, unknown>;
+  if (typeof reimpressao !== 'boolean' || typeof abrirGaveta !== 'boolean') return null;
+  const dados = validarComprovante(comprovante);
+  return dados ? { comprovante: dados, reimpressao, abrirGaveta } : null;
 }

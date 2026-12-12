@@ -1,4 +1,14 @@
-import { ErroApi, type Produto, type TurnoCaixa, type clienteCatalogo } from '@mercadinho/contracts';
+import {
+  ErroApi,
+  type ComprovanteDados,
+  type NovaVenda,
+  type NovoPagamentoVenda,
+  type Produto,
+  type ResultadoPeriferico,
+  type TurnoCaixa,
+  type VendaRegistrada,
+  type clienteCatalogo,
+} from '@mercadinho/contracts';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
   carrinhoVazio,
@@ -11,9 +21,12 @@ import {
   totalCarrinho,
   totalItem,
 } from './carrinho';
+import { comprovanteDaVenda, pedeGaveta } from './comprovante';
+import { montarVenda, novaChaveOperacao, validarPagamento } from './venda';
 import {
   MILESIMOS,
   QUANTIDADE_MAXIMA_MILESIMOS,
+  centavosParaCampo,
   formatarMoeda,
   formatarQuantidade,
   lerQuantidade,
@@ -21,7 +34,26 @@ import {
 
 export type CatalogoPdv = Pick<ReturnType<typeof clienteCatalogo>, 'porCodigo' | 'buscar'>;
 
+/** Vendas na API (PDV-02): finalizar é idempotente pela `chaveOperacao`; as consultas servem à conciliação e à reimpressão. */
+export interface ServicoVendasPdv {
+  finalizar: (venda: NovaVenda) => Promise<VendaRegistrada>;
+  localizarPorReferencia: (referencia: string) => Promise<VendaRegistrada | null>;
+  /** Última venda do turno (maior número), para reimprimir depois de reiniciar o terminal. */
+  ultimaDoTurno: (turnoId: string) => Promise<VendaRegistrada | null>;
+}
+
+/** Impressora do caixa (Desktop). Imprimir nunca chama a API de venda. */
+export interface ImpressaoPdv {
+  imprimir: (dados: ComprovanteDados, opcoes: { reimpressao: boolean; abrirGaveta: boolean }) => Promise<ResultadoPeriferico>;
+}
+
 export interface PdvProps {
+  /** Com `vendas` e turno aberto, o PDV conclui a venda na API (DESK-02); sem elas, só monta o carrinho (PDV-01). */
+  vendas?: ServicoVendasPdv;
+  impressao?: ImpressaoPdv;
+  /** Lê o peso da balança do terminal (Desktop), em kg. */
+  pesar?: () => Promise<ResultadoPeriferico<number>>;
+  aoFecharTurno?: () => void;
   catalogo: CatalogoPdv;
   loja: string;
   operador: string;
@@ -36,7 +68,21 @@ export interface PdvProps {
 }
 
 type Aviso = { nivel: 'info' | 'erro'; texto: string };
-type Painel = 'venda' | 'pagamento' | 'limpar';
+type Painel = 'venda' | 'pagamento' | 'recebimento' | 'comprovante' | 'limpar';
+
+/** Tentativa de venda em andamento. `incerta`: a API pode ter registrado a venda sem o PDV saber (rede, timeout). */
+interface Tentativa {
+  chave: string;
+  forma: FormaId;
+  pagamento: NovoPagamentoVenda;
+  incerta: boolean;
+}
+
+interface Concluida {
+  venda: VendaRegistrada;
+  /** 'imprimindo', 'ok' ou a mensagem de falha da impressão. A venda já está registrada em qualquer caso. */
+  impressao: 'imprimindo' | 'ok' | 'indisponivel' | { falha: string };
+}
 
 interface Opcoes {
   produtos: Produto[];
@@ -58,7 +104,7 @@ type FormaId = (typeof FORMAS_PAGAMENTO)[number]['id'];
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm }: PdvProps) {
+export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -69,6 +115,14 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   const [forma, setForma] = useState<FormaId>('DINHEIRO');
   const [pagamentoPronto, setPagamentoPronto] = useState<FormaId | null>(null);
   const [buscando, setBuscando] = useState(0);
+  const [recebido, setRecebido] = useState('');
+  const [referencia, setReferencia] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [erroVenda, setErroVenda] = useState<string | null>(null);
+  const [concluida, setConcluida] = useState<Concluida | null>(null);
+  const tentativa = useRef<Tentativa | null>(null);
+  const ultimaVenda = useRef<VendaRegistrada | null>(null);
+  const campoRecebimento = useRef<HTMLInputElement>(null);
 
   const busca = useRef<HTMLInputElement>(null);
   const edicao = useRef<HTMLInputElement>(null);
@@ -105,6 +159,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   }, [emEdicao]);
   useEffect(() => {
     if (painel === 'venda') busca.current?.focus();
+    else if (painel === 'recebimento') campoRecebimento.current?.select();
     else painelPagamento.current?.focus();
   }, [painel]);
 
@@ -114,7 +169,15 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
     setPagamentoPronto(null);
   }
 
+  /** Venda com retorno incerto: o carrinho fica como está até a API confirmar ou recusar (sem risco de vender duas vezes). */
+  function travado(): boolean {
+    if (!tentativa.current?.incerta) return false;
+    setAviso({ nivel: 'erro', texto: 'Há uma venda sem confirmação. Tecle F2 e reenvie para conferir antes de mexer no carrinho.' });
+    return true;
+  }
+
   function adicionar(produto: Produto, quantidade: string | null) {
+    if (travado()) return;
     if (!produto.ativo) {
       setAviso({ nivel: 'erro', texto: `${produto.descricao} está inativo e não pode ser vendido. O carrinho foi mantido.` });
       return;
@@ -202,7 +265,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   }
 
   function ajustar(delta: number) {
-    if (!itemSelecionado) return;
+    if (!itemSelecionado || travado()) return;
     const nova = itemSelecionado.quantidadeMilesimos + delta * passoQuantidade(itemSelecionado.unidade);
     if (nova <= 0) {
       setAviso({ nivel: 'info', texto: 'A quantidade mínima é o passo da unidade. Use Delete para remover a linha.' });
@@ -213,7 +276,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   }
 
   function remover() {
-    if (!itemSelecionado) return;
+    if (!itemSelecionado || travado()) return;
     alterar({ tipo: 'remover', produtoId: itemSelecionado.produtoId });
     setSelecionado(Math.max(indiceValido - 1, 0));
     setAviso({ nivel: 'info', texto: `Removido: ${itemSelecionado.descricao}.` });
@@ -229,11 +292,143 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
       return;
     }
     setOpcoes(null);
+    if (vendas && !turno) {
+      setAviso({ nivel: 'erro', texto: 'Abra o caixa antes de concluir a venda: a API só registra vendas em turno aberto.' });
+      return;
+    }
+    const pendente = tentativa.current;
+    if (vendas && pendente) {
+      // Reenvio da mesma operação: forma e valores ficam travados.
+      iniciarRecebimento(pendente.forma, pendente);
+      return;
+    }
     setPainel('pagamento');
   }
 
+  function iniciarRecebimento(formaEscolhida: FormaId, pendente: Tentativa | null = null) {
+    setForma(formaEscolhida);
+    setRecebido(pendente ? centavosParaCampo(Math.round(pendente.pagamento.valor * 100)) : formaEscolhida === 'DINHEIRO' ? centavosParaCampo(total) : '');
+    setReferencia(pendente?.pagamento.referenciaExterna ?? '');
+    setErroVenda(pendente?.incerta ? 'A venda anterior não teve confirmação. Enter reenvia a mesma operação: a API não cobra nem baixa estoque duas vezes.' : null);
+    setPainel('recebimento');
+  }
+
+  function confirmarForma() {
+    if (vendas) iniciarRecebimento(forma);
+    else {
+      setPagamentoPronto(forma);
+      setPainel('venda');
+    }
+  }
+
+  function mensagemDeErro(e: unknown): string {
+    if (e instanceof ErroApi) {
+      if (e.codigo === 'PRECO_ALTERADO') return 'O preço de um item mudou no catálogo. Volte, remova e leia o item de novo para usar o preço atual.';
+      return e.message;
+    }
+    return e instanceof Error ? e.message : 'falha desconhecida';
+  }
+
+  async function confirmarVenda() {
+    if (!vendas || !turno || enviando) return;
+    if (!online) {
+      setErroVenda('Sem conexão com o servidor: a venda só é registrada com a rede. O carrinho foi mantido.');
+      return;
+    }
+    let t = tentativa.current;
+    if (!t) {
+      const v = validarPagamento(total, forma, { recebido, referencia });
+      if (!v.ok) {
+        setErroVenda(v.erro);
+        return;
+      }
+      t = { chave: novaChaveOperacao(), forma, pagamento: v.pagamento, incerta: false };
+      tentativa.current = t;
+    }
+    setEnviando(true);
+    setErroVenda(null);
+    try {
+      let venda: VendaRegistrada | null = null;
+      // Após retorno incerto de cartão ou Pix, consulta pela referência original antes de reenviar.
+      if (t.incerta && t.pagamento.referenciaExterna) {
+        venda = await vendas.localizarPorReferencia(t.pagamento.referenciaExterna).catch(() => null);
+      }
+      venda ??= await vendas.finalizar(montarVenda(carrinhoAtual.current, turno.id, t.pagamento, t.chave));
+      concluir(venda);
+    } catch (e) {
+      if (e instanceof ErroApi && e.status < 500) {
+        // Recusa definitiva da API: nada foi registrado, a tentativa acaba e o carrinho continua.
+        tentativa.current = null;
+        setErroVenda(`Venda não registrada: ${mensagemDeErro(e)} O carrinho foi mantido.`);
+      } else {
+        t.incerta = true;
+        setErroVenda('Sem confirmação do servidor (rede ou tempo esgotado). A venda pode ou não ter sido registrada: tecle Enter para reenviar a mesma operação, sem cobrança duplicada.');
+      }
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  function concluir(venda: VendaRegistrada) {
+    tentativa.current = null;
+    ultimaVenda.current = venda;
+    despachar({ tipo: 'limpar' });
+    setPagamentoPronto(null);
+    setSelecionado(0);
+    setErroVenda(null);
+    setConcluida({ venda, impressao: impressao ? 'imprimindo' : 'indisponivel' });
+    setPainel('comprovante');
+    void imprimir(venda, false);
+  }
+
+  /** Imprime a venda já registrada. Falha de impressora só muda o aviso; reimprimir não chama a API de venda. */
+  async function imprimir(venda: VendaRegistrada, reimpressao: boolean) {
+    if (!impressao) return;
+    setConcluida({ venda, impressao: 'imprimindo' });
+    const dados = comprovanteDaVenda(venda, { loja, operador, terminal: turno?.terminal ?? '-' });
+    let resultado: ResultadoPeriferico;
+    try {
+      resultado = await impressao.imprimir(dados, { reimpressao, abrirGaveta: !reimpressao && pedeGaveta(venda) });
+    } catch (e) {
+      resultado = { ok: false, codigo: 'INDISPONIVEL', mensagem: e instanceof Error ? e.message : 'Falha ao imprimir.' };
+    }
+    setConcluida((atual) =>
+      atual?.venda.id === venda.id ? { venda, impressao: resultado.ok ? 'ok' : { falha: resultado.mensagem } } : atual,
+    );
+  }
+
+  async function reimprimirUltima() {
+    if (!vendas || !turno) return;
+    try {
+      const venda = ultimaVenda.current ?? (await vendas.ultimaDoTurno(turno.id));
+      if (!venda) {
+        setAviso({ nivel: 'info', texto: 'Nenhuma venda neste turno para reimprimir.' });
+        return;
+      }
+      ultimaVenda.current = venda;
+      setConcluida({ venda, impressao: impressao ? 'imprimindo' : 'indisponivel' });
+      setPainel('comprovante');
+      void imprimir(venda, true);
+    } catch (e) {
+      setAviso({ nivel: 'erro', texto: `Não foi possível buscar a última venda (${mensagemDeErro(e)}).` });
+    }
+  }
+
+  async function lerPeso() {
+    if (!pesar) return;
+    const r = await pesar();
+    if (!r.ok) {
+      setAviso({ nivel: 'erro', texto: `Balança: ${r.mensagem} Digite a quantidade (ex.: 0,350*código).` });
+      return;
+    }
+    const kg = r.valor.toFixed(3).replace('.', ',');
+    setTexto(`${kg}*`);
+    setAviso({ nivel: 'info', texto: `Peso lido: ${kg} kg. Leia o código do produto pesável.` });
+    busca.current?.focus();
+  }
+
   function confirmarEdicao() {
-    if (!itemSelecionado || editando === null) return;
+    if (!itemSelecionado || editando === null || travado()) return;
     const milesimos = lerQuantidade(editando, itemSelecionado.unidade);
     if (milesimos === null) {
       setAviso({
@@ -304,10 +499,23 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
     } else if (e.key === 'F8') {
       e.preventDefault();
       if (carrinho.itens.length > 0) setPainel('limpar');
+    } else if (e.key === 'F9' && vendas) {
+      e.preventDefault();
+      void reimprimirUltima();
+    } else if (e.key === 'F6' && pesar) {
+      e.preventDefault();
+      void lerPeso();
+    } else if (e.key === 'F10' && aoFecharTurno) {
+      e.preventDefault();
+      aoFecharTurno();
     }
   }
 
   function limparCarrinho() {
+    if (travado()) {
+      setPainel('venda');
+      return;
+    }
     alterar({ tipo: 'limpar' });
     setSelecionado(0);
     setAviso({ nivel: 'info', texto: 'Carrinho limpo.' });
@@ -317,7 +525,24 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   function aoTeclarPainel(e: KeyboardEvent<HTMLElement>) {
     if (e.key === 'Escape') {
       e.preventDefault();
-      setPainel('venda');
+      if (!enviando) setPainel('venda');
+      return;
+    }
+    if (painel === 'recebimento') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void confirmarVenda();
+      }
+      return;
+    }
+    if (painel === 'comprovante') {
+      if (e.key === 'F9' && concluida) {
+        e.preventDefault();
+        void imprimir(concluida.venda, true);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        setPainel('venda');
+      }
       return;
     }
     if (painel === 'limpar' && e.key === 'Enter') {
@@ -330,8 +555,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
         setForma(f.id);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        setPagamentoPronto(forma);
-        setPainel('venda');
+        confirmarForma();
       }
     }
   }
@@ -460,7 +684,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
         </div>
         <p>
           {pagamentoPronto
-            ? `Pagamento: ${pagamentoNome}. A conclusão da venda, a baixa de estoque e o registro no caixa chegam com PDV-02.`
+            ? `Pagamento: ${pagamentoNome}. Este canal ainda não conclui a venda: use o PDV com o caixa aberto.`
             : 'Pagamento: não escolhido'}
           {!online && (
             <strong className="pdv__rede" role="status">
@@ -472,10 +696,25 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
         <button type="button" onClick={abrirPagamento}>
           Pagamento (F2)
         </button>
+        {vendas && (
+          <button type="button" onClick={() => void reimprimirUltima()}>
+            Reimprimir última (F9)
+          </button>
+        )}
+        {pesar && (
+          <button type="button" onClick={() => void lerPeso()}>
+            Balança (F6)
+          </button>
+        )}
+        {aoFecharTurno && turno && (
+          <button type="button" onClick={aoFecharTurno}>
+            Fechar turno (F10)
+          </button>
+        )}
       </footer>
 
       {painel !== 'venda' && (
-        <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : 'Limpar carrinho'}>
+        <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : painel === 'recebimento' ? 'Recebimento' : painel === 'comprovante' ? 'Comprovante' : 'Limpar carrinho'}>
           <div ref={painelPagamento} tabIndex={-1} onKeyDown={aoTeclarPainel} className="pdv__modal-caixa">
             {painel === 'pagamento' ? (
               <>
@@ -500,15 +739,93 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
                 <div className="pdv__acoes">
                   <button
                     type="button"
-                    onClick={() => {
-                      setPagamentoPronto(forma);
-                      setPainel('venda');
-                    }}
+                    onClick={confirmarForma}
                   >
                     Confirmar (Enter)
                   </button>
                   <button type="button" onClick={() => setPainel('venda')}>
                     Voltar (Esc)
+                  </button>
+                </div>
+              </>
+            ) : painel === 'recebimento' ? (
+              <>
+                <h2>
+                  {FORMAS_PAGAMENTO.find((f) => f.id === forma)?.nome} · {formatarMoeda(total)}
+                </h2>
+                {forma === 'DINHEIRO' ? (
+                  <>
+                    <label htmlFor="pdv-recebido">Valor recebido (R$)</label>
+                    <input
+                      id="pdv-recebido"
+                      ref={campoRecebimento}
+                      value={recebido}
+                      onChange={(e) => setRecebido(e.target.value)}
+                      disabled={enviando || tentativa.current !== null}
+                      inputMode="decimal"
+                      autoComplete="off"
+                    />
+                    {(() => {
+                      const v = validarPagamento(total, 'DINHEIRO', { recebido, referencia: '' });
+                      return v.ok ? (
+                        <p data-testid="troco">Troco: <strong>{formatarMoeda(v.trocoCentavos)}</strong></p>
+                      ) : null;
+                    })()}
+                  </>
+                ) : (
+                  <>
+                    <label htmlFor="pdv-referencia">Referência da operação (NSU, autorização ou Pix)</label>
+                    <input
+                      id="pdv-referencia"
+                      ref={campoRecebimento}
+                      value={referencia}
+                      onChange={(e) => setReferencia(e.target.value)}
+                      disabled={enviando || tentativa.current !== null}
+                      autoComplete="off"
+                    />
+                    <p className="pdv__ajuda">Confirme o pagamento na maquininha ou no Pix antes de concluir.</p>
+                  </>
+                )}
+                {erroVenda && (
+                  <p role="alert" className="pdv__aviso pdv__aviso--erro">
+                    {erroVenda}
+                  </p>
+                )}
+                <div className="pdv__acoes">
+                  <button type="button" onClick={() => void confirmarVenda()} disabled={enviando}>
+                    {enviando ? 'Registrando…' : tentativa.current?.incerta ? 'Reenviar (Enter)' : 'Concluir venda (Enter)'}
+                  </button>
+                  <button type="button" onClick={() => setPainel('venda')} disabled={enviando}>
+                    Voltar (Esc)
+                  </button>
+                </div>
+              </>
+            ) : painel === 'comprovante' && concluida ? (
+              <>
+                <h2>Venda {concluida.venda.numero} registrada</h2>
+                <p>
+                  Total {formatarMoeda(Math.round(concluida.venda.total * 100))} · Pago {formatarMoeda(Math.round(concluida.venda.totalPago * 100))}
+                </p>
+                {concluida.venda.troco > 0 && (
+                  <p>
+                    Troco: <strong data-testid="troco-final">{formatarMoeda(Math.round(concluida.venda.troco * 100))}</strong>
+                  </p>
+                )}
+                <p role="status" aria-live="polite" className={typeof concluida.impressao === 'object' ? 'pdv__aviso pdv__aviso--erro' : 'pdv__aviso'}>
+                  {concluida.impressao === 'imprimindo' && 'Imprimindo comprovante…'}
+                  {concluida.impressao === 'ok' && '✔ Comprovante impresso.'}
+                  {concluida.impressao === 'indisponivel' && 'Impressão disponível no aplicativo Desktop.'}
+                  {typeof concluida.impressao === 'object' &&
+                    `✖ Venda registrada, mas o comprovante não foi impresso: ${concluida.impressao.falha} Reimprima com F9; nada será cobrado de novo.`}
+                </p>
+                <div className="pdv__acoes">
+                  {impressao && (
+                    <button type="button" onClick={() => void imprimir(concluida.venda, true)} disabled={concluida.impressao === 'imprimindo'}>
+                      Reimprimir (F9)
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setPainel('venda')}>
+                    Nova venda (Enter)
                   </button>
                 </div>
               </>

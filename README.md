@@ -111,6 +111,10 @@ Turnos, suprimentos e sangrias ficam em `/api/v1/lojas/{lojaId}/caixa`, sempre f
 - **Imutabilidade:** movimentos e a abertura do turno não podem ser apagados nem reescritos no banco; só a decisão de uma sangria pendente altera a linha.
 - **Decisões da loja ainda pendentes:** o limite sem autorização (valor provisório, por loja), se o autorizador pode ser o próprio solicitante (hoje pode, desde que tenha `CAIXA_AUTORIZAR`; ambos ficam gravados), se um operador pode ter turnos em mais de um terminal (hoje não) e a política de saldo mínimo no caixa. Fora desta entrega: recebimentos de fiado em dinheiro, telas dos clientes e o cadastro de terminais (o terminal é um identificador informado). `packages/contracts` traz `clienteCaixa`.
 
+### PDV Desktop e periféricos do caixa (DESK-02)
+
+O PDV (Web e Desktop) agora abre o turno, conclui a venda, imprime o comprovante e fecha o turno com a mesma API dos demais canais; o Desktop acrescenta impressora térmica, gaveta e balança. Venda: **F2** escolhe o meio e abre o recebimento (dinheiro com troco; cartão e Pix com a referência confirmada); **F9** reimprime a última venda do turno; **F6** lê a balança; **F10** fecha o turno. Falha de impressão não desfaz a venda e a reimpressão não cobra nem baixa estoque de novo. Configuração por terminal, roteiro de homologação em equipamento real e pendências: [docs/homologacao-perifericos.md](docs/homologacao-perifericos.md).
+
 ### Fechar turno e conciliar numerário (CX-02)
 
 Em `/api/v1/lojas/{lojaId}/caixa/turnos/{id}`. **Fechar** exige `CAIXA_OPERAR` e ser o operador que abriu o turno; consultar conciliação e fechamento aceita também `CAIXA_AUTORIZAR` e `RELATORIO_CONSULTAR`.

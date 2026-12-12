@@ -1134,3 +1134,64 @@ export function clienteMigracao(
     carga: (cargaId: string) => chamar<CargaInicial>(`/${encodeURIComponent(cargaId)}`),
   };
 }
+
+// ---------- Comprovante e periféricos do caixa (DESK-02) ----------
+
+/** Linha do comprovante: valores em reais como a API devolveu na venda, sem recalcular nada. */
+export interface ItemComprovante {
+  descricao: string;
+  unidade: Unidade;
+  quantidade: number;
+  precoUnitario: number;
+  desconto: number;
+  total: number;
+}
+
+export interface PagamentoComprovante {
+  meio: MeioPagamento;
+  valor: number;
+  referenciaExterna: string | null;
+}
+
+/**
+ * Dados do comprovante de uma venda concluída. Vêm sempre da venda registrada pela API (nunca do carrinho),
+ * então a reimpressão sai idêntica à original e não gera nova cobrança, baixa de estoque ou movimento de caixa.
+ */
+export interface ComprovanteDados {
+  loja: string;
+  operador: string;
+  terminal: string;
+  /** Número da venda na loja (`VendaRegistrada.numero`). */
+  numero: number;
+  emitidoEm: string;
+  itens: ItemComprovante[];
+  subtotal: number;
+  descontoTotal: number;
+  total: number;
+  totalPago: number;
+  troco: number;
+  pagamentos: PagamentoComprovante[];
+}
+
+/** Por que um periférico não atendeu: o PDV mostra a mensagem e mantém a venda registrada. */
+export type CodigoFalhaPeriferico =
+  | 'NAO_CONFIGURADO'
+  | 'INDISPONIVEL'
+  | 'TEMPO_ESGOTADO'
+  | 'DADOS_INVALIDOS'
+  | 'LEITURA_INVALIDA';
+
+export type ResultadoPeriferico<T = undefined> =
+  | ({ ok: true } & (T extends undefined ? object : { valor: T }))
+  | { ok: false; codigo: CodigoFalhaPeriferico; mensagem: string };
+
+export type SituacaoPeriferico = 'NAO_CONFIGURADO' | 'CONFIGURADO';
+
+/** Situação dos periféricos configurados neste terminal (só no Desktop). `CONFIGURADO` não prova que respondem. */
+export interface StatusPerifericos {
+  impressora: SituacaoPeriferico;
+  gaveta: SituacaoPeriferico;
+  balanca: SituacaoPeriferico;
+  /** Largura do cupom em colunas (impressoras de 58 mm usam 32; de 80 mm, 42 ou 48). */
+  colunas: number;
+}
