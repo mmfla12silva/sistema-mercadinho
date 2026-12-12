@@ -227,3 +227,136 @@ export function clienteCatalogo(
       chamar<Produto>(`/${id(produtoId)}/codigos/${id(codigoId)}`, 'DELETE'),
   };
 }
+
+// ---------- Estoque: recebimentos, saldo e movimentos (EST-01) ----------
+
+export interface Fornecedor {
+  id: string;
+  nome: string;
+  documento?: string | null;
+  ativo: boolean;
+}
+
+/** Item do recebimento. Quantidade com até 3 casas (inteira para UN, CX e PCT); custo com até 4 casas. */
+export interface ItemRecebimentoEntrada {
+  produtoId: string;
+  quantidade: number;
+  custoUnitario: number;
+  lote?: string;
+  /** Data ISO (AAAA-MM-DD). */
+  validade?: string;
+}
+
+export interface NovoRecebimento {
+  /**
+   * Gere uma vez por recebimento (ex.: UUID) e reutilize no reenvio: a mesma chave nunca cria
+   * uma segunda entrada. Persista-a junto da operação pendente, inclusive offline.
+   */
+  chaveOperacao: string;
+  fornecedorId?: string;
+  documentoRef?: string;
+  observacao?: string;
+  itens: ItemRecebimentoEntrada[];
+}
+
+export interface ItemRecebimento {
+  id: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  quantidade: number;
+  custoUnitario: number;
+  lote?: string | null;
+  validade?: string | null;
+}
+
+export interface Recebimento {
+  id: string;
+  chaveOperacao: string;
+  fornecedorId?: string | null;
+  fornecedorNome?: string | null;
+  documentoRef?: string | null;
+  observacao?: string | null;
+  operadorId: string;
+  confirmadoEm: string;
+  itens: ItemRecebimento[];
+}
+
+export interface SaldoEstoque {
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  quantidade: number;
+  /** Ausente quando o produto ainda não teve movimento. */
+  atualizadoEm?: string | null;
+}
+
+export type TipoMovimentoEstoque = 'ENTRADA_RECEBIMENTO' | 'VENDA' | 'DEVOLUCAO_CLIENTE' | 'PERDA' | 'AJUSTE';
+
+export interface MovimentoEstoque {
+  id: string;
+  produtoId: string;
+  tipo: TipoMovimentoEstoque;
+  /** Com sinal: entradas positivas, saídas negativas. */
+  quantidade: number;
+  origemTipo: string;
+  origemId: string;
+  operadorId: string;
+  criadoEm: string;
+}
+
+/** Cliente HTTP do estoque. A API valida loja e permissão; os métodos só repassam o token da sessão. */
+export function clienteEstoque(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const paginacao = (p: URLSearchParams, limite?: number, deslocamento?: number) => {
+    if (limite !== undefined) p.set('limite', String(limite));
+    if (deslocamento !== undefined) p.set('deslocamento', String(deslocamento));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  return {
+    /** Confirma o recebimento. Reenviar com a mesma `chaveOperacao` devolve o original, sem nova entrada. */
+    receber: (recebimento: NovoRecebimento) => chamar<Recebimento>('/estoque/recebimentos', 'POST', recebimento),
+    recebimentos: (limite?: number, deslocamento?: number) =>
+      chamar<Recebimento[]>(`/estoque/recebimentos${paginacao(new URLSearchParams(), limite, deslocamento)}`),
+    recebimento: (recebimentoId: string) => chamar<Recebimento>(`/estoque/recebimentos/${id(recebimentoId)}`),
+    saldos(filtro: { q?: string; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.q) p.set('q', filtro.q);
+      return chamar<SaldoEstoque[]>(`/estoque/saldos${paginacao(p, filtro.limite, filtro.deslocamento)}`);
+    },
+    saldo: (produtoId: string) => chamar<SaldoEstoque>(`/estoque/saldos/${id(produtoId)}`),
+    movimentos(filtro: { produtoId?: string; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
+      return chamar<MovimentoEstoque[]>(`/estoque/movimentos${paginacao(p, filtro.limite, filtro.deslocamento)}`);
+    },
+    fornecedores(q?: string) {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      const qs = p.toString();
+      return chamar<Fornecedor[]>(`/fornecedores${qs ? `?${qs}` : ''}`);
+    },
+    criarFornecedor: (nome: string, documento?: string) =>
+      chamar<Fornecedor>('/fornecedores', 'POST', { nome, documento }),
+  };
+}
