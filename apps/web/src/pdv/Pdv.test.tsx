@@ -122,3 +122,31 @@ describe('PDV: carrinho por teclado', () => {
     expect(total()).toBe('R$ 33,40');
   });
 });
+
+describe('PDV: conexão instável e rascunho (PWA-01)', () => {
+  it('indica que a confirmação depende da rede quando está offline', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja Centro" operador="Ana" turno={null} online={false} catalogoLocalEm="2026-12-12T10:00:00Z" />);
+    expect(screen.getAllByText(/Sem conexão/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/venda, pagamento, caixa e fiscal só são confirmados com a rede/)).toBeTruthy();
+    expect(screen.getByText(/catálogo salvo em/)).toBeTruthy();
+    await ler('7891000100103');
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    expect(await screen.findByText(/confirmação do pagamento e da venda depende da rede/)).toBeTruthy();
+  });
+
+  it('não mostra aviso de rede quando online', () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja Centro" operador="Ana" turno={null} />);
+    expect(screen.queryByText(/Sem conexão/)).toBeNull();
+  });
+
+  it('restaura o carrinho do rascunho e grava cada mudança, sem gravar na abertura', async () => {
+    const aoMudar = vi.fn();
+    const inicial = { itens: [{ produtoId: 'p1', sku: 'ARROZ5', descricao: 'Arroz 5kg', unidade: 'UN' as const, precoCentavos: 2490, quantidadeMilesimos: 2000 }] };
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja Centro" operador="Ana" turno={null} rascunho={{ inicial, aoMudar }} />);
+    expect(total()).toMatch(/49,80/);
+    expect(aoMudar).not.toHaveBeenCalled();
+    await ler('7891000200202');
+    expect(total()).toMatch(/58,30/);
+    expect(aoMudar).toHaveBeenLastCalledWith(expect.objectContaining({ itens: expect.arrayContaining([expect.objectContaining({ produtoId: 'p2' })]) }));
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -318,6 +318,37 @@ describe('clienteVendas com aprovação de desconto', () => {
       aprovacaoDesconto: { email: 'gerente@teste.local', senha: 'x' },
     });
     expect(JSON.parse(corpo).aprovacaoDesconto.email).toBe('gerente@teste.local');
+  });
+});
+
+describe('clienteFiscal', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('emite, consulta e cancela pelas rotas da venda, com o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteFiscal('loja 1', 'tok', 'http://api', f({ situacao: 'AUTORIZADO' }));
+    expect((await c.emitir('v 1')).situacao).toBe('AUTORIZADO');
+    await c.consultar('v1');
+    await c.cancelar('v1', 'Venda cancelada');
+    await c.documento('v1');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      'http://api/api/v1/lojas/loja%201/vendas/v%201/fiscal/emissao',
+      'http://api/api/v1/lojas/loja%201/vendas/v1/fiscal/consulta',
+      'http://api/api/v1/lojas/loja%201/vendas/v1/fiscal/cancelamento',
+      'http://api/api/v1/lojas/loja%201/vendas/v1/fiscal',
+    ]);
+    expect(chamadas[2]?.init?.body).toBe(JSON.stringify({ motivo: 'Venda cancelada' }));
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('expõe o código de erro da API', async () => {
+    const c = clienteFiscal('l', 'tok', '', f({ codigo: 'RETORNO_INCERTO', mensagem: 'Consulte de novo' }, 409));
+    await expect(c.emitir('v1')).rejects.toMatchObject({ codigo: 'RETORNO_INCERTO' });
   });
 });
 
