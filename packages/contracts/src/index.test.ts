@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteDevolucoes, clienteEstoque, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -318,5 +318,40 @@ describe('clienteVendas com aprovação de desconto', () => {
       aprovacaoDesconto: { email: 'gerente@teste.local', senha: 'x' },
     });
     expect(JSON.parse(corpo).aprovacaoDesconto.email).toBe('gerente@teste.local');
+  });
+});
+
+describe('clienteRelatorios', () => {
+  it('consulta por período com token e devolve o CSV como Blob', async () => {
+    const urls: string[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      urls.push(url);
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+      return url.includes('/csv')
+        ? new Response('dia;vendas\r\n', { status: 200, headers: { 'Content-Type': 'text/csv' } })
+        : new Response(JSON.stringify({ totais: { liquido: 78 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = clienteRelatorios('loja 1', 'tok', 'http://api', f);
+    expect((await c.vendas('2026-12-01', '2026-12-12')).totais.liquido).toBe(78);
+    const arquivo = await c.csvVendas('2026-12-01', '2026-12-12', 'MEIO');
+    expect(await arquivo.text()).toBe('dia;vendas\r\n');
+    await c.estoque({ q: 'arroz', incluirInativos: true });
+    await c.estoque();
+    expect(urls).toEqual([
+      'http://api/api/v1/lojas/loja%201/relatorios/vendas?de=2026-12-01&ate=2026-12-12',
+      'http://api/api/v1/lojas/loja%201/relatorios/vendas/csv?de=2026-12-01&ate=2026-12-12&visao=MEIO',
+      'http://api/api/v1/lojas/loja%201/relatorios/estoque?q=arroz&incluirInativos=true',
+      'http://api/api/v1/lojas/loja%201/relatorios/estoque',
+    ]);
+  });
+
+  it('propaga o erro de período com o código da API, também na exportação', async () => {
+    const f = (async () =>
+      new Response(JSON.stringify({ codigo: 'PERIODO_MUITO_LONGO', mensagem: 'Longo' }), { status: 400 })) as unknown as typeof fetch;
+    const c = clienteRelatorios('l', 'tok', '', f);
+    for (const erro of [await c.vendas('a', 'b').catch((e) => e), await c.csvFechamentos('a', 'b').catch((e) => e)]) {
+      expect(erro).toBeInstanceOf(ErroApi);
+      expect((erro as ErroApi).codigo).toBe('PERIODO_MUITO_LONGO');
+    }
   });
 });

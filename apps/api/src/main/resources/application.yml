@@ -50,3 +50,6 @@ mercadinho:
     admin-nome: ${BOOTSTRAP_ADMIN_NOME:Administrador}
     admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
     admin-senha: ${BOOTSTRAP_ADMIN_SENHA:}
+  relatorio:
+    # Fuso da loja: define onde começa e termina cada dia dos relatórios (datas inclusivas).
+    fuso: ${RELATORIO_FUSO:America/Sao_Paulo}
