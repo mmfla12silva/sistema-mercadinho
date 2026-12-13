@@ -115,6 +115,8 @@ inicial trocada e `.env` fora do Git; `BACKUP_PASSPHRASE` guardada no cofre de s
 usuários por perfil; executar a carga inicial (#19) em simulação e depois confirmar; conferir saldos por amostragem com
 a contagem física; abrir o primeiro turno acompanhado.
 
+**Procedimento automatizado e plano completo:** [implantacao.md](implantacao.md) (OPS-02): `ops/implantar.ps1` faz a entrada com retorno automático e `ops/retornar-versao.ps1` o retorno manual.
+
 **Retorno**: critérios para voltar atrás são divergência de caixa ou estoque sem explicação, falha de sincronização que
 duplique movimento ou perda de dados. Passos: suspender a venda nova nos terminais; fechar os turnos abertos; gerar
 backup do estado atual; voltar a versão anterior da aplicação (migrações Flyway são só para frente: confira a

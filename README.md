@@ -10,7 +10,7 @@ Sistema para Mercadinho com PDV, estoque e caixa para Web, Mobile e PWA.
 | `apps/desktop` | Desktop em Electron; empacota a interface do `apps/web` e gera o instalador Windows |
 | `apps/mobile` | Mobile em React Native (Expo) com TypeScript |
 | `packages/contracts` | Contratos e cliente HTTP compartilhados entre Web, Desktop e Mobile |
-| `ops` | Backup criptografado, restauração isolada, ensaio de RPO e RTO e runbook de recuperação (OPS-01) |
+| `ops` | Backup criptografado, restauração isolada, ensaio de RPO e RTO e runbook de recuperação (OPS-01); implantação, retorno de versão e ensaio de virada (OPS-02) |
 | `.github/workflows/ci.yml` | Pipeline: build e verificações da API e dos clientes, instalador Windows e ambiente Docker |
 
 O Desktop reaproveita a interface do Web e os contratos de `packages/contracts`. O renderer roda com
@@ -301,6 +301,17 @@ Importa a planilha de produtos e o inventário inicial em `/api/v1/lojas/{lojaId
 ### Homologação e piloto assistido (QA-01)
 
 [docs/homologacao-piloto.md](docs/homologacao-piloto.md) traz a matriz de fluxos críticos, o roteiro nos equipamentos, o registro de aceite por área, as pendências impeditivas e os passos de entrada e retorno de operação. Com a API no ar, `.\ops\smoke-piloto.ps1` percorre pela API permissões, isolamento por loja, recebimento, venda, caixa, reenvio idempotente, revogação e auditoria com dados sintéticos (só em ambiente local ou de homologação). Aceite, equipamentos reais e decisões da loja ficam **pendentes** até os responsáveis registrarem.
+
+### Implantação, atualização e retorno de versão (OPS-02)
+
+[docs/implantacao.md](docs/implantacao.md) traz o plano de implantação, as regras de migração, os gatilhos e o plano de retorno por camada, o roteiro de treinamento dos operadores e as pendências. O procedimento é automatizado e ensaiado em ambiente descartável:
+
+- `.\ops\implantar.ps1 -Imagem mercadinho-api:<versão>` faz o backup, sobe a versão nova sem reconstruir, confere saúde, esquema e dados (vendas, estoque, caixa) e **volta sozinho** à versão anterior se algo falhar.
+- `.\ops\retornar-versao.ps1 -Para mercadinho-api:<versão>` é o retorno manual, também com backup e conferência dos dados.
+- `.\ops\ensaio-virada.ps1` simula a virada completa (migração que falha, retorno automático, fila de sincronização reenviada, migração aditiva, retorno com esquema avançado, restauração do backup pré-implantação e Web publicada). `-Manter` deixa o ambiente de ensaio no ar para treinar os operadores. Resultados em [ops/registro-ensaios-virada.md](ops/registro-ensaios-virada.md).
+- `.\ops\verificar-migracoes.ps1` (no CI dos PRs) bloqueia migração que quebraria o retorno de versão: o retorno volta só a aplicação, então cada versão só acrescenta ao esquema.
+- A API usa `API_IMAGE` e a Web/PWA publicada (nginx com proxy de `/api`), `docker compose --profile web up -d --build web`, usa `WEB_IMAGE`; em implantação use sempre etiquetas exatas, nunca `latest`.
+- **Pendente (humano):** treinamento e simulação de virada com a equipe, responsáveis, onde hospedar, TLS, canal de distribuição do Mobile e reinstalação do Desktop anterior em terminal limpo (docs/implantacao.md, seção 11).
 
 ### Conciliação de cartão e Pix (FIN-02)
 

@@ -1,0 +1,8 @@
+# Usado só por ops/ensaio-virada.ps1: injeta migrações de teste na API sem reconstruir a imagem.
+# ENSAIO_MIGRACOES_DIR aponta para ops/implantacao/ensaio/boa (aditiva) ou /ruim (falha de propósito).
+services:
+  api:
+    environment:
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,filesystem:/ensaio-migracoes
+    volumes:
+      - ${ENSAIO_MIGRACOES_DIR:?informe ENSAIO_MIGRACOES_DIR}:/ensaio-migracoes:ro
