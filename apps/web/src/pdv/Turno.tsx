@@ -137,6 +137,7 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
           <li>Vendas em dinheiro: {reais(conciliacao.totalVendas)}</li>
           <li>Suprimentos: {reais(conciliacao.totalSuprimentos)} · Sangrias: {reais(conciliacao.totalSangrias)}</li>
           <li>Devoluções: {reais(conciliacao.totalDevolucoes)}</li>
+          <li>Recebimentos de fiado e títulos em dinheiro: {reais(conciliacao.totalRecebimentos)}</li>
           <li><strong>Dinheiro esperado: {reais(conciliacao.esperado)}</strong></li>
         </ul>
       ) : (

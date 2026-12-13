@@ -32,7 +32,7 @@ describe('AbrirTurno', () => {
   });
 });
 
-const conc = { turnoId: 't1', status: 'ABERTO', fundoInicial: 100, totalVendas: 80, totalSuprimentos: 0, totalSangrias: 0, totalDevolucoes: 0, esperado: 180, sangriasPendentes: 0, totalCartaoDebito: 0, totalCartaoCredito: 0, totalPix: 0, toleranciaDiferenca: 0 } as ConciliacaoTurno;
+const conc = { turnoId: 't1', status: 'ABERTO', fundoInicial: 100, totalVendas: 80, totalSuprimentos: 0, totalSangrias: 0, totalDevolucoes: 0, totalRecebimentos: 0, esperado: 180, sangriasPendentes: 0, totalCartaoDebito: 0, totalCartaoCredito: 0, totalPix: 0, toleranciaDiferenca: 0 } as ConciliacaoTurno;
 const fech = { esperado: 180, contado: 175, diferenca: -5, totalCartaoDebito: 10, totalCartaoCredito: 0, totalPix: 20 } as FechamentoTurno;
 
 describe('FecharTurno', () => {

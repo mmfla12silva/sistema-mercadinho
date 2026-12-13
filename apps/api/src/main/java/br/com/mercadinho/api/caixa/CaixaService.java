@@ -38,7 +38,8 @@ public class CaixaService {
 
     public static final Set<String> STATUS_TURNO = Set.of("ABERTO", "FECHADO");
     public static final Set<String> STATUS_MOVIMENTO = Set.of("CONFIRMADO", "PENDENTE", "REJEITADO");
-    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA", "VENDA", "DEVOLUCAO");
+    public static final Set<String> TIPOS_MOVIMENTO = Set.of("FUNDO_INICIAL", "SUPRIMENTO", "SANGRIA", "VENDA", "DEVOLUCAO",
+            "RECEBIMENTO", "ESTORNO_RECEB");
 
     /** Saldo e totais consideram só movimentos confirmados; `sangriasPendentes` conta as aguardando autorização. */
     public record Turno(UUID id, String terminal, UUID operadorId, String status, BigDecimal fundoInicial,
@@ -67,18 +68,19 @@ public class CaixaService {
 
     /**
      * Composição do numerário do turno (só movimentos confirmados). `esperado` = fundo + vendas em dinheiro
-     * + suprimentos - sangrias - devoluções. Os totais de cartão e Pix não entram no numerário: servem à
+     * + suprimentos - sangrias - devoluções + recebimentos de contas a receber (FIN-03, líquidos de estornos).
+     * Os totais de cartão e Pix não entram no numerário: servem à
      * conferência com a maquininha e o extrato.
      */
     public record Conciliacao(UUID turnoId, String status, BigDecimal fundoInicial, BigDecimal totalVendas,
                               BigDecimal totalSuprimentos, BigDecimal totalSangrias, BigDecimal totalDevolucoes,
-                              BigDecimal esperado, int sangriasPendentes, BigDecimal totalCartaoDebito,
+                              BigDecimal totalRecebimentos, BigDecimal esperado, int sangriasPendentes, BigDecimal totalCartaoDebito,
                               BigDecimal totalCartaoCredito, BigDecimal totalPix, BigDecimal toleranciaDiferenca) {
     }
 
     public record Fechamento(UUID id, UUID turnoId, UUID operadorId, BigDecimal fundoInicial, BigDecimal totalVendas,
                              BigDecimal totalSuprimentos, BigDecimal totalSangrias, BigDecimal totalDevolucoes,
-                             BigDecimal esperado, BigDecimal contado, BigDecimal diferenca, String justificativa,
+                             BigDecimal totalRecebimentos, BigDecimal esperado, BigDecimal contado, BigDecimal diferenca, String justificativa,
                              BigDecimal totalCartaoDebito, BigDecimal totalCartaoCredito, BigDecimal totalPix,
                              OffsetDateTime fechadoEm) {
     }
@@ -92,7 +94,7 @@ public class CaixaService {
 
     private static final String SELECT_TURNO = """
             select t.id, t.terminal, t.operador_id, t.status, t.fundo_inicial, t.aberto_em, t.fechado_em,
-                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo in ('SANGRIA', 'DEVOLUCAO') then -m.valor
+                   coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo in ('SANGRIA', 'DEVOLUCAO', 'ESTORNO_RECEB') then -m.valor
                                      when m.status = 'CONFIRMADO' then m.valor end), 0) as saldo,
                    coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SUPRIMENTO' then m.valor end), 0) as total_suprimentos,
                    coalesce(sum(case when m.status = 'CONFIRMADO' and m.tipo = 'SANGRIA' then m.valor end), 0) as total_sangrias,
@@ -323,6 +325,46 @@ public class CaixaService {
                 .param("op", operadorId).param("antes", antes).param("depois", antes.subtract(dinheiro)).update();
     }
 
+    /**
+     * Lança no numerário do turno (já travado por {@link #travarTurnoParaVenda}) o dinheiro recebido de um título
+     * (contas a receber, FIN-03). Entra no turno em que é recebido, não no da venda original, e não é venda.
+     */
+    public void lancarRecebimento(UUID lojaId, UUID operadorId, UUID turnoId, UUID movimentoId, UUID baixaId,
+                                  int numeroTitulo, BigDecimal dinheiro) {
+        BigDecimal antes = saldo(turnoId);
+        jdbc.sql("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                             operador_id, saldo_antes, saldo_depois)
+                values (:id, :l, :t, 'RECEBIMENTO', 'CONFIRMADO', :v, :m, :chave, :imp, :op, :antes, :depois)
+                """)
+                .param("id", movimentoId).param("l", lojaId).param("t", turnoId).param("v", dinheiro)
+                .param("m", "Recebimento do título " + numeroTitulo).param("chave", "RECEBIMENTO:" + baixaId)
+                .param("imp", impressao("RECEBIMENTO", baixaId.toString(), dinheiro.toPlainString()))
+                .param("op", operadorId).param("antes", antes).param("depois", antes.add(dinheiro)).update();
+    }
+
+    /**
+     * Lança a saída do dinheiro devolvido ao estornar um recebimento de título (turno já travado). Como a devolução,
+     * não deixa o saldo do turno ficar negativo. O movimento é único por estorno.
+     */
+    public void lancarEstornoRecebimento(UUID lojaId, UUID operadorId, UUID turnoId, UUID movimentoId, UUID baixaId,
+                                         int numeroTitulo, BigDecimal dinheiro) {
+        BigDecimal antes = saldo(turnoId);
+        if (antes.compareTo(dinheiro) < 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "SALDO_CAIXA_INSUFICIENTE", "O estorno em dinheiro de "
+                    + dinheiro.toPlainString() + " é maior que o saldo do turno (" + antes.toPlainString() + ").");
+        }
+        jdbc.sql("""
+                insert into caixa_movimento (id, loja_id, turno_id, tipo, status, valor, motivo, chave_operacao, impressao,
+                                             operador_id, saldo_antes, saldo_depois)
+                values (:id, :l, :t, 'ESTORNO_RECEB', 'CONFIRMADO', :v, :m, :chave, :imp, :op, :antes, :depois)
+                """)
+                .param("id", movimentoId).param("l", lojaId).param("t", turnoId).param("v", dinheiro)
+                .param("m", "Estorno de recebimento do título " + numeroTitulo).param("chave", "ESTORNO_RECEB:" + baixaId)
+                .param("imp", impressao("ESTORNO_RECEB", baixaId.toString(), dinheiro.toPlainString()))
+                .param("op", operadorId).param("antes", antes).param("depois", antes.subtract(dinheiro)).update();
+    }
+
     // ---------- autorização ----------
 
     /** Autoriza a sangria pendente: grava o autorizador e lança o impacto no saldo do turno. */
@@ -412,7 +454,7 @@ public class CaixaService {
     }
 
     private record Soma(BigDecimal fundo, BigDecimal vendas, BigDecimal suprimentos, BigDecimal sangrias,
-                        BigDecimal devolucoes, int pendentes) {
+                        BigDecimal devolucoes, BigDecimal recebimentos, int pendentes) {
     }
 
     private record Meios(BigDecimal debito, BigDecimal credito, BigDecimal pix) {
@@ -425,6 +467,8 @@ public class CaixaService {
                        coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'SUPRIMENTO'), 0) as suprimentos,
                        coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'SANGRIA'), 0) as sangrias,
                        coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'DEVOLUCAO'), 0) as devolucoes,
+                       coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'RECEBIMENTO'), 0)
+                         - coalesce(sum(valor) filter (where status = 'CONFIRMADO' and tipo = 'ESTORNO_RECEB'), 0) as recebimentos,
                        cast(count(*) filter (where status = 'PENDENTE') as integer) as pendentes
                 from caixa_movimento where turno_id = :t and loja_id = :l
                 """).param("t", turnoId).param("l", lojaId).query(Soma.class).single();
@@ -435,9 +479,10 @@ public class CaixaService {
                 from venda_pagamento p join venda v on v.id = p.venda_id and v.loja_id = p.loja_id
                 where v.turno_id = :t and v.loja_id = :l
                 """).param("t", turnoId).param("l", lojaId).query(Meios.class).single();
-        BigDecimal esperado = s.fundo().add(s.vendas()).add(s.suprimentos()).subtract(s.sangrias()).subtract(s.devolucoes());
+        BigDecimal esperado = s.fundo().add(s.vendas()).add(s.suprimentos()).subtract(s.sangrias()).subtract(s.devolucoes())
+                .add(s.recebimentos());
         return new Conciliacao(turnoId, status, s.fundo(), s.vendas(), s.suprimentos(), s.sangrias(), s.devolucoes(),
-                esperado, s.pendentes(), m.debito(), m.credito(), m.pix(), toleranciaFechamento);
+                s.recebimentos(), esperado, s.pendentes(), m.debito(), m.credito(), m.pix(), toleranciaFechamento);
     }
 
     /**
@@ -490,15 +535,15 @@ public class CaixaService {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
                 insert into fechamento_turno (id, loja_id, turno_id, chave_operacao, impressao, operador_id, fundo_inicial,
-                    total_vendas, total_suprimentos, total_sangrias, total_devolucoes, esperado, contado, diferenca,
-                    justificativa, total_cartao_debito, total_cartao_credito, total_pix)
-                values (:id, :l, :t, :chave, :imp, :op, :fundo, :vendas, :sup, :sang, :dev, :esp, :cont, :dif, :just,
+                    total_vendas, total_suprimentos, total_sangrias, total_devolucoes, total_recebimentos, esperado, contado,
+                    diferenca, justificativa, total_cartao_debito, total_cartao_credito, total_pix)
+                values (:id, :l, :t, :chave, :imp, :op, :fundo, :vendas, :sup, :sang, :dev, :rec, :esp, :cont, :dif, :just,
                         :deb, :cre, :pix)
                 """)
                 .param("id", id).param("l", lojaId).param("t", turnoId).param("chave", chaveNorm).param("imp", impressao)
                 .param("op", ator.usuarioId()).param("fundo", c.fundoInicial()).param("vendas", c.totalVendas())
                 .param("sup", c.totalSuprimentos()).param("sang", c.totalSangrias()).param("dev", c.totalDevolucoes())
-                .param("esp", c.esperado()).param("cont", contado).param("dif", diferenca).param("just", just)
+                .param("rec", c.totalRecebimentos()).param("esp", c.esperado()).param("cont", contado).param("dif", diferenca).param("just", just)
                 .param("deb", c.totalCartaoDebito()).param("cre", c.totalCartaoCredito()).param("pix", c.totalPix()).update();
         jdbc.sql("update turno_caixa set status = 'FECHADO', fechado_em = now() where id = :id and loja_id = :l")
                 .param("id", turnoId).param("l", lojaId).update();
@@ -510,7 +555,7 @@ public class CaixaService {
 
     private static final String SELECT_FECHAMENTO = """
             select id, turno_id, operador_id, fundo_inicial, total_vendas, total_suprimentos, total_sangrias,
-                   total_devolucoes, esperado, contado, diferenca, justificativa, total_cartao_debito,
+                   total_devolucoes, total_recebimentos, esperado, contado, diferenca, justificativa, total_cartao_debito,
                    total_cartao_credito, total_pix, fechado_em
             from fechamento_turno
             """;
@@ -572,7 +617,7 @@ public class CaixaService {
         }
         if (tipo != null && !TIPOS_MOVIMENTO.contains(tipo)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TIPO_INVALIDO",
-                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO, SANGRIA, VENDA ou DEVOLUCAO.");
+                    "O tipo deve ser FUNDO_INICIAL, SUPRIMENTO, SANGRIA, VENDA, DEVOLUCAO, RECEBIMENTO ou ESTORNO_RECEB.");
         }
         return jdbc.sql(SELECT_MOVIMENTO + """
                  where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
@@ -594,7 +639,7 @@ public class CaixaService {
 
     private BigDecimal saldo(UUID turnoId) {
         return jdbc.sql("""
-                select coalesce(sum(case when tipo in ('SANGRIA', 'DEVOLUCAO') then -valor else valor end), 0)
+                select coalesce(sum(case when tipo in ('SANGRIA', 'DEVOLUCAO', 'ESTORNO_RECEB') then -valor else valor end), 0)
                 from caixa_movimento where turno_id = :t and status = 'CONFIRMADO'
                 """).param("t", turnoId).query(BigDecimal.class).single();
     }
