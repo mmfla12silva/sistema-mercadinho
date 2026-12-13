@@ -47,6 +47,7 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .abas button[aria-pressed='true'] { background: var(--ativo); box-shadow: inset 0 -4px 0 var(--foco); font-weight: 600; }
 .instalar { margin: 0.25rem 0; }
 .pdv__rede { color: #8a4b00; }
+.pdv__promo { display: block; color: #1b5e20; font-weight: 600; }
 .contagem { display: grid; gap: 0.5rem; }
 .contagem__form { display: grid; gap: 0.5rem; max-width: 28rem; }
 .contagem__form label { display: grid; gap: 0.25rem; }

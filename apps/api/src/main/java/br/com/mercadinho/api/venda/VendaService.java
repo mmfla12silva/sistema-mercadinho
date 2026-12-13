@@ -5,6 +5,9 @@ import br.com.mercadinho.api.acesso.Permissao;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
+import br.com.mercadinho.api.catalogo.PromocaoMotor;
+import br.com.mercadinho.api.catalogo.PromocaoService;
+import br.com.mercadinho.api.catalogo.PromocaoService.AplicacaoRegistrada;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.cliente.ClienteService;
 import br.com.mercadinho.api.comum.NegocioException;
@@ -77,15 +80,34 @@ public class VendaService {
     public record Fiado(BigDecimal valor, Integer prazoDias) {
     }
 
-    public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
+    /**
+     * O campo desconto é o desconto manual do item (exige autorização). precoEsperado é o preço de tabela que o PDV
+     * exibiu; descontoPromocionalEsperado, o desconto de promoção que o PDV aplicou: se a API calcular outro valor, a
+     * venda é recusada (409 PROMOCAO_ALTERADA) em vez de cobrar diferente do que o cliente viu. Nulo não confere.
+     */
+    public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado,
+                            BigDecimal descontoPromocionalEsperado) {
+        public ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
+            this(produtoId, quantidade, desconto, precoEsperado, null);
+        }
     }
 
     public record PagamentoVenda(Meio meio, BigDecimal valor, String referenciaExterna) {
     }
 
+    /**
+     * precoUnitario é o preço de tabela da hora da venda; desconto é o desconto total da linha (promocional mais
+     * manual), descontoPromocional a parte vinda de promoções e promocoes as regras aplicadas, na ordem, como
+     * estavam na hora da venda.
+     */
     public record ItemRegistrado(UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
                                  BigDecimal quantidade, BigDecimal precoUnitario, BigDecimal desconto,
-                                 BigDecimal total) {
+                                 BigDecimal total, BigDecimal descontoPromocional, List<AplicacaoRegistrada> promocoes) {
+    }
+
+    private record ItemLinha(UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
+                             BigDecimal quantidade, BigDecimal precoUnitario, BigDecimal desconto, BigDecimal total,
+                             BigDecimal descontoPromocional) {
     }
 
     public record PagamentoRegistrado(UUID id, Meio meio, BigDecimal valor, String referenciaExterna) {
@@ -94,7 +116,8 @@ public class VendaService {
     public record Venda(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                         BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
                         OffsetDateTime criadoEm, String origem, OffsetDateTime realizadaEm,
-                        List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos, UUID clienteId, BigDecimal fiado) {
+                        List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos, UUID clienteId, BigDecimal fiado,
+                        BigDecimal descontoPromocional) {
     }
 
     /** `repetido` é verdadeiro quando a chave já tinha uma venda concluída (reenvio): nada novo foi gravado. */
@@ -104,7 +127,7 @@ public class VendaService {
     private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                               BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
                               OffsetDateTime criadoEm, String impressao, String origem, OffsetDateTime realizadaEm,
-                              UUID clienteId, BigDecimal fiado) {
+                              UUID clienteId, BigDecimal fiado, BigDecimal descontoPromocional) {
     }
 
     private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal precoAtual,
@@ -123,7 +146,7 @@ public class VendaService {
 
     private static final String SELECT_VENDA = """
             select id, numero, turno_id, operador_id, status, subtotal, desconto_total, desconto_aprovador_id, total, total_pago, troco,
-                   criado_em, impressao, origem, realizada_em, cliente_id,
+                   criado_em, impressao, origem, realizada_em, cliente_id, desconto_promocional,
                    coalesce((select sum(c.valor_bruto) from conta_receber c where c.venda_id = venda.id
                              and c.loja_id = venda.loja_id and c.origem = 'FIADO'), 0) as fiado
             from venda
@@ -138,11 +161,12 @@ public class VendaService {
     private final ContingenciaService contingencia;
     private final ClienteService clientes;
     private final ContaReceberService contas;
+    private final PromocaoService promocoes;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
                         ConfiguracaoService configuracao, LoteService lotes, ContingenciaService contingencia,
-                        ClienteService clientes, ContaReceberService contas,
+                        ClienteService clientes, ContaReceberService contas, PromocaoService promocoes,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
@@ -153,6 +177,7 @@ public class VendaService {
         this.contingencia = contingencia;
         this.clientes = clientes;
         this.contas = contas;
+        this.promocoes = promocoes;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -255,8 +280,14 @@ public class VendaService {
                     .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",
                             "Produto do item não encontrado nesta loja.")));
         }
+        // Promoções vigentes no instante da venda: agora, ou o horário em que a venda foi concluída sem rede.
+        OffsetDateTime instante = origemContingencia == null ? OffsetDateTime.now() : origemContingencia.realizadaEm();
+        Map<UUID, List<PromocaoMotor.Regra>> regras = promocoes.regrasVigentes(lojaId, produtos.keySet(), instante);
+        Map<UUID, List<PromocaoMotor.Aplicada>> aplicadasPorItem = new LinkedHashMap<>();
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal descontoTotal = BigDecimal.ZERO;
+        BigDecimal descontoManualTotal = BigDecimal.ZERO;
+        BigDecimal descontoPromocionalTotal = BigDecimal.ZERO;
         List<ItemRegistrado> linhas = new ArrayList<>();
         for (ItemVenda i : itens) {
             ProdutoLinha p = produtos.get(i.produtoId());
@@ -272,21 +303,36 @@ public class VendaService {
                 throw new NegocioException(HttpStatus.CONFLICT, "PRECO_ALTERADO", "O preço de " + p.sku() + " mudou para "
                         + p.precoAtual().toPlainString() + ". Atualize o carrinho e confirme de novo.");
             }
-            BigDecimal bruto = i.quantidade().multiply(p.precoAtual()).setScale(2, RoundingMode.HALF_UP);
-            if (i.desconto().compareTo(bruto) > 0) {
-                throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCONTO_INVALIDO",
-                        "O desconto de " + p.sku() + " não pode passar do valor do item (" + bruto.toPlainString() + ").");
+            PromocaoMotor.Resultado promo = PromocaoMotor.avaliar(p.precoAtual(), i.quantidade(),
+                    regras.getOrDefault(p.id(), List.of()), instante);
+            if (i.descontoPromocionalEsperado() != null && i.descontoPromocionalEsperado().compareTo(promo.desconto()) != 0) {
+                throw new NegocioException(HttpStatus.CONFLICT, "PROMOCAO_ALTERADA", "A promoção de " + p.sku()
+                        + " não é mais a que o PDV aplicou: o desconto promocional agora é " + promo.desconto().toPlainString()
+                        + ". Atualize as promoções e confirme de novo.");
             }
+            BigDecimal bruto = promo.bruto();
+            BigDecimal aposPromocao = bruto.subtract(promo.desconto());
+            if (i.desconto().compareTo(aposPromocao) > 0) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCONTO_INVALIDO",
+                        "O desconto de " + p.sku() + " não pode passar do valor do item após as promoções ("
+                                + aposPromocao.toPlainString() + ").");
+            }
+            BigDecimal descontoLinha = promo.desconto().add(i.desconto());
             subtotal = subtotal.add(bruto);
-            descontoTotal = descontoTotal.add(i.desconto());
-            linhas.add(new ItemRegistrado(UUID.randomUUID(), p.id(), p.sku(), p.descricao(), p.unidade(), i.quantidade(),
-                    p.precoAtual(), i.desconto(), bruto.subtract(i.desconto())));
+            descontoTotal = descontoTotal.add(descontoLinha);
+            descontoManualTotal = descontoManualTotal.add(i.desconto());
+            descontoPromocionalTotal = descontoPromocionalTotal.add(promo.desconto());
+            ItemRegistrado linha = new ItemRegistrado(UUID.randomUUID(), p.id(), p.sku(), p.descricao(), p.unidade(),
+                    i.quantidade(), p.precoAtual(), descontoLinha, bruto.subtract(descontoLinha), promo.desconto(), List.of());
+            aplicadasPorItem.put(linha.id(), promo.aplicadas());
+            linhas.add(linha);
         }
         BigDecimal total = subtotal.subtract(descontoTotal);
         if (total.signum() <= 0) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TOTAL_INVALIDO", "O total da venda deve ser maior que zero.");
         }
-        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao, lojaId, subtotal, descontoTotal) : null;
+        // Só o desconto manual precisa de aprovação: o promocional foi autorizado ao cadastrar a promoção.
+        UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao, lojaId, subtotal, descontoManualTotal) : null;
 
         // Pagamento: cartão e Pix já vêm confirmados e somam no máximo o total; o dinheiro completa o resto e gera troco.
         BigDecimal naoDinheiro = BigDecimal.ZERO;
@@ -322,15 +368,15 @@ public class VendaService {
         long numero = proximoNumero(lojaId);
         int criado = jdbc.sql("""
                 insert into venda (id, loja_id, numero, chave_operacao, impressao, turno_id, operador_id, subtotal,
-                                   desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id,
-                                   origem, realizada_em, politica_contingencia_versao, cliente_id)
-                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov,
+                                   desconto_total, desconto_promocional, total, total_pago, troco, caixa_movimento_id,
+                                   desconto_aprovador_id, origem, realizada_em, politica_contingencia_versao, cliente_id)
+                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :descPromo, :tot, :pago, :troco, :mov, :aprov,
                         :origem, :realizada, :versaoCont, :cliente)
                 on conflict (loja_id, chave_operacao) do nothing
                 """)
                 .param("id", vendaId).param("l", lojaId).param("n", numero).param("chave", chaveNorm).param("imp", impressao)
                 .param("t", turnoId).param("op", ator.usuarioId()).param("sub", subtotal).param("desc", descontoTotal)
-                .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
+                .param("descPromo", descontoPromocionalTotal).param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
                 .param("aprov", aprovadorId).param("origem", origemContingencia == null ? "ONLINE" : "CONTINGENCIA")
                 .param("realizada", origemContingencia == null ? null : origemContingencia.realizadaEm())
                 .param("versaoCont", versaoContingencia).param("cliente", clienteId).update();
@@ -341,13 +387,14 @@ public class VendaService {
         for (ItemRegistrado i : linhas) {
             jdbc.sql("""
                     insert into venda_item (id, loja_id, venda_id, produto_id, sku, descricao, unidade, quantidade,
-                                            preco_unitario, desconto, total)
-                    values (:id, :l, :v, :p, :sku, :desc, :un, :q, :preco, :dsc, :tot)
+                                            preco_unitario, desconto, desconto_promocional, total)
+                    values (:id, :l, :v, :p, :sku, :desc, :un, :q, :preco, :dsc, :dscPromo, :tot)
                     """)
                     .param("id", i.id()).param("l", lojaId).param("v", vendaId).param("p", i.produtoId())
                     .param("sku", i.sku()).param("desc", i.descricao()).param("un", i.unidade().name())
                     .param("q", i.quantidade()).param("preco", i.precoUnitario()).param("dsc", i.desconto())
-                    .param("tot", i.total()).update();
+                    .param("dscPromo", i.descontoPromocional()).param("tot", i.total()).update();
+            promocoes.gravarAplicacoes(lojaId, i.id(), aplicadasPorItem.get(i.id()));
         }
         baixarEstoque(ator, lojaId, produtos, linhas);
         if (movimentoId != null) {
@@ -372,7 +419,9 @@ public class VendaService {
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "VENDA_CONCLUIDA", "VENDA", vendaId.toString(),
                 "numero=" + numero + " turno=" + turnoId + " itens=" + linhas.size() + " total=" + total.toPlainString()
-                        + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString()
+                        + " desconto=" + descontoTotal.toPlainString()
+                        + (descontoPromocionalTotal.signum() > 0 ? " descontoPromocional=" + descontoPromocionalTotal.toPlainString() : "")
+                        + " troco=" + troco.toPlainString()
                         + (aprovadorId == null ? "" : " aprovador=" + aprovadorId)
                         + (clienteId == null ? "" : " cliente=" + clienteId)
                         + (fiado == null ? "" : " fiado=" + fiado.valor().toPlainString())
@@ -380,7 +429,7 @@ public class VendaService {
                                 + " realizadaEm=" + origemContingencia.realizadaEm()));
         if (aprovadorId != null) {
             auditoria.registrar(lojaId, aprovadorId, "DESCONTO_APROVADO", "VENDA", vendaId.toString(),
-                    "desconto=" + descontoTotal.toPlainString() + " operador=" + ator.usuarioId());
+                    "desconto=" + descontoManualTotal.toPlainString() + " operador=" + ator.usuarioId());
         }
         return new ResultadoVenda(obter(lojaId, vendaId), false);
     }
@@ -559,16 +608,22 @@ public class VendaService {
     }
 
     private Venda montar(UUID lojaId, VendaLinha l) {
-        List<ItemRegistrado> itens = jdbc.sql("""
-                select id, produto_id, sku, descricao, unidade, quantidade, preco_unitario, desconto, total
+        List<ItemLinha> linhasItens = jdbc.sql("""
+                select id, produto_id, sku, descricao, unidade, quantidade, preco_unitario, desconto, total,
+                       desconto_promocional
                 from venda_item where venda_id = :v and loja_id = :l order by sku, id
-                """).param("v", l.id()).param("l", lojaId).query(ItemRegistrado.class).list();
+                """).param("v", l.id()).param("l", lojaId).query(ItemLinha.class).list();
+        Map<UUID, List<AplicacaoRegistrada>> aplicacoes = promocoes.aplicacoesDosItens(lojaId,
+                linhasItens.stream().map(ItemLinha::id).toList());
+        List<ItemRegistrado> itens = linhasItens.stream().map(i -> new ItemRegistrado(i.id(), i.produtoId(), i.sku(),
+                i.descricao(), i.unidade(), i.quantidade(), i.precoUnitario(), i.desconto(), i.total(),
+                i.descontoPromocional(), aplicacoes.getOrDefault(i.id(), List.of()))).toList();
         List<PagamentoRegistrado> pagamentos = jdbc.sql("""
                 select id, meio, valor, referencia_externa from venda_pagamento
                 where venda_id = :v and loja_id = :l order by meio, id
                 """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
         return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
-                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos, l.clienteId(), l.fiado());
+                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos, l.clienteId(), l.fiado(), l.descontoPromocional());
     }
 
     // ---------- apoio ----------
@@ -591,7 +646,14 @@ public class VendaService {
         if (esperado != null && (esperado.signum() <= 0 || esperado.stripTrailingZeros().scale() > 2)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PRECO_INVALIDO", "O preço esperado deve ser maior que zero, com até 2 casas.");
         }
-        return new ItemVenda(i.produtoId(), q.setScale(3), d.setScale(2), esperado == null ? null : esperado.setScale(2));
+        BigDecimal promoEsperada = i.descontoPromocionalEsperado();
+        if (promoEsperada != null && (promoEsperada.signum() < 0 || promoEsperada.stripTrailingZeros().scale() > 2
+                || promoEsperada.compareTo(MAX_VALOR) > 0)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCONTO_INVALIDO",
+                    "O desconto promocional esperado não pode ser negativo e aceita no máximo 2 casas decimais.");
+        }
+        return new ItemVenda(i.produtoId(), q.setScale(3), d.setScale(2), esperado == null ? null : esperado.setScale(2),
+                promoEsperada == null ? null : promoEsperada.setScale(2));
     }
 
     private static Fiado normalizar(Fiado f) {
@@ -638,7 +700,8 @@ public class VendaService {
         List<String> linhas = new ArrayList<>();
         for (ItemVenda i : itens) {
             linhas.add("I|" + i.produtoId() + "|" + i.quantidade().toPlainString() + "|" + i.desconto().toPlainString()
-                    + "|" + (i.precoEsperado() == null ? "" : i.precoEsperado().toPlainString()));
+                    + "|" + (i.precoEsperado() == null ? "" : i.precoEsperado().toPlainString())
+                    + (i.descontoPromocionalEsperado() == null ? "" : "|promo=" + i.descontoPromocionalEsperado().toPlainString()));
         }
         for (PagamentoVenda p : pagamentos) {
             linhas.add("P|" + p.meio() + "|" + p.valor().toPlainString() + "|"

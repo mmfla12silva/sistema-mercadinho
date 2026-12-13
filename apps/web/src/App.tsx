@@ -3,6 +3,7 @@ import {
   clienteBalanca,
   clienteCatalogo,
   clienteClientes,
+  clientePromocoes,
   clienteVendas,
   consultarSaude,
   consultarSessao,
@@ -25,6 +26,7 @@ import { useConexao } from './offline/conexao';
 import { PainelContingencia } from './offline/PainelContingencia';
 import { esquecerTurno, guardarTurno, lerTurnoGuardado, motivoDaContingencia } from './offline/contingencia';
 import { useContingenciaCaixa, type ContingenciaCaixa } from './offline/contingenciaCaixa';
+import { carregarPromocoes, type PromocoesDoPdv } from './offline/promocoes';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
 import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
@@ -125,6 +127,26 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
     return { buscar: (q) => c.buscar(q, { limite: 10 }), fiado: (id) => c.fiado(id) };
   }, [sessao.loja.id, token]);
   const balanca = useMemo(() => clienteBalanca(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  // Promoções (CAT-03): vêm da API quando há rede e do aparelho quando não há. A API reconfere o desconto na venda.
+  const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
+  const recarregarPromocoes = useCallback(() => {
+    carregarPromocoes(promocoesApi, armazenamento, escopo).then(setPromocoesCarregadas, () => setPromocoesCarregadas(null));
+  }, [promocoesApi, escopo]);
+  useEffect(() => {
+    recarregarPromocoes();
+  }, [recarregarPromocoes, online]);
+  const promocoesPdv = useMemo(
+    () =>
+      promocoesCarregadas
+        ? {
+            lista: promocoesCarregadas.promocoes,
+            aoDesatualizar: recarregarPromocoes,
+            atualizadoEmLocal: promocoesCarregadas.origem === 'local' ? promocoesCarregadas.atualizadoEm : undefined,
+          }
+        : undefined,
+    [promocoesCarregadas, recarregarPromocoes],
+  );
   // No Desktop, imprimir e ler a balança passam pelo IPC; na Web não há periféricos.
   const periferico = window.mercadinho?.perifericos;
   const impressao = useMemo<ImpressaoPdv | undefined>(
@@ -259,6 +281,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
       online={online}
       rascunho={rascunho}
       catalogoLocalEm={catalogoLocalEm}
+      promocoes={promocoesPdv}
     />
   );
 }

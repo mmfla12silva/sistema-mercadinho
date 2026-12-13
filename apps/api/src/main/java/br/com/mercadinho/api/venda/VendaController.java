@@ -37,7 +37,8 @@ public class VendaController {
             @NotNull UUID produtoId,
             @NotNull BigDecimal quantidade,
             BigDecimal desconto,
-            BigDecimal precoEsperado) {
+            BigDecimal precoEsperado,
+            BigDecimal descontoPromocionalEsperado) {
     }
 
     public record PagamentoRequisicao(
@@ -99,12 +100,17 @@ public class VendaController {
             + "na mesma transação (exige clienteId: 400 CLIENTE_OBRIGATORIO); cartão, Pix e dinheiro cobrem o restante, e "
             + "pagamentos pode ser vazio quando o fiado cobre tudo. Contingência não aceita cliente nem fiado "
             + "(409 CONTINGENCIA_CLIENTE_NAO_PERMITIDO). "
-            + "409: ESTOQUE_INSUFICIENTE (só com saldo negativo desligado), PRECO_ALTERADO, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
+            + "Promoções (CAT-03): a API aplica as promoções vigentes de cada produto (no instante da venda, ou em "
+            + "contingencia.realizadaEm), grava no item o desconto promocional e as regras aplicadas e devolve ambos; "
+            + "desconto passa a ser só o desconto manual e exige aprovação como antes. descontoPromocionalEsperado "
+            + "é o desconto de promoção que o PDV exibiu: se diferir do calculado, 409 PROMOCAO_ALTERADA. "
+            + "409: ESTOQUE_INSUFICIENTE (só com saldo negativo desligado), PRECO_ALTERADO, PROMOCAO_ALTERADA, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
             + "CHAVE_OPERACAO_REUTILIZADA")
     public ResponseEntity<Venda> finalizar(@PathVariable UUID lojaId, @Valid @RequestBody VendaRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.PDV_OPERAR);
         var itens = r.itens().stream()
-                .map(i -> new ItemVenda(i.produtoId(), i.quantidade(), i.desconto(), i.precoEsperado())).toList();
+                .map(i -> new ItemVenda(i.produtoId(), i.quantidade(), i.desconto(), i.precoEsperado(),
+                        i.descontoPromocionalEsperado())).toList();
         var pagamentos = (r.pagamentos() == null ? List.<PagamentoRequisicao>of() : r.pagamentos()).stream()
                 .map(p -> new PagamentoVenda(p.meio(), p.valor(), p.referenciaExterna())).toList();
         var aprovacao = r.aprovacaoDesconto() == null ? null
