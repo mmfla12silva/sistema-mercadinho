@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -59,6 +59,40 @@ describe('acesso', () => {
   it('temPermissao reflete as permissões da sessão', () => {
     expect(temPermissao(sessao as never, 'PDV_OPERAR')).toBe(true);
     expect(temPermissao(sessao as never, 'AJUSTE_APROVAR')).toBe(false);
+  });
+});
+
+describe('clienteBalanca e embalagens (CAT-02)', () => {
+  it('interpreta a etiqueta com POST e devolve quantidade e total', async () => {
+    const chamadas: { url: string; init?: RequestInit }[] = [];
+    const leitura = { quantidade: 0.35, total: 14, saldoSuficiente: true };
+    const f = (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(leitura));
+    }) as unknown as typeof fetch;
+    const r = await clienteBalanca('l 1', 'tok', 'http://api', f).interpretarEtiqueta('2000123003506');
+    expect(r.total).toBe(14);
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/l%201/balanca/etiquetas/interpretar');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toEqual({ codigo: '2000123003506' });
+  });
+
+  it('etiqueta não reconhecida rejeita com ErroApi 404 para o PDV tentar como código comum', async () => {
+    const f = (async () =>
+      new Response(JSON.stringify({ codigo: 'ETIQUETA_NAO_RECONHECIDA', mensagem: 'x' }), { status: 404 })) as unknown as typeof fetch;
+    await expect(clienteBalanca('l', 't', '', f).interpretarEtiqueta('7891000100103')).rejects.toBeInstanceOf(ErroApi);
+  });
+
+  it('cadastra embalagem com POST em produtos/{id}/embalagens', async () => {
+    let url = '';
+    let corpo = '';
+    const f = (async (u: string, init?: RequestInit) => {
+      url = u;
+      corpo = String(init?.body);
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    await clienteCatalogo('l', 't', '', f).adicionarEmbalagem('p', { nome: 'Caixa com 12', tipo: 'CX', fator: 12 });
+    expect(url).toBe('/api/v1/lojas/l/produtos/p/embalagens');
+    expect(JSON.parse(corpo)).toEqual({ nome: 'Caixa com 12', tipo: 'CX', fator: 12 });
   });
 });
 
@@ -546,5 +580,80 @@ describe('clienteCompras', () => {
     ).rejects.toMatchObject({ codigo: 'JUSTIFICATIVA_OBRIGATORIA' });
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/compras/pedidos/p%201/recebimentos');
     expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('e-1');
+  });
+});
+
+describe('clienteFinanceiro', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobre obrigações, baixas, estorno e fluxo com ids codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteFinanceiro('l', 'tok', '', f({ id: 'x' }));
+    await c.contas({ situacao: 'PARCIAL', origem: 'COMPRA', vencimentoDe: '2026-01-01', limite: 10 });
+    await c.conta('c/1');
+    await c.gerarDeCompra({ pedidoId: 'p', chaveOperacao: 'k1', parcelas: [{ vencimento: '2026-02-01', valor: 10 }] });
+    await c.gerarDespesa({ chaveOperacao: 'k2', descricao: 'Aluguel', parcelas: [{ vencimento: '2026-02-01', valor: 10 }] });
+    await c.pagar('c/1', 'p 1', { chaveOperacao: 'k3', valor: 5, meio: 'PIX' });
+    await c.estornar('c/1', 'b/1', { chaveOperacao: 'k4', motivo: 'duplicado' });
+    await c.fluxoCaixa({ de: '2026-01-01', ate: '2026-01-31' });
+    await c.fluxoCaixa();
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/financeiro/contas-pagar?situacao=PARCIAL&origem=COMPRA&vencimentoDe=2026-01-01&limite=10',
+      'GET /api/v1/lojas/l/financeiro/contas-pagar/c%2F1',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/compras',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/despesas',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/c%2F1/parcelas/p%201/baixas',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/c%2F1/baixas/b%2F1/estornos',
+      'GET /api/v1/lojas/l/financeiro/fluxo-caixa?de=2026-01-01&ate=2026-01-31',
+      'GET /api/v1/lojas/l/financeiro/fluxo-caixa',
+    ]);
+    expect(JSON.parse(String(chamadas[4]?.init?.body))).toEqual({ chaveOperacao: 'k3', valor: 5, meio: 'PIX' });
+  });
+
+  it('propaga o erro de valor acima do saldo', async () => {
+    const c = clienteFinanceiro('l', 'tok', '', f({ codigo: 'VALOR_ACIMA_DO_SALDO', mensagem: 'Acima do saldo' }, 422));
+    await expect(c.pagar('c', 'p', { chaveOperacao: 'k', valor: 999, meio: 'PIX' })).rejects.toMatchObject({
+      codigo: 'VALOR_ACIMA_DO_SALDO',
+      status: 422,
+    });
+  });
+});
+
+describe('clienteConciliacao', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('importa, consulta, reprocessa e resolve pelas rotas da loja, com o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteConciliacao('loja 1', 'tok', 'http://api', f({ repetido: true }));
+    expect((await c.importar('Adq X', 'tipo;meio', 'extrato.csv')).repetido).toBe(true);
+    await c.transacoes({ status: 'PENDENTE', meio: 'PIX', de: '2026-12-01' });
+    await c.resumo('2026-12-01', '2026-12-31');
+    await c.reprocessar();
+    await c.resolver('t 1', 'ACEITAR_DIVERGENCIA', 'Gorjeta');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      'http://api/api/v1/lojas/loja%201/conciliacao/arquivos',
+      'http://api/api/v1/lojas/loja%201/conciliacao/transacoes?de=2026-12-01&status=PENDENTE&meio=PIX',
+      'http://api/api/v1/lojas/loja%201/conciliacao/resumo?de=2026-12-01&ate=2026-12-31',
+      'http://api/api/v1/lojas/loja%201/conciliacao/reprocessamento',
+      'http://api/api/v1/lojas/loja%201/conciliacao/transacoes/t%201/resolucao',
+    ]);
+    expect(chamadas[0]?.init?.body).toBe(JSON.stringify({ adquirente: 'Adq X', csv: 'tipo;meio', nomeArquivo: 'extrato.csv' }));
+    expect(chamadas[4]?.init?.body).toBe(JSON.stringify({ acao: 'ACEITAR_DIVERGENCIA', motivo: 'Gorjeta' }));
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('expõe o código de erro da API', async () => {
+    const c = clienteConciliacao('l', 'tok', '', f({ codigo: 'ARQUIVO_INVALIDO', mensagem: 'linha 2' }, 400));
+    await expect(c.importar('Adq X', 'x')).rejects.toMatchObject({ codigo: 'ARQUIVO_INVALIDO' });
   });
 });
