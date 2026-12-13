@@ -16,7 +16,9 @@ public enum Permissao {
     CAIXA_AUTORIZAR("Autorizar sangrias acima do limite do caixa"),
     RELATORIO_CONSULTAR("Consultar relatórios da loja"),
     LOJA_CONFIGURAR("Configurar loja, terminais, meios de pagamento e alçadas"),
-    ALCADA_SUPERIOR("Aprovar estornos e ajustes acima da alçada configurada da loja");
+    ALCADA_SUPERIOR("Aprovar estornos e ajustes acima da alçada configurada da loja"),
+    COMPRA_GERENCIAR("Gerenciar fornecedores e pedidos de compra"),
+    COMPRA_APROVAR("Aprovar pedidos de compra");
 
     private final String descricao;
 
