@@ -57,9 +57,10 @@ export default function App() {
         setAviso('Sua sessão expirou ou foi revogada. Entre novamente; as pendências deste aparelho foram mantidas.');
         setSessao(null);
       }}
-      aoSair={() => {
-        void encerrarSessao(sessao, API_URL, armazenamentoSeguro);
-        setAviso(undefined);
+      aoSair={(trocarLoja) => {
+        // O logout apaga o token e o catálogo deste usuário; só a fila com pendências fica, isolada por loja e usuário.
+        void encerrarSessao(sessao, API_URL, armazenamentoSeguro, fetch, armazenamentoLocal);
+        setAviso(trocarLoja ? 'Informe a loja para a nova sessão.' : undefined);
         setSessao(null);
       }}
     />

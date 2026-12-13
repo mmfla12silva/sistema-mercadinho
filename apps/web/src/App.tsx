@@ -6,8 +6,8 @@ import {
   clientePromocoes,
   clienteVendas,
   consultarSaude,
+  classificarFalhaDeAcesso,
   consultarSessao,
-  entrar,
   ErroApi,
   sair,
   temPermissao,
@@ -17,9 +17,10 @@ import {
   type TurnoCaixa,
   type VendaRegistrada,
 } from '@mercadinho/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Entrada } from './acesso/Entrada';
+import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Contagem } from './estoque/Contagem';
-import { Marca } from './layout/Marca';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
@@ -54,57 +55,6 @@ export function buscarSaude(): Promise<SaudeResposta> {
   return window.mercadinho ? window.mercadinho.consultarSaude() : consultarSaude(API_URL);
 }
 
-/**
- * Entrada provisória até AUTH-02 (#44) trazer login e sessão completos nos canais: pede e-mail e senha
- * e entrega a sessão ao PDV. O token fica em memória; no Desktop, também cifrado pelo sistema (ver App).
- */
-function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginResposta) => void; aviso: string | null }) {
-  const [erro, setErro] = useState<string | null>(null);
-  const [enviando, setEnviando] = useState(false);
-
-  async function enviar(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const dados = new FormData(e.currentTarget);
-    setEnviando(true);
-    setErro(null);
-    try {
-      aoEntrar(await entrar({ email: String(dados.get('email')), senha: String(dados.get('senha')) }, API_URL));
-    } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Falha desconhecida');
-    } finally {
-      setEnviando(false);
-    }
-  }
-
-  return (
-    <form onSubmit={enviar} className="entrada">
-      <Marca variante="completa" />
-      <h2>Entrar</h2>
-      {aviso && (
-        <p role="status" className="estado estado--alerta">
-          {aviso}
-        </p>
-      )}
-      <label>
-        E-mail
-        <input name="email" type="email" autoComplete="username" required />
-      </label>
-      <label>
-        Senha
-        <input name="senha" type="password" autoComplete="current-password" required />
-      </label>
-      <button type="submit" className="botao-primario" disabled={enviando}>
-        Entrar
-      </button>
-      {erro && (
-        <p role="alert" className="estado estado--erro">
-          ✖ {erro}
-        </p>
-      )}
-    </form>
-  );
-}
-
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMudarTurno }: {
@@ -121,6 +71,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   const [turno, setTurno] = useState<TurnoCaixa | null | undefined>(undefined);
   const [inicial, setInicial] = useState<Carrinho | null | undefined>(undefined);
   const [fechando, setFechando] = useState(false);
+  const [acessoNegado, setAcessoNegado] = useState<string | null>(null);
   useEffect(() => {
     if (turno !== undefined) aoMudarTurno?.(turno);
   }, [turno, aoMudarTurno]);
@@ -200,6 +151,9 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
       })
       .catch(async (e) => {
         if (!ativo) return;
+        // 401 (sessão revogada) é tratado de forma central; 403 mantém a sessão e mostra acesso negado.
+        const falha = classificarFalhaDeAcesso(e);
+        setAcessoNegado(falha.tipo === 'sem-acesso' ? falha.mensagem : null);
         const semResposta = !(e instanceof ErroApi) || e.status >= 500;
         setTurno(semResposta ? ((await lerTurnoGuardado(armazenamento, escopo).catch(() => null)) ?? null) : null);
       });
@@ -276,7 +230,13 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
     );
   }
   return (
-    <Pdv
+    <>
+      {acessoNegado && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {acessoNegado}
+        </p>
+      )}
+      <Pdv
       vendas={turno ? vendas : undefined}
       clientes={turno ? clientes : undefined}
       impressao={impressao}
@@ -293,23 +253,28 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
       rascunho={rascunho}
       catalogoLocalEm={catalogoLocalEm}
       promocoes={promocoesPdv}
-    />
+      />
+    </>
   );
 }
 
 type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
-type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
+type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
 const AVISO: Record<MotivoEncerramento, string> = {
   sair: 'Sessão encerrada.',
   trocar: 'Informe o próximo operador.',
+  loja: 'Informe a loja para a nova sessão.',
   expirada: 'Sua sessão expirou ou foi revogada. Entre novamente.',
 };
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema }: {
+function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema }: {
   login: LoginResposta;
+  /** Aba em que o mesmo operador estava quando a sessão expirou; vale só se o perfil ainda a permite. */
+  abaInicial?: Aba;
+  aoMudarAba: (aba: Aba) => void;
   online: boolean;
   /** Faixa de rede, convite de instalação e saúde da API: ficam no conteúdo, sob o cabeçalho fixo. */
   avisosGerais: ReactNode;
@@ -337,7 +302,13 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
-  const [aba, setAba] = useState<Aba>(podePdv ? 'pdv' : 'contagem');
+  const permitida = (a: Aba | undefined): a is Aba =>
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : 'contagem');
+  const setAba = (a: Aba) => {
+    setAbaEstado(a);
+    aoMudarAba(a);
+  };
   const pendenciasContingencia = conting ? conting.resumo.pendentes + conting.resumo.comProblema : 0;
   const pendenciasContagem = sync ? sync.pendentes + sync.comProblema : 0;
   const itensMenu: ItemMenu[] = [
@@ -362,6 +333,7 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
       aoSelecionar={(id) => setAba(id as Aba)}
       status={{ online, pendencias: (conting?.resumo.pendentes ?? 0) + (sync?.pendentes ?? 0), comProblema: (conting?.resumo.comProblema ?? 0) + (sync?.comProblema ?? 0), semRevalidar }}
       aoTrocar={() => aoEncerrar('trocar')}
+      aoTrocarLoja={() => aoEncerrar('loja')}
       aoSair={() => aoEncerrar('sair')}
     >
       <main>
@@ -446,6 +418,9 @@ export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [login, setLogin] = useState<LoginResposta | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  // Contexto da tela: só sobrevive à expiração da sessão e só para o mesmo operador e a mesma loja.
+  const abaAtual = useRef<Aba>('pdv');
+  const [retorno, setRetorno] = useState<{ usuarioId: string; lojaId: string; aba: Aba } | null>(null);
   /** Verdadeiro enquanto a sessão em uso veio do instantâneo guardado e a API ainda não a confirmou. */
   const [semRevalidar, setSemRevalidar] = useState(false);
   // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
@@ -500,6 +475,7 @@ export function App() {
     setAviso(null);
     setSemRevalidar(false);
     setLogin(novo);
+    setRetorno((r) => (r && r.usuarioId === novo.sessao.usuario.id && r.lojaId === novo.sessao.loja.id ? r : null));
     // Aparelho compartilhado: o que ficou de outro usuário ou loja sai daqui (as pendências dele continuam só dele).
     void limparEscoposAlheios(armazenamento, { lojaId: novo.sessao.loja.id, usuarioId: novo.sessao.usuario.id }).catch(() => undefined);
     void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
@@ -523,6 +499,7 @@ export function App() {
     async (motivo: MotivoEncerramento) => {
       const anterior = login;
       setLogin(null);
+      setRetorno(anterior && motivo === 'expirada' ? { usuarioId: anterior.sessao.usuario.id, lojaId: anterior.sessao.loja.id, aba: abaAtual.current } : null);
       setAviso(AVISO[motivo]);
       await window.mercadinho?.sessao.limpar().catch(() => undefined);
       // O aparelho esquece o que é do usuário que saiu; só ficam as pendências de envio, isoladas por loja e usuário.
@@ -542,6 +519,9 @@ export function App() {
     },
     [login],
   );
+
+  const encerrarEmSegundoPlano = useCallback((m: MotivoEncerramento) => void encerrar(m), [encerrar]);
+  useSessaoInvalida(login?.token ?? null, () => encerrarEmSegundoPlano('expirada'));
 
   async function entrarComOutraConta() {
     await window.mercadinho?.sessao.limpar().catch(() => undefined);
@@ -591,7 +571,9 @@ export function App() {
         semRevalidar={semRevalidar}
         aoFalharRede={informarFalhaDeRede}
         aoRevalidar={revalidada}
-        aoEncerrar={(m) => void encerrar(m)}
+        abaInicial={retorno?.aba}
+        aoMudarAba={(a) => (abaAtual.current = a)}
+        aoEncerrar={encerrarEmSegundoPlano}
         avisosGerais={avisosGerais}
         tema={tema}
       />
@@ -615,7 +597,7 @@ export function App() {
           </button>
         </section>
       ) : (
-        <EntradaProvisoria aoEntrar={entrou} aviso={aviso} />
+        <Entrada apiUrl={API_URL} online={online} aviso={aviso} aoEntrar={entrou} />
       )}
     </main>
   );

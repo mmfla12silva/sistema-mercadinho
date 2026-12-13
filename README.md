@@ -53,7 +53,19 @@ $r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -Con
 Invoke-RestMethod http://localhost:8080/api/v1/lojas/$($r.sessao.loja.id)/perfis -Headers @{ Authorization = "Bearer $($r.token)" }
 ```
 
-As telas de login dos clientes ficam para uma próxima entrega; `packages/contracts` já traz `entrar`, `consultarSessao`, `sair` e `temPermissao`.
+### Login e sessão nos quatro canais (AUTH-02)
+
+Web, PWA, Desktop e Mobile usam o mesmo fluxo sobre `entrar`, `consultarSessao`, `sair` e `temPermissao` de `packages/contracts`; `classificarFalhaDeAcesso` traduz cada falha em um estado de tela único.
+
+- **Entrada (`apps/web/src/acesso/Entrada.tsx` e `apps/mobile/src/telas/Login.tsx`):** mostra carregando, credenciais inválidas (a senha é limpa; o e-mail permanece), API indisponível (com "Tentar novamente", sem perder o digitado) e sem rede (o login nem é tentado). O primeiro login exige a API.
+- **Loja:** quando o usuário (com a senha já verificada) tem mais de uma loja, a API responde `400 LOJA_OBRIGATORIA` com `lojas: [{id, nome}]` só das lojas dele; a tela mostra a escolha pelo nome e repete o login com a loja escolhida, sem redigitar. Senha errada nunca revela lojas. **Trocar de loja** encerra a sessão e volta à entrada; no novo login a API oferece a escolha.
+- **Contexto da tela:** se a sessão expira, o mesmo operador na mesma loja volta à aba em que estava ao entrar de novo (se o perfil ainda a permitir). Sair, trocar de operador e trocar de loja não guardam contexto. O Web não tem roteador: a área privada só é renderizada com sessão, e cada chamada protegida é revalidada pela API.
+- **Sessão expirada ou revogada (401):** em qualquer chamada protegida a tela volta à entrada com o aviso. **Acesso negado (403)** mantém a sessão e mostra a mensagem. Menus refletem as permissões; a API continua validando cada operação.
+- **Logout e troca de operador:** apagam o token (cofre cifrado do Desktop e SecureStore do Mobile; memória na Web/PWA), revogam no servidor quando há rede e removem catálogo, rascunhos e turno guardado do usuário. Só a fila com pendências permanece, isolada por loja e usuário. O login de outro usuário limpa o que sobrou de terceiros.
+- **Sem rede com sessão já verificada (Desktop e Mobile):** reabre com a última sessão confirmada pela API, avisa e só envia pendências depois de revalidar ao reconectar.
+- **Logs:** senhas e tokens não são escritos em logs nem exibidos em erros.
+
+**Como demonstrar localmente:** suba o ambiente (acima), rode `npm run dev -w @mercadinho/web` e entre com o administrador do `.env`; teste senha errada, pare a API (`docker compose stop api`) para ver "API indisponível" e suba de novo para repetir sem redigitar, use **Sair** e **Trocar de loja**, e revogue a sessão (`POST /api/v1/auth/logout` com o token) para ver o retorno à entrada. No Desktop, `npm run start -w @mercadinho/desktop`; no Mobile, `npx expo start` em `apps/mobile` com `EXPO_PUBLIC_API_URL`.
 
 ### Catálogo de produtos (CAT-01)
 

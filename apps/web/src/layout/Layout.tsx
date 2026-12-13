@@ -76,7 +76,7 @@ export function resumoStatus(s: StatusRodape): { conexao: string; sincronizacao:
  * Um único `<nav>` serve às duas formas, para o teclado e os leitores de tela não encontrarem menu duplicado.
  * `data-canal="desktop"` troca o cabeçalho pelo do operador, terminal e turno.
  */
-export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, ativo, aoSelecionar, status, aoTrocar, aoSair, children }: {
+export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, ativo, aoSelecionar, status, aoTrocar, aoTrocarLoja, aoSair, children }: {
   canal: 'web' | 'desktop';
   loja: string;
   operador: string;
@@ -89,6 +89,8 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
   aoSelecionar: (id: string) => void;
   status: StatusRodape;
   aoTrocar: () => void;
+  /** Encerra a sessão e volta à entrada para escolher outra loja. */
+  aoTrocarLoja?: () => void;
   aoSair: () => void;
   children: ReactNode;
 }) {
@@ -131,6 +133,11 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
           <button type="button" onClick={aoTrocar}>
             Trocar operador
           </button>
+          {aoTrocarLoja && (
+            <button type="button" onClick={aoTrocarLoja}>
+              Trocar de loja
+            </button>
+          )}
           <button type="button" onClick={aoSair}>
             Sair
           </button>
