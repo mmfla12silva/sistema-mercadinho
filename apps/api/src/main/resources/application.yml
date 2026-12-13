@@ -58,3 +58,13 @@ mercadinho:
   relatorio:
     # Fuso da loja: define onde começa e termina cada dia dos relatórios (datas inclusivas).
     fuso: ${RELATORIO_FUSO:America/Sao_Paulo}
+  privacidade:
+    # Valores provisórios: a loja precisa validar prazos com o contador e o jurídico antes da produção (ver docs/privacidade.md).
+    # Prazo para responder a uma solicitação de titular (dias corridos).
+    prazo-solicitacao-dias: ${PRIVACIDADE_PRAZO_SOLICITACAO_DIAS:15}
+    # Sessões vencidas ou revogadas são apagadas depois deste número de dias.
+    sessao-retencao-dias: ${PRIVACIDADE_SESSAO_RETENCAO_DIAS:30}
+    # Cliente sem venda nem alteração por este número de meses, sem fiado em aberto, é elegível à anonimização.
+    cliente-sem-movimento-meses: ${PRIVACIDADE_CLIENTE_SEM_MOVIMENTO_MESES:60}
+    descarte-agendado: ${PRIVACIDADE_DESCARTE_AGENDADO:true}
+    descarte-cron: ${PRIVACIDADE_DESCARTE_CRON:0 30 3 * * *}

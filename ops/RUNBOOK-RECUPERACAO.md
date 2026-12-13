@@ -67,4 +67,4 @@ Use `-UsarUltimoBackup` para restaurar um backup já existente (mede o RPO real,
 
 - Executar o ensaio **em homologação** e registrar a linha com `-Ambiente 'homologação'` (o registro atual é local).
 - Definir com a operação as metas finais de RPO e RTO, o destino real da cópia isolada e o canal do alerta.
-- Revisar a retenção contra a política da loja e a LGPD (backups contêm dados pessoais de clientes e fiado).
+- Revisar a retenção contra a política da loja e a LGPD (backups contêm dados pessoais de clientes e fiado). Depois de **restaurar**, reaplique as anonimizações feitas após o corte do backup (a tabela `solicitacao_titular` volta junto e não as contém): ver [docs/privacidade-seguranca.md](../docs/privacidade-seguranca.md), seção 2.

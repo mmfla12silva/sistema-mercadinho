@@ -339,13 +339,24 @@ Migra, na virada, o fiado antigo (caderneta), as contas a pagar em aberto e os c
 - **Backup e restauração:** backups criptografados do PostgreSQL com cópia isolada, retenção e alertas (perfil `ops` do Compose). O procedimento, as metas de RPO e RTO e os ensaios registrados estão em [ops/RUNBOOK-RECUPERACAO.md](ops/RUNBOOK-RECUPERACAO.md) e [ops/registro-restauracoes.md](ops/registro-restauracoes.md). Para ensaiar: `./ops/ensaio-restauracao.ps1` (precisa de `BACKUP_PASSPHRASE` no `.env`).
 - **Pendente:** ensaio em homologação (o registro atual é local), definição final das metas de RPO e RTO com a operação e destino real da cópia isolada.
 
+### Privacidade e segurança operacional (SEC-01)
+
+Política, retenção e procedimentos em [docs/privacidade-seguranca.md](docs/privacidade-seguranca.md); migração `V25`. Permissão nova `PRIVACIDADE_GERENCIAR` (só o Administrador por padrão). Rotas em `/api/v1/lojas/{lojaId}/privacidade`:
+
+- **Solicitações do titular:** `POST/GET /solicitacoes` (acesso, correção, anonimização; prazo de resposta, 15 dias provisórios) e `POST /solicitacoes/{id}/resolver` com justificativa. Atender uma anonimização remove nome, documento, telefone e e-mail do cliente e o inativa; vendas e títulos continuam ligados ao registro, que não identifica mais ninguém. Com fiado em aberto responde `409 CLIENTE_COM_FIADO_ABERTO`. `GET /clientes/{id}/dados-titular` exporta o que a loja guarda sobre o titular (sem cache, auditado).
+- **Retenção e descarte:** `POST /descarte` simula por padrão; `simular=false` apaga sessões vencidas e `anonimizarClientes=true` anonimiza clientes sem movimento (`PRIVACIDADE_*` no `application.yml`, valores provisórios). Um descarte agendado diário apaga só sessões.
+- **Logs e suporte:** a rota no log de acesso mascara CPF/CNPJ; a auditoria não repete mais o nome do cliente; `GET /suporte` é o diagnóstico para chamados, só com contagens.
+- **Aparelhos compartilhados:** Web/PWA e Mobile apagam catálogo, promoções, turno e rascunhos do usuário ao sair e os de outros usuários ao entrar; só ficam as filas com pendências de envio, isoladas por loja e usuário.
+- **Isolamento:** `IsolamentoPorLojaIntegracaoTest` varre todas as rotas por loja (401 sem sessão; nada de sucesso com a sessão de outra loja).
+- **Demonstração:** `.\ops\ensaio-privacidade.ps1` (registro em [ops/registro-privacidade.md](ops/registro-privacidade.md)). O ensaio em homologação, a validação jurídica dos prazos e as telas de atendimento ficam **pendentes**.
+
 ### Homologação e piloto assistido (QA-01)
 
 [docs/homologacao-piloto.md](docs/homologacao-piloto.md) traz a matriz de fluxos críticos, o roteiro nos equipamentos, o registro de aceite por área, as pendências impeditivas e os passos de entrada e retorno de operação. Com a API no ar, `.\ops\smoke-piloto.ps1` percorre pela API permissões, isolamento por loja, recebimento, venda, caixa, reenvio idempotente, revogação e auditoria com dados sintéticos (só em ambiente local ou de homologação). Aceite, equipamentos reais e decisões da loja ficam **pendentes** até os responsáveis registrarem.
 
 ### Aceite de cenários críticos e entrada em produção (QA-02)
 
-[docs/aceite-producao.md](docs/aceite-producao.md) consolida o aceite sobre o QA-01: o estado das dependências, o cenário automatizado do pedido de compra ao fechamento (`PilotoPontaAPontaIntegracaoTest`, com recebimento parcial, contas a pagar, vendas e reenvios simultâneos, devolução, fechamento e acesso), os cenários que a loja executa, o aceite financeiro, o roteiro do fiado e a autorização de entrada. Cartão parcelado e fiado (#33) têm a API entregue e clientes e venda a prazo no PDV (#34) estão entregues, com homologação na loja pendente; fechamento financeiro (#35) e privacidade (#38) **ainda não foram entregues** e bloqueiam a entrada; a migração de saldos (#39) tem a API entregue (MIG-02, abaixo), com o ensaio nos dados reais da loja pendente; nenhum aceite está registrado.
+[docs/aceite-producao.md](docs/aceite-producao.md) consolida o aceite sobre o QA-01: o estado das dependências, o cenário automatizado do pedido de compra ao fechamento (`PilotoPontaAPontaIntegracaoTest`, com recebimento parcial, contas a pagar, vendas e reenvios simultâneos, devolução, fechamento e acesso), os cenários que a loja executa, o aceite financeiro, o roteiro do fiado e a autorização de entrada. Cartão parcelado e fiado (#33) têm a API entregue e clientes e venda a prazo no PDV (#34) estão entregues, com homologação na loja pendente; fechamento financeiro (#35) **ainda não foi entregue** e bloqueia a entrada; a migração de saldos (#39) tem a API entregue (MIG-02, abaixo), com o ensaio nos dados reais da loja pendente; privacidade (#38) tem a API, os clientes e o ensaio entregues, com demonstração em homologação e validação dos prazos pendentes; nenhum aceite está registrado.
 
 ### Implantação, atualização e retorno de versão (OPS-02)
 
@@ -423,7 +434,7 @@ Cadastro em `/api/v1/lojas/{lojaId}/clientes`, sempre da loja da sessão; migra�
 - **PDV Web e Desktop:** no pagamento (F2) há a busca do cliente (nome, CPF/CNPJ ou telefone) com o saldo de fiado, e a opção **5 · Fiado**, liberada só com a rede, cliente escolhido e sem saldo em aberto; o prazo (15 ou 30) é escolhido ali e o comprovante mostra a parte a prazo e o cliente. `packages/contracts` traz `clienteClientes` e os campos `clienteId` e `fiado` da venda.
 - **Devolução de venda com fiado:** devolução e cancelamento são recusados (`409 DEVOLUCAO_VENDA_FIADO_NAO_SUPORTADA`) até a loja aprovar o abatimento do saldo e o tratamento do excedente (#12, #33); assim nada é restituído em dinheiro pelo que o cliente ainda não pagou.
 - **Decisão pendente da loja (identificação):** quando a identificação é obrigatória fora do fiado, se a venda avulsa é permitida e como impedir que ela contorne o bloqueio. **Hoje a venda sem cliente continua permitida e não é bloqueada**: o bloqueio só alcança o cliente identificado. Registrar e homologar a regra aprovada no PDV online e offline (#30) antes da produção.
-- **Fora desta entrega:** telas de cadastro e de histórico (a API e o contrato estão prontos; o PDV só busca e identifica), importação de clientes (os saldos antigos entram por MIG-02, pelo CPF ou CNPJ já cadastrado), Mobile, consentimento e retenção de dados pessoais (#38).
+- **Fora desta entrega:** telas de cadastro e de histórico (a API e o contrato estão prontos; o PDV só busca e identifica), importação de clientes (os saldos antigos entram por MIG-02, pelo CPF ou CNPJ já cadastrado), Mobile e as telas de atendimento de solicitações de titulares (retenção e anonimização: SEC-01).
 
 ### Clientes
 

@@ -1,6 +1,7 @@
 import { ErroApi, consultarSessao, entrar, sair, type LoginRequisicao, type SessaoResposta } from '@mercadinho/contracts';
 import { ehFalhaDeRede } from './catalogo';
 import type { Armazenamento, Escopo } from './armazenamento';
+import { limparDadosLocais, limparEscoposAlheios } from './privacidade';
 
 export interface SessaoLocal {
   token: string;
@@ -18,10 +19,13 @@ export async function fazerLogin(
   baseUrl: string,
   seguro: Armazenamento,
   fetchImpl: typeof fetch = fetch,
+  /** Dados locais do aparelho: ao entrar, o que ficou de outro usuário ou loja é apagado (as pendências dele ficam). */
+  armazenamentoLocal?: Armazenamento,
 ): Promise<SessaoLocal> {
   const r = await entrar(dados, baseUrl, fetchImpl);
   const local: SessaoLocal = { token: r.token, expiraEm: r.expiraEm, sessao: r.sessao };
   await seguro.gravar(CHAVE, JSON.stringify(local));
+  if (armazenamentoLocal) await limparEscoposAlheios(armazenamentoLocal, escopoDe(local)).catch(() => undefined);
   return local;
 }
 
@@ -83,14 +87,19 @@ export async function revalidarSessao(
   }
 }
 
-/** Encerra a sessão no servidor (se houver rede) e sempre apaga o token do aparelho. A fila do usuário permanece, isolada pelo escopo. */
+/**
+ * Encerra a sessão no servidor (se houver rede) e sempre apaga o token do aparelho. Com `armazenamentoLocal`, apaga
+ * também o catálogo do usuário; só a fila com pendências permanece, isolada pelo escopo e enviada quando ele voltar.
+ */
 export async function encerrarSessao(
   atual: SessaoLocal,
   baseUrl: string,
   seguro: Armazenamento,
   fetchImpl: typeof fetch = fetch,
+  armazenamentoLocal?: Armazenamento,
 ): Promise<void> {
   await seguro.remover(CHAVE);
+  if (armazenamentoLocal) await limparDadosLocais(armazenamentoLocal, escopoDe(atual)).catch(() => undefined);
   try {
     await sair(atual.token, baseUrl, fetchImpl);
   } catch {

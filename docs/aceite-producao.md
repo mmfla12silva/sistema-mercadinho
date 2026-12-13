@@ -18,7 +18,8 @@ o resultado escritos por quem executou. **Enquanto houver linha pendente impedit
 | #29 FIN-02 | Conciliação de cartão e Pix | Integrado na `main` (PR #67); validação com extrato real pendente |
 | #33 FIN-03 | Contas a receber e agenda de liquidação (cartão, Pix e fiado) | API entregue (`ContaReceberIntegracaoTest`); homologação na loja, decisão de vencimento (#24) e política de devolução de fiado pendentes; PDV a prazo depende de #34 |
 | #34 CLI-01 | Cadastro de clientes e venda a prazo no PDV | API e PDV Web/Desktop entregues (`ClienteFiadoIntegracaoTest`, `Pdv.cliente.test.tsx`); homologação na loja, decisão de identificação e política de devolução de fiado pendentes |
-| #35, #36, #37, #38 | Fechamento financeiro, documentos de compra, promoções, segurança | **Não entregues** |
+| #38 SEC-01 | Privacidade e segurança operacional | API, clientes (Web/PWA/Mobile) e ensaio entregues (`PrivacidadeIntegracaoTest`, `IsolamentoPorLojaIntegracaoTest`, `privacidade.test.ts`); demonstração em homologação e validação jurídica dos prazos pendentes ([docs/privacidade-seguranca.md](privacidade-seguranca.md)) |
+| #35, #36, #37 | Fechamento financeiro, documentos de compra, promoções | **Não entregues** |
 | #39 | Migração de saldos de abertura (MIG-02) | API entregue; ensaio com os dados reais da loja pendente |
 
 Consequência: os cenários de migração de saldos e privacidade e o fiado de ponta a ponta no PDV (seções 3 e 4) **não podem
@@ -68,7 +69,7 @@ Preencha só depois de executar. "Bloqueio" indica o card que precisa existir an
 
 | Critério da issue | Situação | Responsável | Data | Resultado |
 |---|---|---|---|---|
-| Demonstrar privacidade e segurança (#38) antes da produção | **Bloqueio: #38 não entregue** | _pendente_ | _pendente_ | _pendente_ |
+| Demonstrar privacidade e segurança (#38) antes da produção | Implementado e testado; **falta** rodar `ops/ensaio-privacidade.ps1` em homologação, os roteiros manuais da seção 8 de [privacidade-seguranca.md](privacidade-seguranca.md) e validar prazos com contador e jurídico | _pendente_ | _pendente_ | _pendente_ |
 | Se financeiro e crédito entrarem na virada: #28, #29, #33, #34, #35, #39 com compra a prazo, cartão parcelado, baixa parcial, estorno, migração e fechamento | #28 testado (seção 2); #29 integrado, sem validação real; #33 e #34 com API e PDV testados, sem homologação; #35 e #39 **bloqueados** | _pendente_ | _pendente_ | _pendente_ |
 | Validar #36 e #37 se os fluxos forem adotados | A loja decide a aplicabilidade | _pendente_ | _pendente_ | _pendente_ |
 
