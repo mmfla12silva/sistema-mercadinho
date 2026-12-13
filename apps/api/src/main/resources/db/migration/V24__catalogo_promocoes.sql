@@ -1,6 +1,7 @@
 -- CAT-03: promoções por loja, vigência, produtos e quantidade, com prioridade e acúmulo de regras. A venda
 -- copia no item o desconto promocional e a regra aplicada (nome, tipo, valor, prioridade), então a venda e a
 -- devolução mantêm o preço aplicado e sua origem mesmo que a promoção seja encerrada depois. Tudo é por loja.
+-- retorno-compativel: o único DROP troca a restrição de aprovador em venda por outra mais permissiva (aceita desconto_total = desconto_promocional sem aprovador); a versão anterior não grava desconto promocional (coluna com default 0) e sempre informa o aprovador quando há desconto, então continua aceita. As demais estruturas são novas, e as colunas adicionadas têm default.
 
 create table promocao (
     id                uuid primary key,
