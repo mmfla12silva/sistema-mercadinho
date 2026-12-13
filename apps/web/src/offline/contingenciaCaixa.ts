@@ -38,7 +38,6 @@ interface Entrada {
   token: string;
   apiUrl: string;
   online: boolean;
-  aoFalharRede?: () => void;
   /** Injeção para teste. */
   clientes?: {
     sessao: () => Promise<unknown>;
@@ -51,7 +50,7 @@ interface Entrada {
  * Orquestra a contingência do aparelho: ao reconectar, valida a sessão, atualiza a política e envia as vendas
  * guardadas, em ordem, com a mesma chave de operação (a API não duplica). Sem sessão válida nada é enviado.
  */
-export function useContingenciaCaixa({ arm, escopo, token, apiUrl, online, aoFalharRede, clientes }: Entrada): ContingenciaCaixa | null {
+export function useContingenciaCaixa({ arm, escopo, token, apiUrl, online, clientes }: Entrada): ContingenciaCaixa | null {
   const { lojaId, usuarioId } = escopo;
   const fila = useMemo(() => new FilaVendas(arm, { lojaId, usuarioId }), [arm, lojaId, usuarioId]);
   const [pronta, setPronta] = useState(false);
@@ -118,7 +117,8 @@ export function useContingenciaCaixa({ arm, escopo, token, apiUrl, online, aoFal
         if (e instanceof ErroApi && (e.status === 401 || e.status === 403)) {
           setEstado((s) => ({ ...s, sessaoInvalida: true, aviso: 'Sessão encerrada ou revogada. Entre de novo para enviar as vendas guardadas.' }));
         } else {
-          aoFalharRede?.();
+          // Quem derruba o estado de conexão é a sondagem da API e a sincronização do aparelho; reportar aqui poderia
+          // sobrescrever uma reconexão já confirmada, porque este hook fica pronto depois de ler o armazenamento.
           setEstado((s) => ({ ...s, aviso: 'Sem conexão com o servidor. As vendas continuam guardadas neste aparelho.' }));
         }
         return;
@@ -132,7 +132,6 @@ export function useContingenciaCaixa({ arm, escopo, token, apiUrl, online, aoFal
         return;
       }
       if (envio.interrompidaPor === 'rede') {
-        aoFalharRede?.();
         setEstado((s) => ({ ...s, sessaoInvalida: false, aviso: 'A conexão caiu durante o envio. O restante será reenviado.' }));
         return;
       }
@@ -146,7 +145,7 @@ export function useContingenciaCaixa({ arm, escopo, token, apiUrl, online, aoFal
       emCurso.current = false;
       setEstado((e) => ({ ...e, sincronizando: false }));
     }
-  }, [clientes, token, apiUrl, arm, lojaId, usuarioId, fila, api, atualizarPolitica, aoFalharRede]);
+  }, [clientes, token, apiUrl, arm, lojaId, usuarioId, fila, api, atualizarPolitica]);
 
   // Ao ficar pronta e a cada recuperação da conexão.
   useEffect(() => {

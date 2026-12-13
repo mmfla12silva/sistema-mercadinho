@@ -280,7 +280,7 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   const { sessao, token } = login;
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
   const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede, aoRevalidar });
-  const conting = useContingenciaCaixa({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede });
+  const conting = useContingenciaCaixa({ arm: armazenamento, escopo, token, apiUrl: API_URL, online });
   const [turnoGuardado, setTurnoGuardado] = useState(false);
   useEffect(() => {
     void lerTurnoGuardado(armazenamento, escopo).then((t) => setTurnoGuardado(!!t)).catch(() => setTurnoGuardado(false));

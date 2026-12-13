@@ -89,14 +89,12 @@ describe('contingência do caixa: queda, reinício e reconexão', () => {
   });
 
   it('API fora do ar na reconexão mantém tudo pendente e avisa', async () => {
-    const aoFalharRede = vi.fn();
     const arm = armazenamentoMemoria();
     const c = clientes({}, async () => {
       throw new TypeError('Failed to fetch');
     });
-    const r = renderHook(() => useContingenciaCaixa({ arm, escopo, token: 'tok', apiUrl: '', online: true, aoFalharRede, clientes: c }));
+    const r = renderHook(() => useContingenciaCaixa({ arm, escopo, token: 'tok', apiUrl: '', online: true, clientes: c }));
     await waitFor(() => expect(r.result.current?.aviso).toMatch(/Sem conexão com o servidor/));
-    expect(aoFalharRede).toHaveBeenCalled();
     expect(c.envio.finalizar).not.toHaveBeenCalled();
   });
 
