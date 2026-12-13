@@ -19,7 +19,9 @@ public enum Permissao {
     ALCADA_SUPERIOR("Aprovar estornos e ajustes acima da alçada configurada da loja"),
     COMPRA_GERENCIAR("Gerenciar fornecedores e pedidos de compra"),
     COMPRA_APROVAR("Aprovar pedidos de compra"),
-    CONCILIACAO_GERENCIAR("Importar extratos de cartão e Pix, reprocessar e resolver divergências de conciliação");
+    CONCILIACAO_GERENCIAR("Importar extratos de cartão e Pix, reprocessar e resolver divergências de conciliação"),
+    FINANCEIRO_GERENCIAR("Gerar contas a pagar e registrar pagamentos"),
+    FINANCEIRO_CONSULTAR("Consultar contas a pagar e o fluxo de caixa");
 
     private final String descricao;
 
