@@ -308,19 +308,26 @@ public class CompraService {
             recebidoNaEntrega.merge(item.id(), e.quantidade(), BigDecimal::add);
         }
         estoque.somarSaldos(lojaId, totais);
-        recebidoNaEntrega.forEach((itemId, q) -> jdbc.sql("""
-                update pedido_compra_item set quantidade_recebida = quantidade_recebida + :q
-                where id = :i and loja_id = :l
-                """).param("q", q).param("i", itemId).param("l", lojaId).update());
-
-        boolean completo = carregarItens(lojaId, pedidoId).stream().allMatch(i -> i.pendente().signum() == 0);
-        jdbc.sql("update pedido_compra set status = :s, atualizado_em = now() where id = :id and loja_id = :l")
-                .param("s", completo ? RECEBIDO : PARCIAL).param("id", pedidoId).param("l", lojaId).update();
+        acumularEntrega(lojaId, pedidoId, recebidoNaEntrega);
 
         auditoria.registrar(lojaId, ator.usuarioId(), "RECEBIMENTO_CONFIRMADO", "RECEBIMENTO", id.toString(),
                 "pedido=" + pedido.numero() + " itens=" + normalizadas.size() + " divergencias=" + divergentes
                         + " chave=" + chaveNorm);
         return new ResultadoRecebimento(estoque.obterRecebimento(lojaId, id), false);
+    }
+
+    /**
+     * Soma o recebido nos itens do pedido e atualiza a situação (PARCIAL ou RECEBIDO). Exige o pedido já bloqueado
+     * na transação; também é usada pela conferência de documento de compra (COM-02).
+     */
+    public void acumularEntrega(UUID lojaId, UUID pedidoId, Map<UUID, BigDecimal> recebidoPorItem) {
+        recebidoPorItem.forEach((itemId, q) -> jdbc.sql("""
+                update pedido_compra_item set quantidade_recebida = quantidade_recebida + :q
+                where id = :i and loja_id = :l
+                """).param("q", q).param("i", itemId).param("l", lojaId).update());
+        boolean completo = carregarItens(lojaId, pedidoId).stream().allMatch(i -> i.pendente().signum() == 0);
+        jdbc.sql("update pedido_compra set status = :s, atualizado_em = now() where id = :id and loja_id = :l")
+                .param("s", completo ? RECEBIDO : PARCIAL).param("id", pedidoId).param("l", lojaId).update();
     }
 
     /** A chave já existe: mesmo pedido e mesmo conteúdo devolve o original; qualquer diferença é conflito. */

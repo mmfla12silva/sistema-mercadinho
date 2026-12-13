@@ -938,6 +938,249 @@ export function clienteCompras(
   };
 }
 
+export type StatusDocumentoCompra = 'REGISTRADO' | 'CONFERIDO';
+export type TipoDivergenciaDocumento =
+  | 'QUANTIDADE_DOCUMENTO_PEDIDO'
+  | 'CUSTO_DOCUMENTO_PEDIDO'
+  | 'ITEM_FORA_DO_PEDIDO'
+  | 'QUANTIDADE_ENTREGA_DOCUMENTO'
+  | 'TOTAL_DOCUMENTO';
+export type MotivoDevolucaoFornecedor = 'DEFEITO' | 'VALIDADE' | 'AVARIA' | 'ENTREGA_ERRADA' | 'EXCESSO' | 'OUTRO';
+
+export interface ItemDocumentoCompraEntrada {
+  produtoId: string;
+  quantidade: number;
+  custoUnitario: number;
+}
+
+export interface NovoDocumentoCompra {
+  fornecedorId: string;
+  /** Zeros à esquerda não criam outro documento (000123 e 123 são o mesmo). */
+  numero: string;
+  serie?: string;
+  /** 44 dígitos; também não admite duplicidade na loja. */
+  chaveAcesso?: string;
+  /** Data ISO (AAAA-MM-DD). */
+  emissao: string;
+  /** Total do documento; pode diferir da soma dos itens (frete, ajustes) com justificativa na conferência. */
+  valorTotal: number;
+  pedidoId?: string;
+  observacao?: string;
+  itens: ItemDocumentoCompraEntrada[];
+}
+
+export interface ItemDocumentoCompra {
+  id: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  quantidade: number;
+  custoUnitario: number;
+  valor: number;
+  pedidoItemId?: string | null;
+  /** Preenchida na conferência. */
+  quantidadeEntregue?: number | null;
+  quantidadeDevolvida: number;
+}
+
+export interface DivergenciaDocumento {
+  id: string;
+  documentoItemId?: string | null;
+  tipo: TipoDivergenciaDocumento;
+  esperado?: number | null;
+  encontrado?: number | null;
+  justificativa: string;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface DocumentoCompra {
+  id: string;
+  fornecedorId: string;
+  fornecedorNome: string;
+  numero: string;
+  serie: string;
+  chaveAcesso?: string | null;
+  origem: 'MANUAL' | 'XML';
+  emissao: string;
+  valorTotal: number;
+  valorItens: number;
+  pedidoCompraId?: string | null;
+  observacao?: string | null;
+  status: StatusDocumentoCompra;
+  recebimentoId?: string | null;
+  contaPagarId?: string | null;
+  criadoPor: string;
+  criadoEm: string;
+  conferidoPor?: string | null;
+  conferidoEm?: string | null;
+  itens: ItemDocumentoCompra[];
+  divergencias: DivergenciaDocumento[];
+}
+
+export interface ResumoDocumentoCompra {
+  id: string;
+  fornecedorId: string;
+  fornecedorNome: string;
+  numero: string;
+  serie: string;
+  emissao: string;
+  valorTotal: number;
+  pedidoCompraId?: string | null;
+  status: StatusDocumentoCompra;
+  contaPagarId?: string | null;
+  divergencias: number;
+  criadoEm: string;
+}
+
+export interface ItemConferenciaDocumento {
+  documentoItemId: string;
+  /** O que de fato chegou; zero se não chegou. */
+  quantidadeEntregue: number;
+  lote?: string;
+  validade?: string;
+  /** Obrigatória (422 JUSTIFICATIVA_OBRIGATORIA) quando o item diverge do pedido ou do documento. */
+  justificativa?: string;
+}
+
+export interface NovaConferenciaDocumento {
+  observacao?: string;
+  /** Obrigatória quando o total do documento difere da soma dos itens. */
+  justificativaTotal?: string;
+  /** Todos os itens do documento, uma vez cada. */
+  itens: ItemConferenciaDocumento[];
+}
+
+export interface ItemDevolucaoFornecedorEntrada {
+  documentoItemId: string;
+  quantidade: number;
+}
+
+export interface NovaDevolucaoFornecedor {
+  /** Gere uma vez por devolução e reutilize no reenvio: a mesma chave nunca baixa o estoque duas vezes. */
+  chaveOperacao: string;
+  documentoId: string;
+  motivo: MotivoDevolucaoFornecedor;
+  observacao?: string;
+  itens: ItemDevolucaoFornecedorEntrada[];
+}
+
+export interface ItemDevolucaoFornecedor {
+  id: string;
+  documentoItemId: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  quantidade: number;
+  custoUnitario: number;
+  valor: number;
+}
+
+export interface DevolucaoFornecedor {
+  id: string;
+  chaveOperacao: string;
+  documentoId: string;
+  documentoNumero: string;
+  fornecedorId: string;
+  fornecedorNome: string;
+  motivo: MotivoDevolucaoFornecedor;
+  observacao?: string | null;
+  valorTotal: number;
+  /** Obrigação do documento de origem, se já foi gerada. */
+  contaPagarId?: string | null;
+  creditoId?: string | null;
+  operadorId: string;
+  criadoEm: string;
+  itens: ItemDevolucaoFornecedor[];
+}
+
+export interface CreditoFornecedor {
+  id: string;
+  devolucaoId: string;
+  documentoId: string;
+  contaPagarId?: string | null;
+  valor: number;
+  criadoEm: string;
+}
+
+export interface SaldoCreditoFornecedor {
+  fornecedorId: string;
+  fornecedorNome: string;
+  saldo: number;
+  lancamentos: CreditoFornecedor[];
+}
+
+export interface ParcelaDocumentoCompra {
+  /** Data ISO (AAAA-MM-DD). */
+  vencimento: string;
+  valor: number;
+}
+
+/**
+ * Cliente HTTP da conferência documental de compras e da devolução ao fornecedor (COM-02). Registrar o documento e
+ * devolver exigem COMPRA_GERENCIAR (devolver também ESTOQUE_MOVIMENTAR); conferir, ESTOQUE_MOVIMENTAR; gerar a
+ * obrigação, FINANCEIRO_GERENCIAR. Registrar, conferir e gerar a obrigação são idempotentes (o repetido responde 200).
+ * Erros: DOCUMENTO_DUPLICADO, DOCUMENTO_JA_CONFERIDO, DOCUMENTO_NAO_CONFERIDO, JUSTIFICATIVA_OBRIGATORIA,
+ * CONFERENCIA_INCOMPLETA, PARCELAS_DIVERGEM_DO_DOCUMENTO, OBRIGACAO_JA_GERADA, QUANTIDADE_ACIMA_DO_RECEBIDO,
+ * SALDO_INSUFICIENTE, CHAVE_OPERACAO_REUTILIZADA.
+ */
+export function clienteDocumentosCompra(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const consulta = (filtro: Record<string, string | number | boolean | undefined>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filtro)) if (v !== undefined) p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  return {
+    documentos: (
+      filtro: {
+        status?: StatusDocumentoCompra;
+        fornecedorId?: string;
+        comDivergencia?: boolean;
+        limite?: number;
+        deslocamento?: number;
+      } = {},
+    ) => chamar<ResumoDocumentoCompra[]>(`/compras/documentos${consulta(filtro)}`),
+    documento: (documentoId: string) => chamar<DocumentoCompra>(`/compras/documentos/${id(documentoId)}`),
+    registrarDocumento: (documento: NovoDocumentoCompra) =>
+      chamar<DocumentoCompra>('/compras/documentos', 'POST', documento),
+    /** Lança a entrada de estoque do que chegou, uma vez por documento; grava as divergências justificadas. */
+    conferir: (documentoId: string, conferencia: NovaConferenciaDocumento) =>
+      chamar<DocumentoCompra>(`/compras/documentos/${id(documentoId)}/conferencia`, 'POST', conferencia),
+    /** A soma das parcelas deve ser o total do documento conferido; um documento gera uma única obrigação. */
+    gerarObrigacao: (documentoId: string, parcelas: ParcelaDocumentoCompra[], categoria?: string) =>
+      chamar<ContaPagar>(`/compras/documentos/${id(documentoId)}/obrigacao`, 'POST', { categoria, parcelas }),
+    devolucoes: (
+      filtro: { documentoId?: string; fornecedorId?: string; limite?: number; deslocamento?: number } = {},
+    ) => chamar<DevolucaoFornecedor[]>(`/compras/devolucoes${consulta(filtro)}`),
+    devolucao: (devolucaoId: string) => chamar<DevolucaoFornecedor>(`/compras/devolucoes/${id(devolucaoId)}`),
+    /** Baixa o estoque e lança o crédito com o fornecedor; reenviar a mesma `chaveOperacao` devolve a original. */
+    devolverAoFornecedor: (devolucao: NovaDevolucaoFornecedor) =>
+      chamar<DevolucaoFornecedor>('/compras/devolucoes', 'POST', devolucao),
+    creditos: (fornecedorId: string) =>
+      chamar<SaldoCreditoFornecedor>(`/fornecedores/${id(fornecedorId)}/creditos`),
+  };
+}
+
 export type OrigemContaPagar = 'COMPRA' | 'DESPESA';
 export type SituacaoContaPagar = 'ABERTA' | 'PARCIAL' | 'QUITADA';
 export type MeioPagamentoContaPagar = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'CHEQUE' | 'OUTRO';
