@@ -3,6 +3,8 @@ export interface Armazenamento {
   obter(chave: string): Promise<string | null>;
   gravar(chave: string, valor: string): Promise<void>;
   remover(chave: string): Promise<void>;
+  /** Todas as chaves gravadas: serve à limpeza de dados de quem não está mais usando o aparelho. */
+  chaves(): Promise<string[]>;
 }
 
 export function armazenamentoMemoria(inicial: Record<string, string> = {}): Armazenamento & { dados: Map<string, string> } {
@@ -16,6 +18,7 @@ export function armazenamentoMemoria(inicial: Record<string, string> = {}): Arma
     remover: async (chave) => {
       dados.delete(chave);
     },
+    chaves: async () => [...dados.keys()],
   };
 }
 
@@ -38,6 +41,7 @@ export function armazenamentoNavegador(): Armazenamento {
       obter: async (chave) => localStorage.getItem(chave),
       gravar: async (chave, valor) => localStorage.setItem(chave, valor),
       remover: async (chave) => localStorage.removeItem(chave),
+      chaves: async () => Object.keys(localStorage),
     };
   }
   let banco: Promise<IDBDatabase> | undefined;
@@ -60,6 +64,7 @@ export function armazenamentoNavegador(): Armazenamento {
     remover: async (chave) => {
       await transacao('readwrite', (r) => r.delete(chave));
     },
+    chaves: async () => ((await transacao('readonly', (r) => r.getAllKeys())) as IDBValidKey[]).map(String),
   };
 }
 

@@ -11,6 +11,7 @@ export const armazenamentoLocal: Armazenamento = {
   obter: (c) => AsyncStorage.getItem(c),
   gravar: (c, v) => AsyncStorage.setItem(c, v),
   remover: (c) => AsyncStorage.removeItem(c),
+  chaves: async () => [...(await AsyncStorage.getAllKeys())],
 };
 
 /** Token de sessão: cofre seguro do sistema (Keystore no Android, Keychain no iOS). */
@@ -18,6 +19,8 @@ export const armazenamentoSeguro: Armazenamento = {
   obter: (c) => SecureStore.getItemAsync(c),
   gravar: (c, v) => SecureStore.setItemAsync(c, v),
   remover: (c) => SecureStore.deleteItemAsync(c),
+  // O cofre seguro não lista chaves e guarda só o token da sessão, que o logout já apaga.
+  chaves: async () => [],
 };
 
 export const novaChaveOperacao = (): string => randomUUID();

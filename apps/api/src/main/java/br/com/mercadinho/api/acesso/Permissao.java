@@ -26,7 +26,8 @@ public enum Permissao {
     CLIENTE_CADASTRAR("Cadastrar e consultar clientes da loja"),
     CLIENTE_GERENCIAR("Alterar e inativar clientes e consultar o histórico e o saldo de fiado"),
     FECHAMENTO_FINANCEIRO("Fechar períodos financeiros, definir o critério de custo e lançar ajustes auditados"),
-    FECHAMENTO_REABRIR("Reabrir um período financeiro fechado");
+    FECHAMENTO_REABRIR("Reabrir um período financeiro fechado"),
+    PRIVACIDADE_GERENCIAR("Atender solicitações de titulares, exportar os dados de um titular, anonimizar cadastros e executar o descarte por retenção");
 
     private final String descricao;
 

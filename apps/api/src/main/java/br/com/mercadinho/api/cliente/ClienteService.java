@@ -28,7 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Privacidade:</b> o documento e o contato completos só aparecem para quem tem {@code CLIENTE_GERENCIAR};
  * os demais perfis veem o documento mascarado e não veem contato. O histórico (vendas e títulos de fiado) exige
  * {@code CLIENTE_GERENCIAR} ou {@code FINANCEIRO_CONSULTAR}. Toda criação e alteração é auditada com operador e loja,
- * sem repetir o documento inteiro no log.
+ * sem repetir o documento inteiro nem o nome no log (a auditoria é imutável, então dados pessoais nela não poderiam
+ * ser anonimizados depois).
  *
  * <p><b>Cadastro válido</b> para vender fiado ou identificar o cliente numa venda: existe na loja e está ativo.
  * Inativar um cliente com saldo de fiado em aberto é recusado.
@@ -99,7 +100,7 @@ public class ClienteService {
             throw duplicado(buscarDuplicado(lojaId, null, normalizar(nome), documento, telefone));
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "CLIENTE_CADASTRADO", "CLIENTE", id.toString(),
-                "nome=" + nome + " documento=" + mascara(documento) + (telefone == null ? "" : " telefone=informado"));
+                "documento=" + mascara(documento) + (telefone == null ? "" : " telefone=informado"));
         return obter(ator, id);
     }
 
@@ -114,6 +115,11 @@ public class ClienteService {
                 .param("id", clienteId).param("l", lojaId).query(Linha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "CLIENTE_NAO_ENCONTRADO",
                         "Cliente não encontrado nesta loja."));
+        if (Boolean.TRUE.equals(jdbc.sql("select anonimizado_em is not null from cliente where id = :id")
+                .param("id", clienteId).query(Boolean.class).single())) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CLIENTE_ANONIMIZADO",
+                    "O cadastro foi anonimizado e não pode mais ser alterado. Cadastre o cliente de novo, se necessário.");
+        }
         boolean gerencia = ator.permissoes().contains(Permissao.CLIENTE_GERENCIAR);
         String nome = a.nome() == null ? atual.nome() : nomeValido(a.nome());
         String documento = a.documento() == null ? atual.documento() : documentoValido(a.documento());
@@ -146,7 +152,7 @@ public class ClienteService {
         }
         List<String> mudancas = new ArrayList<>();
         if (!nome.equals(atual.nome())) {
-            mudancas.add("nome=" + atual.nome() + "->" + nome);
+            mudancas.add("nome alterado");
         }
         if (!documento.equals(atual.documento())) {
             mudancas.add("documento=" + mascara(atual.documento()) + "->" + mascara(documento));
@@ -215,6 +221,13 @@ public class ClienteService {
     public Historico historico(SessaoUsuario ator, UUID clienteId) {
         UUID lojaId = ator.lojaId();
         existir(lojaId, clienteId);
+        Historico h = carregarHistorico(lojaId, clienteId);
+        auditoria.registrar(lojaId, ator.usuarioId(), "CLIENTE_HISTORICO_CONSULTADO", "CLIENTE", clienteId.toString(),
+                "vendas=" + h.vendas().size() + " titulos=" + h.titulos().size());
+        return h;
+    }
+
+    private Historico carregarHistorico(UUID lojaId, UUID clienteId) {
         List<VendaDoCliente> vendas = jdbc.sql("""
                 select v.id, v.numero, v.criado_em, v.total, v.status,
                        coalesce((select sum(c.valor_bruto) from conta_receber c
@@ -229,9 +242,80 @@ public class ClienteService {
                 where c.loja_id = :l and c.cliente_id = :c and c.origem = 'FIADO'
                 order by c.criado_em desc, c.id limit 200
                 """).param("l", lojaId).param("c", clienteId).query(TituloDoCliente.class).list();
-        auditoria.registrar(lojaId, ator.usuarioId(), "CLIENTE_HISTORICO_CONSULTADO", "CLIENTE", clienteId.toString(),
-                "vendas=" + vendas.size() + " titulos=" + titulos.size());
         return new Historico(clienteId, contas.situacaoFiado(lojaId, clienteId), vendas, titulos);
+    }
+
+    // ---------- privacidade (SEC-01) ----------
+
+    /** Cadastro completo, sem máscara, mais o histórico: o que a loja guarda sobre o titular. */
+    public record DadosDoTitular(OffsetDateTime geradoEm, UUID clienteId, String nome, String documento,
+                                 String telefone, String email, boolean ativo, boolean anonimizado,
+                                 OffsetDateTime criadoEm, Historico historico) {
+    }
+
+    /**
+     * Exporta tudo o que a loja guarda sobre o cliente (atende o pedido de acesso do titular). Quem chama já foi
+     * autorizado pelo controlador; a exportação é auditada sem repetir nenhum dado pessoal.
+     */
+    @Transactional
+    public DadosDoTitular dadosDoTitular(SessaoUsuario ator, UUID clienteId) {
+        UUID lojaId = ator.lojaId();
+        Linha l = jdbc.sql(SELECT + " where id = :id and loja_id = :l").param("id", clienteId).param("l", lojaId)
+                .query(Linha.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "CLIENTE_NAO_ENCONTRADO",
+                        "Cliente não encontrado nesta loja."));
+        boolean anonimizado = Boolean.TRUE.equals(jdbc.sql("select anonimizado_em is not null from cliente where id = :id")
+                .param("id", clienteId).query(Boolean.class).single());
+        Historico h = carregarHistorico(lojaId, clienteId);
+        auditoria.registrar(lojaId, ator.usuarioId(), "DADOS_TITULAR_EXPORTADOS", "CLIENTE", clienteId.toString(),
+                "vendas=" + h.vendas().size() + " titulos=" + h.titulos().size());
+        return new DadosDoTitular(OffsetDateTime.now(), clienteId, l.nome(), l.documento(), l.telefone(), l.email(),
+                l.ativo(), anonimizado, l.criadoEm(), h);
+    }
+
+    /**
+     * Anonimiza o cadastro: nome, documento, telefone e e-mail são removidos e o cadastro fica inativo. As vendas e os
+     * títulos continuam ligados ao registro, que não identifica mais ninguém (valores e datas seguem pelo prazo
+     * legal). Recusa com 409 {@code CLIENTE_COM_FIADO_ABERTO} se há saldo em aberto. Idempotente. {@code origem}
+     * explica o motivo na auditoria sem dados pessoais (ex.: {@code solicitacao=<id>}).
+     */
+    @Transactional
+    public boolean anonimizar(UUID lojaId, UUID operadorId, UUID clienteId, String origem) {
+        Boolean ja = jdbc.sql("select anonimizado_em is not null from cliente where id = :id and loja_id = :l for update")
+                .param("id", clienteId).param("l", lojaId).query(Boolean.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "CLIENTE_NAO_ENCONTRADO",
+                        "Cliente não encontrado nesta loja."));
+        if (ja) {
+            return false;
+        }
+        SituacaoFiado fiado = contas.situacaoFiado(lojaId, clienteId);
+        if (fiado.bloqueado()) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CLIENTE_COM_FIADO_ABERTO",
+                    "O cliente tem fiado em aberto (" + fiado.saldoEmAberto().toPlainString()
+                            + "). Quite o saldo antes de anonimizar o cadastro.");
+        }
+        jdbc.sql("""
+                update cliente set nome = 'Cliente anonimizado', nome_normalizado = 'cliente anonimizado', documento = null,
+                                   telefone = null, email = null, ativo = false, anonimizado_em = now(),
+                                   anonimizado_por = :u, atualizado_por = :u, atualizado_em = now()
+                where id = :id and loja_id = :l
+                """).param("u", operadorId).param("id", clienteId).param("l", lojaId).update();
+        auditoria.registrar(lojaId, operadorId, "CLIENTE_ANONIMIZADO", "CLIENTE", clienteId.toString(), origem);
+        return true;
+    }
+
+    /** Clientes sem venda nem alteração desde {@code corte}, sem fiado em aberto e ainda não anonimizados. */
+    @Transactional(readOnly = true)
+    public List<UUID> elegiveisParaAnonimizacao(UUID lojaId, OffsetDateTime corte) {
+        return jdbc.sql("""
+                select c.id from cliente c
+                where c.loja_id = :l and c.anonimizado_em is null
+                  and coalesce(c.atualizado_em, c.criado_em) < :corte
+                  and coalesce((select max(v.criado_em) from venda v where v.loja_id = c.loja_id and v.cliente_id = c.id),
+                               c.criado_em) < :corte
+                order by c.criado_em, c.id
+                """).param("l", lojaId).param("corte", corte).query(UUID.class).list().stream()
+                .filter(id -> !contas.situacaoFiado(lojaId, id).bloqueado()).toList();
     }
 
     // ---------- uso pelo PDV ----------
