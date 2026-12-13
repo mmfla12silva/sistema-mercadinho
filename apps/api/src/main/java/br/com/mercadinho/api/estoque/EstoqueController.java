@@ -44,7 +44,8 @@ public class EstoqueController {
             @NotNull BigDecimal quantidade,
             @NotNull BigDecimal custoUnitario,
             @Size(max = 40) String lote,
-            LocalDate validade) {
+            LocalDate validade,
+            UUID embalagemId) {
     }
 
     public record RecebimentoRequisicao(
@@ -81,11 +82,13 @@ public class EstoqueController {
 
     @PostMapping("/estoque/recebimentos")
     @Operation(summary = "Confirma um recebimento. 201 na primeira vez; reenvio com a mesma chaveOperacao devolve "
-            + "200 com o recebimento original, sem nova entrada")
+            + "200 com o recebimento original, sem nova entrada. Item com embalagemId: quantidade e custoUnitario "
+            + "são por embalagem e a API converte pelo fator para a unidade de venda")
     public ResponseEntity<Recebimento> receber(@PathVariable UUID lojaId, @Valid @RequestBody RecebimentoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.ESTOQUE_MOVIMENTAR);
         var itens = r.itens().stream()
-                .map(i -> new ItemRecebido(i.produtoId(), i.quantidade(), i.custoUnitario(), i.lote(), i.validade()))
+                .map(i -> new ItemRecebido(i.produtoId(), i.quantidade(), i.custoUnitario(), i.lote(), i.validade(),
+                        i.embalagemId(), null))
                 .toList();
         var resultado = estoque.receber(sessao, r.chaveOperacao(), r.fornecedorId(), r.documentoRef(), r.observacao(), itens);
         return ResponseEntity.status(resultado.repetido() ? HttpStatus.OK : HttpStatus.CREATED).body(resultado.recebimento());

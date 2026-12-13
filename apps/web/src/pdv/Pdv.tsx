@@ -7,6 +7,7 @@ import {
   type ResultadoPeriferico,
   type TurnoCaixa,
   type VendaRegistrada,
+  type clienteBalanca,
   type clienteCatalogo,
 } from '@mercadinho/contracts';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
@@ -33,6 +34,9 @@ import {
 } from './dinheiro';
 
 export type CatalogoPdv = Pick<ReturnType<typeof clienteCatalogo>, 'porCodigo' | 'buscar'>;
+
+/** Leitura de etiqueta de balança na API (CAT-02). */
+export type BalancaPdv = Pick<ReturnType<typeof clienteBalanca>, 'interpretarEtiqueta'>;
 
 /** Vendas na API (PDV-02): finalizar é idempotente pela `chaveOperacao`; as consultas servem à conciliação e à reimpressão. */
 export interface ServicoVendasPdv {
@@ -62,6 +66,8 @@ export interface ImpressaoPdv {
 }
 
 export interface PdvProps {
+  /** Com ela e a API online, código de 13 dígitos é interpretado como etiqueta de balança antes da busca comum. */
+  balanca?: BalancaPdv;
   /** Com `vendas` e turno aberto, o PDV conclui a venda na API (DESK-02); sem elas, só monta o carrinho (PDV-01). */
   vendas?: ServicoVendasPdv;
   impressao?: ImpressaoPdv;
@@ -127,7 +133,7 @@ type FormaId = (typeof FORMAS_PAGAMENTO)[number]['id'];
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
+export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -239,6 +245,29 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
     if (!termo) return;
     setBuscando((n) => n + 1);
     try {
+      if (balanca && online && !quantidade && /^\d{13}$/.test(termo)) {
+        try {
+          const leitura = await balanca.interpretarEtiqueta(termo);
+          adicionar(leitura.produto, leitura.quantidade.toFixed(3));
+          if (!leitura.saldoSuficiente) {
+            setAviso({
+              nivel: 'info',
+              texto: `Saldo registrado de ${leitura.produto.descricao} (${formatarQuantidade(Math.round(leitura.saldo * MILESIMOS), leitura.produto.unidade)} ${leitura.produto.unidade}) é menor que a etiqueta; a API confere ao finalizar.`,
+            });
+          }
+          return;
+        } catch (e) {
+          // Código que não é de etiqueta segue como código de barras comum; erro da etiqueta é explicado ao operador.
+          if (!(e instanceof ErroApi && e.status === 404 && e.codigo === 'ETIQUETA_NAO_RECONHECIDA')) {
+            if (e instanceof ErroApi && (e.status === 400 || e.status === 404)) {
+              setAviso({ nivel: 'erro', texto: `Etiqueta ${termo}: ${e.message} O carrinho foi mantido.` });
+              if (textoAtual.current === '') setTexto(entrada);
+              return;
+            }
+            throw e;
+          }
+        }
+      }
       let produto: Produto | null = null;
       try {
         produto = await catalogo.porCodigo(termo);

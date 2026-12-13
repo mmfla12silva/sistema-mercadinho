@@ -44,7 +44,8 @@ export type Permissao =
   | 'LOJA_CONFIGURAR'
   | 'ALCADA_SUPERIOR'
   | 'COMPRA_GERENCIAR'
-  | 'COMPRA_APROVAR';
+  | 'COMPRA_APROVAR'
+  | 'CONCILIACAO_GERENCIAR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
@@ -159,6 +160,28 @@ export interface Produto {
   preco: number;
   ativo: boolean;
   codigos: CodigoProduto[];
+  /** Vendido por peso e identificado na etiqueta da balança (CAT-02). */
+  pesavel?: boolean;
+  /** Código de balança (PLU) sem zeros à esquerda; só em produto pesável. */
+  codigoBalanca?: string | null;
+  /** Opcionais: catálogos guardados offline antes da CAT-02 não os trazem. */
+  embalagens?: EmbalagemProduto[];
+}
+
+/** Caixa ou pacote: `fator` é quanto da unidade de venda do produto cabe nela. */
+export interface EmbalagemProduto {
+  id: string;
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  fator: number;
+  ativo: boolean;
+}
+
+export interface DadosEmbalagem {
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  fator: number;
+  ativo?: boolean;
 }
 
 export interface PrecoHistorico {
@@ -177,6 +200,8 @@ export interface NovoProduto {
   unidade: Unidade;
   preco: number;
   codigos?: string[];
+  pesavel?: boolean;
+  codigoBalanca?: string;
 }
 
 export interface BuscaProdutos {
@@ -221,7 +246,7 @@ export function clienteCatalogo(
     porCodigo: (codigo: string) => chamar<Produto>(`/codigo/${id(codigo)}`),
     obter: (produtoId: string) => chamar<Produto>(`/${id(produtoId)}`),
     criar: (produto: NovoProduto) => chamar<Produto>('', 'POST', produto),
-    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean }) =>
+    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) =>
       chamar<Produto>(`/${id(produtoId)}`, 'PUT', dados),
     alterarPreco: (produtoId: string, preco: number, motivo?: string) =>
       chamar<Produto>(`/${id(produtoId)}/preco`, 'PUT', { preco, motivo }),
@@ -230,6 +255,80 @@ export function clienteCatalogo(
       chamar<Produto>(`/${id(produtoId)}/codigos`, 'POST', { codigo }),
     removerCodigo: (produtoId: string, codigoId: string) =>
       chamar<Produto>(`/${id(produtoId)}/codigos/${id(codigoId)}`, 'DELETE'),
+    adicionarEmbalagem: (produtoId: string, dados: DadosEmbalagem) =>
+      chamar<Produto>(`/${id(produtoId)}/embalagens`, 'POST', dados),
+    alterarEmbalagem: (produtoId: string, embalagemId: string, dados: DadosEmbalagem) =>
+      chamar<Produto>(`/${id(produtoId)}/embalagens/${id(embalagemId)}`, 'PUT', dados),
+  };
+}
+
+// ---------- Balança: perfis de etiqueta e leitura (CAT-02) ----------
+
+export interface PerfilBalanca {
+  id: string;
+  nome: string;
+  equipamento: string;
+  prefixo: string;
+  tamanhoCodigo: number;
+  tamanhoValor: number;
+  tipoValor: 'PESO' | 'TOTAL';
+  unidadePeso?: 'KG' | 'G' | null;
+  casasValor: number;
+  digitoEan: boolean;
+  ativo: boolean;
+}
+
+export type NovoPerfilBalanca = Omit<PerfilBalanca, 'id' | 'digitoEan' | 'ativo'> & {
+  digitoEan?: boolean;
+  ativo?: boolean;
+};
+
+/** Etiqueta interpretada. Venda `quantidade` pelo PDV: o total é quantidade x preço, arredondado a 2 casas. */
+export interface LeituraEtiqueta {
+  perfilId: string;
+  equipamento: string;
+  produto: Produto;
+  quantidade: number;
+  precoUnitario: number;
+  total: number;
+  /** Só quando a etiqueta traz o total impresso. */
+  totalEtiqueta?: number | null;
+  /** Total impresso menos total calculado, em centavos (etiqueta com total). */
+  diferencaCentavos?: number | null;
+  saldo: number;
+  saldoSuficiente: boolean;
+}
+
+/**
+ * Cliente da balança. `interpretarEtiqueta` rejeita com ErroApi 404 `ETIQUETA_NAO_RECONHECIDA` quando o código não
+ * é de etiqueta: o PDV deve então buscá-lo como código de barras comum.
+ */
+export function clienteBalanca(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/balanca`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    perfis: () => chamar<PerfilBalanca[]>('/perfis'),
+    criarPerfil: (perfil: NovoPerfilBalanca) => chamar<PerfilBalanca>('/perfis', 'POST', perfil),
+    alterarPerfil: (perfilId: string, perfil: NovoPerfilBalanca) =>
+      chamar<PerfilBalanca>(`/perfis/${encodeURIComponent(perfilId)}`, 'PUT', perfil),
+    interpretarEtiqueta: (codigo: string) =>
+      chamar<LeituraEtiqueta>('/etiquetas/interpretar', 'POST', { codigo }),
   };
 }
 
@@ -266,6 +365,11 @@ export interface ItemRecebimentoEntrada {
   lote?: string;
   /** Data ISO (AAAA-MM-DD). */
   validade?: string;
+  /**
+   * Recebimento por caixa ou pacote: `quantidade` passa a ser o número de embalagens e `custoUnitario` o custo de
+   * uma embalagem. A API converte pelo fator para a unidade de venda e guarda o fator usado.
+   */
+  embalagemId?: string;
 }
 
 export interface NovoRecebimento {
@@ -294,6 +398,19 @@ export interface ItemRecebimento {
   /** QUANTIDADE, CUSTO ou ambos separados por vírgula. */
   divergencia?: string | null;
   justificativa?: string | null;
+  /** Presente quando o item foi recebido por embalagem; `quantidade` e `custoUnitario` já estão na unidade de venda. */
+  embalagem?: ConversaoEmbalagem | null;
+}
+
+export interface ConversaoEmbalagem {
+  embalagemId: string;
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  quantidadeEmbalagens: number;
+  /** Fator vigente no recebimento; mudanças posteriores não o alteram. */
+  fator: number;
+  custoEmbalagem: number;
+  quantidadeBase: number;
 }
 
 export interface Recebimento {
@@ -818,6 +935,198 @@ export function clienteCompras(
     criarFornecedor: (dados: DadosFornecedor) => chamar<Fornecedor>('/fornecedores', 'POST', dados),
     atualizarFornecedor: (fornecedorId: string, dados: DadosFornecedor) =>
       chamar<Fornecedor>(`/fornecedores/${id(fornecedorId)}`, 'PUT', dados),
+  };
+}
+
+export type OrigemContaPagar = 'COMPRA' | 'DESPESA';
+export type SituacaoContaPagar = 'ABERTA' | 'PARCIAL' | 'QUITADA';
+export type MeioPagamentoContaPagar = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'CHEQUE' | 'OUTRO';
+
+export interface ParcelaContaPagar {
+  id: string;
+  numero: number;
+  vencimento: string;
+  valor: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  emAtraso: boolean;
+}
+
+/** Pagamento ou estorno. O estorno aponta para a baixa original, que nunca é alterada. */
+export interface BaixaContaPagar {
+  id: string;
+  parcelaId: string;
+  tipo: 'PAGAMENTO' | 'ESTORNO';
+  valor: number;
+  dataEfetiva: string;
+  meio?: string | null;
+  observacao?: string | null;
+  baixaOrigemId?: string | null;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface ContaPagar {
+  id: string;
+  numero: number;
+  origem: OrigemContaPagar;
+  pedidoCompraId?: string | null;
+  fornecedorId?: string | null;
+  fornecedorNome?: string | null;
+  descricao: string;
+  categoria?: string | null;
+  documentoRef?: string | null;
+  valorTotal: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  criadoPor: string;
+  criadoEm: string;
+  parcelas: ParcelaContaPagar[];
+  baixas: BaixaContaPagar[];
+}
+
+export interface ResumoContaPagar {
+  id: string;
+  numero: number;
+  origem: OrigemContaPagar;
+  pedidoCompraId?: string | null;
+  fornecedorId?: string | null;
+  fornecedorNome?: string | null;
+  descricao: string;
+  documentoRef?: string | null;
+  valorTotal: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  proximoVencimento?: string | null;
+  criadoEm: string;
+}
+
+export interface ParcelaNova {
+  vencimento: string;
+  valor: number;
+}
+
+export interface NovaObrigacaoCompra {
+  pedidoId: string;
+  /** Gere uma vez por lançamento e reutilize no reenvio: a mesma chave nunca cria uma segunda obrigação. */
+  chaveOperacao: string;
+  descricao?: string;
+  categoria?: string;
+  documentoRef?: string;
+  parcelas: ParcelaNova[];
+}
+
+export interface NovaDespesa {
+  fornecedorId?: string;
+  chaveOperacao: string;
+  descricao: string;
+  categoria?: string;
+  documentoRef?: string;
+  parcelas: ParcelaNova[];
+}
+
+export interface NovoPagamentoContaPagar {
+  chaveOperacao: string;
+  valor: number;
+  /** Padrão: hoje. Não pode ser futura. */
+  dataPagamento?: string;
+  meio: MeioPagamentoContaPagar;
+  observacao?: string;
+}
+
+export interface ResultadoBaixaContaPagar {
+  baixa: BaixaContaPagar;
+  conta: ContaPagar;
+  repetido: boolean;
+}
+
+export interface DiaFluxoCaixa {
+  data: string;
+  pago: number;
+  estornado: number;
+  /** Realizado líquido: pago menos estornado na data efetiva. */
+  saidaRealizada: number;
+  /** Previsto: saldo em aberto das parcelas que vencem no dia. */
+  saidaPrevista: number;
+}
+
+export interface FluxoCaixa {
+  de: string;
+  ate: string;
+  hoje: string;
+  dias: DiaFluxoCaixa[];
+  totais: {
+    pago: number;
+    estornado: number;
+    saidaRealizada: number;
+    saidaPrevista: number;
+    saidaProjetada: number;
+    /** Saldo em aberto com vencimento anterior ao período. */
+    vencidoAntesDoPeriodo: number;
+  };
+}
+
+/**
+ * Cliente HTTP de contas a pagar e fluxo de caixa (FIN-01). Gerar obrigação e pagar exigem FINANCEIRO_GERENCIAR;
+ * estornar, ESTORNO_APROVAR; consultar, FINANCEIRO_CONSULTAR ou RELATORIO_CONSULTAR. Erros: OBRIGACAO_JA_GERADA,
+ * PEDIDO_NAO_FATURAVEL, VALOR_ACIMA_DO_SALDO, DATA_FUTURA, BAIXA_JA_ESTORNADA, BAIXA_NAO_ESTORNAVEL,
+ * CHAVE_OPERACAO_REUTILIZADA. Reenviar com a mesma `chaveOperacao` devolve o lançamento original (repetido).
+ */
+export function clienteFinanceiro(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/financeiro`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const contas = '/contas-pagar';
+  const consulta = (params: Record<string, string | number | undefined>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  return {
+    contas(
+      filtro: {
+        situacao?: SituacaoContaPagar;
+        origem?: OrigemContaPagar;
+        fornecedorId?: string;
+        vencimentoDe?: string;
+        vencimentoAte?: string;
+        limite?: number;
+        deslocamento?: number;
+      } = {},
+    ) {
+      return chamar<ResumoContaPagar[]>(`${contas}${consulta(filtro)}`);
+    },
+    conta: (contaId: string) => chamar<ContaPagar>(`${contas}/${id(contaId)}`),
+    /** Um pedido de compra gera uma única obrigação. */
+    gerarDeCompra: (obrigacao: NovaObrigacaoCompra) => chamar<ContaPagar>(`${contas}/compras`, 'POST', obrigacao),
+    gerarDespesa: (despesa: NovaDespesa) => chamar<ContaPagar>(`${contas}/despesas`, 'POST', despesa),
+    pagar: (contaId: string, parcelaId: string, pagamento: NovoPagamentoContaPagar) =>
+      chamar<ResultadoBaixaContaPagar>(`${contas}/${id(contaId)}/parcelas/${id(parcelaId)}/baixas`, 'POST', pagamento),
+    estornar: (contaId: string, baixaId: string, estorno: { chaveOperacao: string; motivo: string }) =>
+      chamar<ResultadoBaixaContaPagar>(`${contas}/${id(contaId)}/baixas/${id(baixaId)}/estornos`, 'POST', estorno),
+    /** Saídas por dia: realizado (pagamentos menos estornos) separado do previsto (saldo por vencimento). */
+    fluxoCaixa: (periodo: { de?: string; ate?: string } = {}) =>
+      chamar<FluxoCaixa>(`/fluxo-caixa${consulta(periodo)}`),
   };
 }
 
@@ -1736,4 +2045,126 @@ export interface StatusPerifericos {
   balanca: SituacaoPeriferico;
   /** Largura do cupom em colunas (impressoras de 58 mm usam 32; de 80 mm, 42 ou 48). */
   colunas: number;
+}
+
+// ---------- Conciliação de cartão e Pix (FIN-02) ----------
+
+export type MeioConciliacao = 'CARTAO_DEBITO' | 'CARTAO_CREDITO' | 'PIX';
+export type StatusConciliacao = 'CONCILIADA' | 'PENDENTE' | 'RESOLVIDA';
+export type DivergenciaConciliacao = 'SEM_REGISTRO' | 'VALOR_DIFERENTE';
+export type AcaoResolucao = 'ACEITAR_DIVERGENCIA' | 'ESTORNADA_EXTERNAMENTE';
+
+export interface ArquivoConciliacao {
+  id: string;
+  adquirente: string;
+  nomeArquivo: string | null;
+  linhas: number;
+  conciliadas: number;
+  pendentes: number;
+  /** Transações do arquivo que já existiam (arquivos que se sobrepõem): nada foi duplicado. */
+  ignoradas: number;
+  /** Referências já importadas com valor bruto diferente; a existente foi mantida. */
+  referenciasConflitantes: string[];
+  /** `true` quando o mesmo conteúdo já tinha sido importado: nada novo foi gravado. */
+  repetido: boolean;
+}
+
+export interface TransacaoConciliacao {
+  id: string;
+  arquivoId: string;
+  linha: number;
+  tipo: 'VENDA' | 'ESTORNO';
+  meio: MeioConciliacao;
+  referenciaExterna: string;
+  dataTransacao: string;
+  dataCredito: string | null;
+  valorBruto: number;
+  taxa: number;
+  valorLiquido: number;
+  status: StatusConciliacao;
+  divergencia: DivergenciaConciliacao | null;
+  /** Valor do pagamento ou da restituição encontrado no PDV, quando há. */
+  valorSistema: number | null;
+  vendaId: string | null;
+  resolucaoAcao: AcaoResolucao | null;
+  resolucaoMotivo: string | null;
+}
+
+export interface ResumoConciliacao {
+  de: string | null;
+  ate: string | null;
+  bruto: number;
+  taxas: number;
+  estornos: number;
+  /** Vendas líquidas menos estornos líquidos, por data da transação. */
+  recebimentoLiquido: number;
+  conciliadas: number;
+  pendentes: number;
+  resolvidas: number;
+  porMeio: { meio: MeioConciliacao; bruto: number; taxas: number; liquido: number }[];
+  /** Pagamentos de cartão ou Pix do PDV sem transação no extrato importado. */
+  pagamentosSemRetorno: {
+    vendaId: string;
+    numeroVenda: number;
+    meio: MeioConciliacao;
+    referenciaExterna: string;
+    valor: number;
+  }[];
+}
+
+/**
+ * Cliente HTTP da conciliação. Importar, reprocessar e resolver exigem CONCILIACAO_GERENCIAR; consultar aceita
+ * também RELATORIO_CONSULTAR. A conciliação só lê o PDV: nunca cobra, baixa estoque nem cria venda.
+ */
+export function clienteConciliacao(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/conciliacao`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const periodo = (de?: string, ate?: string) => {
+    const p = new URLSearchParams();
+    if (de) p.set('de', de);
+    if (ate) p.set('ate', ate);
+    return p;
+  };
+
+  return {
+    /**
+     * Importa o extrato (CSV `tipo;meio;referencia;data;data_credito;bruto;taxa;liquido`). Importar o mesmo conteúdo
+     * de novo devolve o arquivo original com `repetido: true`. Erros: ARQUIVO_INVALIDO, CABECALHO_INVALIDO.
+     */
+    importar: (adquirente: string, csv: string, nomeArquivo?: string) =>
+      chamar<ArquivoConciliacao>('/arquivos', 'POST', { adquirente, csv, ...(nomeArquivo ? { nomeArquivo } : {}) }),
+    arquivo: (arquivoId: string) => chamar<ArquivoConciliacao>(`/arquivos/${encodeURIComponent(arquivoId)}`),
+    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string } = {}) {
+      const p = periodo(filtro.de, filtro.ate);
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.meio) p.set('meio', filtro.meio);
+      return chamar<TransacaoConciliacao[]>(`/transacoes${p.size > 0 ? `?${p.toString()}` : ''}`);
+    },
+    transacao: (transacaoId: string) => chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}`),
+    resumo(de?: string, ate?: string) {
+      const p = periodo(de, ate);
+      return chamar<ResumoConciliacao>(`/resumo${p.size > 0 ? `?${p.toString()}` : ''}`);
+    },
+    /** Reavalia as pendências contra o PDV atual (idempotente). */
+    reprocessar: () =>
+      chamar<{ avaliadas: number; conciliadas: number; pendentes: number }>('/reprocessamento', 'POST'),
+    /** Encerra uma pendência com motivo. Erros: TRANSACAO_NAO_PENDENTE, ACAO_INCOMPATIVEL. */
+    resolver: (transacaoId: string, acao: AcaoResolucao, motivo: string) =>
+      chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}/resolucao`, 'POST', { acao, motivo }),
+  };
 }

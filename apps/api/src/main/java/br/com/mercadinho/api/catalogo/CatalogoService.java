@@ -23,7 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class CatalogoService {
 
     public record Produto(UUID id, String sku, String descricao, Unidade unidade, BigDecimal preco, boolean ativo,
-                          List<Codigo> codigos) {
+                          List<Codigo> codigos, boolean pesavel, String codigoBalanca, List<Embalagem> embalagens) {
+    }
+
+    /** `fator` é quanto da unidade de venda do produto cabe na embalagem (ex.: caixa com 12 unidades = 12). */
+    public record Embalagem(UUID id, String nome, String tipo, BigDecimal fator, boolean ativo) {
     }
 
     public record Codigo(UUID id, String codigo) {
@@ -33,7 +37,8 @@ public class CatalogoService {
                                  UUID operadorId, String motivo) {
     }
 
-    private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal preco, boolean ativo) {
+    private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal preco, boolean ativo,
+                                boolean pesavel, String codigoBalanca) {
     }
 
     private static final int LIMITE_PADRAO = 50;
@@ -56,7 +61,7 @@ public class CatalogoService {
         int lim = limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
         String like = "%" + termo.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         List<ProdutoLinha> linhas = jdbc.sql("""
-                select p.id, p.sku, p.descricao, p.unidade, p.preco_atual as preco, p.ativo
+                select p.id, p.sku, p.descricao, p.unidade, p.preco_atual as preco, p.ativo, p.pesavel, p.codigo_balanca
                 from produto p
                 where p.loja_id = :loja and (p.ativo or :inativos)
                   and (:vazio
@@ -106,7 +111,14 @@ public class CatalogoService {
     @Transactional
     public Produto criar(SessaoUsuario ator, String sku, String descricao, Unidade unidade, BigDecimal preco,
                          Set<String> codigos) {
+        return criar(ator, sku, descricao, unidade, preco, codigos, false, null);
+    }
+
+    @Transactional
+    public Produto criar(SessaoUsuario ator, String sku, String descricao, Unidade unidade, BigDecimal preco,
+                         Set<String> codigos, boolean pesavel, String codigoBalanca) {
         UUID lojaId = ator.lojaId();
+        String plu = validarPesavel(unidade, pesavel, codigoBalanca);
         String skuNorm = sku.trim();
         BigDecimal precoNorm = validarPreco(preco);
         Set<String> codigosNorm = new LinkedHashSet<>();
@@ -121,9 +133,10 @@ public class CatalogoService {
             exigirSkuLivre(lojaId, skuNorm);
             codigosNorm.forEach(c -> exigirCodigoLivre(lojaId, c, null));
             jdbc.sql("""
-                    insert into produto (id, loja_id, sku, descricao, unidade, preco_atual)
-                    values (:id, :loja, :sku, :descricao, :unidade, :preco)
+                    insert into produto (id, loja_id, sku, descricao, unidade, preco_atual, pesavel, codigo_balanca)
+                    values (:id, :loja, :sku, :descricao, :unidade, :preco, :pesavel, :plu)
                     """)
+                    .param("pesavel", pesavel).param("plu", plu)
                     .param("id", id).param("loja", lojaId).param("sku", skuNorm).param("descricao", descricao.trim())
                     .param("unidade", unidade.name()).param("preco", precoNorm).update();
             abrirPreco(lojaId, id, precoNorm, ator.usuarioId(), "Preço inicial");
@@ -132,22 +145,49 @@ public class CatalogoService {
             throw duplicado(e);
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "PRODUTO_CRIADO", "PRODUTO", id.toString(),
-                "sku=" + skuNorm + " preco=" + precoNorm.toPlainString());
+                "sku=" + skuNorm + " preco=" + precoNorm.toPlainString() + (pesavel ? " pesavel plu=" + plu : ""));
         return obter(lojaId, id);
     }
 
     @Transactional
     public Produto atualizar(SessaoUsuario ator, UUID produtoId, String descricao, Unidade unidade, boolean ativo) {
+        ProdutoLinha atual = linha(ator.lojaId(), produtoId);
+        return atualizar(ator, produtoId, descricao, unidade, ativo, atual.pesavel(), atual.codigoBalanca());
+    }
+
+    @Transactional
+    public Produto atualizar(SessaoUsuario ator, UUID produtoId, String descricao, Unidade unidade, boolean ativo,
+                             Boolean pesavelInformado, String codigoBalancaInformado) {
         UUID lojaId = ator.lojaId();
-        linha(lojaId, produtoId);
-        jdbc.sql("""
-                update produto set descricao = :d, unidade = :u, ativo = :a, atualizado_em = now()
-                where id = :id and loja_id = :l
-                """)
-                .param("d", descricao.trim()).param("u", unidade.name()).param("a", ativo)
-                .param("id", produtoId).param("l", lojaId).update();
+        ProdutoLinha atual = linha(lojaId, produtoId);
+        // clientes anteriores à CAT-02 não enviam estes campos: mantém o que já está cadastrado
+        boolean pesavel = pesavelInformado == null ? atual.pesavel() : pesavelInformado;
+        String codigoBalanca = pesavelInformado == null ? atual.codigoBalanca() : codigoBalancaInformado;
+        String plu = validarPesavel(unidade, pesavel, codigoBalanca);
+        if (unidade.inteira()) {
+            boolean fracionada = jdbc.sql("""
+                    select exists (select 1 from produto_embalagem
+                                   where produto_id = :p and loja_id = :l and fator <> trunc(fator))
+                    """).param("p", produtoId).param("l", lojaId).query(Boolean.class).single();
+            if (fracionada) {
+                throw new NegocioException(HttpStatus.CONFLICT, "FATOR_INCOMPATIVEL",
+                        "Há embalagem com fator fracionado; ajuste-a antes de usar uma unidade inteira.");
+            }
+        }
+        try {
+            jdbc.sql("""
+                    update produto set descricao = :d, unidade = :u, ativo = :a, pesavel = :pes, codigo_balanca = :plu,
+                                       atualizado_em = now()
+                    where id = :id and loja_id = :l
+                    """)
+                    .param("d", descricao.trim()).param("u", unidade.name()).param("a", ativo)
+                    .param("pes", pesavel).param("plu", plu)
+                    .param("id", produtoId).param("l", lojaId).update();
+        } catch (DuplicateKeyException e) {
+            throw duplicado(e);
+        }
         auditoria.registrar(lojaId, ator.usuarioId(), "PRODUTO_ALTERADO", "PRODUTO", produtoId.toString(),
-                "unidade=" + unidade + " ativo=" + ativo);
+                "unidade=" + unidade + " ativo=" + ativo + " pesavel=" + pesavel + (plu == null ? "" : " plu=" + plu));
         return obter(lojaId, produtoId);
     }
 
@@ -200,11 +240,138 @@ public class CatalogoService {
         return obter(lojaId, produtoId);
     }
 
+    // ---------- embalagens ----------
+
+    @Transactional(readOnly = true)
+    public List<Embalagem> embalagens(UUID lojaId, UUID produtoId, boolean incluirInativas) {
+        return jdbc.sql("""
+                select id, nome, tipo, fator, ativo from produto_embalagem
+                where produto_id = :p and loja_id = :l and (ativo or :todas)
+                order by fator, lower(nome)
+                """).param("p", produtoId).param("l", lojaId).param("todas", incluirInativas)
+                .query(Embalagem.class).list();
+    }
+
+    /** Embalagem ativa do produto na loja, para converter um recebimento; 404 se não houver. */
+    @Transactional(readOnly = true)
+    public Embalagem embalagemAtiva(UUID lojaId, UUID produtoId, UUID embalagemId) {
+        return jdbc.sql("""
+                select id, nome, tipo, fator, ativo from produto_embalagem
+                where id = :e and produto_id = :p and loja_id = :l and ativo
+                """).param("e", embalagemId).param("p", produtoId).param("l", lojaId)
+                .query(Embalagem.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "EMBALAGEM_NAO_ENCONTRADA",
+                        "Embalagem não encontrada, inativa ou de outro produto."));
+    }
+
+    @Transactional
+    public Produto adicionarEmbalagem(SessaoUsuario ator, UUID produtoId, String nome, String tipo, BigDecimal fator) {
+        UUID lojaId = ator.lojaId();
+        ProdutoLinha produto = linha(lojaId, produtoId);
+        String n = validarNomeEmbalagem(nome);
+        String t = validarTipoEmbalagem(tipo);
+        BigDecimal f = validarFator(fator, produto.unidade());
+        try {
+            jdbc.sql("""
+                    insert into produto_embalagem (id, loja_id, produto_id, nome, tipo, fator)
+                    values (:id, :l, :p, :n, :t, :f)
+                    """).param("id", UUID.randomUUID()).param("l", lojaId).param("p", produtoId)
+                    .param("n", n).param("t", t).param("f", f).update();
+        } catch (DuplicateKeyException e) {
+            throw embalagemDuplicada();
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "EMBALAGEM_CRIADA", "PRODUTO", produtoId.toString(),
+                "nome=" + n + " tipo=" + t + " fator=" + f.toPlainString());
+        return obter(lojaId, produtoId);
+    }
+
+    /** O novo fator vale para recebimentos futuros; os já confirmados guardam o fator da época. */
+    @Transactional
+    public Produto alterarEmbalagem(SessaoUsuario ator, UUID produtoId, UUID embalagemId, String nome, String tipo,
+                                    BigDecimal fator, boolean ativo) {
+        UUID lojaId = ator.lojaId();
+        ProdutoLinha produto = linha(lojaId, produtoId);
+        String n = validarNomeEmbalagem(nome);
+        String t = validarTipoEmbalagem(tipo);
+        BigDecimal f = validarFator(fator, produto.unidade());
+        int linhas;
+        try {
+            linhas = jdbc.sql("""
+                    update produto_embalagem set nome = :n, tipo = :t, fator = :f, ativo = :a
+                    where id = :e and produto_id = :p and loja_id = :l
+                    """).param("n", n).param("t", t).param("f", f).param("a", ativo)
+                    .param("e", embalagemId).param("p", produtoId).param("l", lojaId).update();
+        } catch (DuplicateKeyException e) {
+            throw embalagemDuplicada();
+        }
+        if (linhas == 0) {
+            throw new NegocioException(HttpStatus.NOT_FOUND, "EMBALAGEM_NAO_ENCONTRADA", "Embalagem não encontrada.");
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "EMBALAGEM_ALTERADA", "PRODUTO", produtoId.toString(),
+                "embalagem=" + embalagemId + " nome=" + n + " fator=" + f.toPlainString() + " ativo=" + ativo);
+        return obter(lojaId, produtoId);
+    }
+
     // ---------- apoio ----------
+
+    /** Pesável exige unidade de peso e código de balança; o código é guardado sem zeros à esquerda. */
+    private static String validarPesavel(Unidade unidade, boolean pesavel, String codigoBalanca) {
+        String c = codigoBalanca == null ? "" : codigoBalanca.trim();
+        if (!pesavel) {
+            if (!c.isEmpty()) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "CODIGO_BALANCA_INVALIDO",
+                        "O código de balança só vale para produto pesável.");
+            }
+            return null;
+        }
+        if (unidade != Unidade.KG && unidade != Unidade.G) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PESAVEL_UNIDADE_INVALIDA",
+                    "Produto pesável deve ser vendido em KG ou G.");
+        }
+        if (!c.matches("[0-9]{1,10}") || c.matches("0+")) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CODIGO_BALANCA_INVALIDO",
+                    "Informe o código de balança (PLU) com 1 a 10 dígitos, diferente de zero.");
+        }
+        return c.replaceFirst("^0+", "");
+    }
+
+    private static String validarNomeEmbalagem(String nome) {
+        String n = nome == null ? "" : nome.trim();
+        if (n.isEmpty() || n.length() > 40) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "EMBALAGEM_INVALIDA", "Informe o nome da embalagem (até 40 caracteres).");
+        }
+        return n;
+    }
+
+    private static String validarTipoEmbalagem(String tipo) {
+        String t = tipo == null ? "" : tipo.trim().toUpperCase();
+        if (!t.equals("CX") && !t.equals("PCT")) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "EMBALAGEM_INVALIDA", "O tipo da embalagem é CX (caixa) ou PCT (pacote).");
+        }
+        return t;
+    }
+
+    /** Fator maior que zero, até 3 casas; produto em unidade inteira só aceita fator inteiro. */
+    private static BigDecimal validarFator(BigDecimal fator, Unidade unidade) {
+        if (fator == null || fator.signum() <= 0 || fator.stripTrailingZeros().scale() > 3
+                || fator.compareTo(new BigDecimal("99999999999.999")) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "FATOR_INVALIDO",
+                    "O fator deve ser maior que zero, com no máximo 3 casas decimais.");
+        }
+        if (unidade.inteira() && fator.stripTrailingZeros().scale() > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "FATOR_INVALIDO",
+                    "Produtos em " + unidade + " aceitam apenas fator inteiro.");
+        }
+        return fator.setScale(3);
+    }
+
+    private NegocioException embalagemDuplicada() {
+        return new NegocioException(HttpStatus.CONFLICT, "EMBALAGEM_DUPLICADA", "O produto já tem uma embalagem com este nome.");
+    }
 
     private ProdutoLinha linha(UUID lojaId, UUID produtoId) {
         return jdbc.sql("""
-                select id, sku, descricao, unidade, preco_atual as preco, ativo
+                select id, sku, descricao, unidade, preco_atual as preco, ativo, pesavel, codigo_balanca
                 from produto where id = :id and loja_id = :l
                 """).param("id", produtoId).param("l", lojaId).query(ProdutoLinha.class).optional()
                 .orElseThrow(this::naoEncontrado);
@@ -213,7 +380,8 @@ public class CatalogoService {
     private Produto completar(UUID lojaId, ProdutoLinha l) {
         List<Codigo> codigos = jdbc.sql("select id, codigo from produto_codigo where produto_id = :p and loja_id = :l order by criado_em, codigo")
                 .param("p", l.id()).param("l", lojaId).query(Codigo.class).list();
-        return new Produto(l.id(), l.sku(), l.descricao(), l.unidade(), l.preco(), l.ativo(), codigos);
+        return new Produto(l.id(), l.sku(), l.descricao(), l.unidade(), l.preco(), l.ativo(), codigos, l.pesavel(),
+                l.codigoBalanca(), embalagens(lojaId, l.id(), false));
     }
 
     private void abrirPreco(UUID lojaId, UUID produtoId, BigDecimal preco, UUID operadorId, String motivo) {
@@ -260,6 +428,10 @@ public class CatalogoService {
     /** Corrida entre requisições: o índice único do banco é a garantia final. */
     private NegocioException duplicado(DuplicateKeyException e) {
         String m = String.valueOf(e.getMessage());
+        if (m.contains("ux_produto_loja_codigo_balanca")) {
+            return new NegocioException(HttpStatus.CONFLICT, "CODIGO_BALANCA_DUPLICADO",
+                    "Este código de balança já pertence a outro produto.");
+        }
         if (m.contains("ux_produto_loja_sku")) {
             return new NegocioException(HttpStatus.CONFLICT, "SKU_DUPLICADO", "Já existe um produto com este SKU.");
         }

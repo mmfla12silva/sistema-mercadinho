@@ -1,7 +1,7 @@
 import { ErroApi, type Produto } from '@mercadinho/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Pdv, type CatalogoPdv } from './Pdv';
+import { Pdv, type BalancaPdv, type CatalogoPdv } from './Pdv';
 
 afterEach(cleanup);
 
@@ -148,5 +148,47 @@ describe('PDV: conexão instável e rascunho (PWA-01)', () => {
     await ler('7891000200202');
     expect(total()).toMatch(/58,30/);
     expect(aoMudar).toHaveBeenLastCalledWith(expect.objectContaining({ itens: expect.arrayContaining([expect.objectContaining({ produtoId: 'p2' })]) }));
+  });
+});
+
+describe('PDV: etiqueta de balança (CAT-02)', () => {
+  const etiqueta = '2000123003506';
+  const queijo = produtos[2] as Produto;
+
+  it('etiqueta de balança entra com a quantidade fracionada lida pela API', async () => {
+    const balanca: BalancaPdv = {
+      interpretarEtiqueta: vi.fn(async () => ({
+        perfilId: 'b', equipamento: 'Balança', produto: queijo, quantidade: 0.35, precoUnitario: 39.99, total: 14,
+        saldo: 5, saldoSuficiente: true,
+      })),
+    };
+    render(<Pdv balanca={balanca} catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler(etiqueta);
+    expect(balanca.interpretarEtiqueta).toHaveBeenCalledWith(etiqueta);
+    expect(total()).toBe('R$ 14,00'); // 0,350 × 39,99 = 13,9965
+    expect(screen.getAllByText(/0,35 /).length).toBeGreaterThan(0);
+  });
+
+  it('código que não é etiqueta segue como código de barras comum', async () => {
+    const balanca: BalancaPdv = {
+      interpretarEtiqueta: vi.fn(async () => {
+        throw new ErroApi(404, 'ETIQUETA_NAO_RECONHECIDA', 'não é etiqueta');
+      }),
+    };
+    render(<Pdv balanca={balanca} catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    expect(total()).toBe('R$ 24,90');
+  });
+
+  it('etiqueta inválida explica o erro e mantém o carrinho', async () => {
+    const balanca: BalancaPdv = {
+      interpretarEtiqueta: vi.fn(async () => {
+        throw new ErroApi(400, 'ETIQUETA_DIGITO_INVALIDO', 'O dígito verificador da etiqueta não confere.');
+      }),
+    };
+    render(<Pdv balanca={balanca} catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103'); // 400 aqui também é de etiqueta, pois o mock responde igual
+    expect(screen.getByRole('status').textContent).toMatch(/dígito verificador.*carrinho foi mantido/);
+    expect(campo().value).toBe('7891000100103');
   });
 });
