@@ -2,6 +2,7 @@ import {
   clienteCaixa,
   clienteBalanca,
   clienteCatalogo,
+  clienteClientes,
   clienteVendas,
   consultarSaude,
   consultarSessao,
@@ -26,7 +27,7 @@ import { esquecerTurno, guardarTurno, lerTurnoGuardado, motivoDaContingencia } f
 import { useContingenciaCaixa, type ContingenciaCaixa } from './offline/contingenciaCaixa';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
-import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoVendasPdv } from './pdv/Pdv';
+import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
@@ -118,6 +119,10 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
       localizarPorReferencia: (r) => c.localizarPorReferencia(r),
       ultimaDoTurno: async (turnoId) => (await c.vendas({ turnoId })).reduce<VendaRegistrada | null>((a, v) => (!a || v.numero > a.numero ? v : a), null),
     };
+  }, [sessao.loja.id, token]);
+  const clientes = useMemo<ServicoClientesPdv>(() => {
+    const c = clienteClientes(sessao.loja.id, token, API_URL);
+    return { buscar: (q) => c.buscar(q, { limite: 10 }), fiado: (id) => c.fiado(id) };
   }, [sessao.loja.id, token]);
   const balanca = useMemo(() => clienteBalanca(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   // No Desktop, imprimir e ler a balança passam pelo IPC; na Web não há periféricos.
@@ -240,6 +245,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
   return (
     <Pdv
       vendas={turno ? vendas : undefined}
+      clientes={turno ? clientes : undefined}
       impressao={impressao}
       pesar={periferico?.lerPeso}
       balanca={balanca}

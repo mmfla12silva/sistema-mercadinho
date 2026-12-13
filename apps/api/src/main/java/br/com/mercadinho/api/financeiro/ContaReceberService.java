@@ -312,8 +312,7 @@ public class ContaReceberService {
      * Gera o título de fiado de uma venda: ligado à venda e ao cliente, com vencimento em 15 ou 30 dias (o prazo
      * padrão da loja, quando não informado) contados da data da venda, referência provisória até a decisão da loja
      * (#24). O saldo em aberto do cliente bloqueia um novo título (409 CLIENTE_BLOQUEADO_FIADO), sob bloqueio por
-     * cliente. Reenvio com a mesma chave devolve o título original. O cadastro do cliente é a CLI-01 (#34): até lá o
-     * identificador é gravado como informado.
+     * cliente. Reenvio com a mesma chave devolve o título original. O cliente precisa ter cadastro válido (CLI-01).
      */
     @Transactional
     public ResultadoConta gerarFiado(SessaoUsuario ator, UUID vendaId, UUID clienteId, String chave, BigDecimal valor,
@@ -332,6 +331,13 @@ public class ContaReceberService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PRAZO_FIADO_INVALIDO", "O prazo do fiado deve ser 15 ou 30 dias.");
         }
         travarCliente(lojaId, clienteId);
+        // CLI-01: o fiado só existe para cliente com cadastro válido (da loja e ativo).
+        Boolean clienteAtivo = jdbc.sql("select ativo from cliente where id = :id and loja_id = :l")
+                .param("id", clienteId).param("l", lojaId).query(Boolean.class).optional().orElse(null);
+        if (clienteAtivo == null || !clienteAtivo) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CLIENTE_INVALIDO",
+                    "O fiado exige um cliente com cadastro válido e ativo nesta loja.");
+        }
         String impressao = hash("FIADO|" + vendaId + "|" + clienteId + "|" + v.toPlainString() + "|"
                 + (prazoDias == null ? "padrao" : prazoDias));
         ResultadoConta repetido = reenvioSeExistir(lojaId, chaveNorm, impressao);
@@ -995,6 +1001,11 @@ public class ContaReceberService {
     private static BigDecimal[] zeros() {
         BigDecimal z = BigDecimal.ZERO.setScale(2);
         return new BigDecimal[] {z, z, z, z};
+    }
+
+    /** Toma o bloqueio por cliente (para o PDV, antes do turno), mantido até o fim da transação. */
+    public void bloquearCliente(UUID lojaId, UUID clienteId) {
+        travarCliente(lojaId, clienteId);
     }
 
     /** Bloqueio por cliente: serializa novos títulos de fiado e estornos do mesmo cliente até o fim da transação. */

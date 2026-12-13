@@ -50,9 +50,15 @@ public class VendaController {
             @NotBlank @Size(max = 80) String chaveOperacao,
             @NotNull UUID turnoId,
             @NotEmpty @Size(max = VendaService.MAX_ITENS) List<@Valid @NotNull ItemRequisicao> itens,
-            @NotEmpty @Size(max = VendaService.MAX_PAGAMENTOS) List<@Valid @NotNull PagamentoRequisicao> pagamentos,
+            @Size(max = VendaService.MAX_PAGAMENTOS) List<@Valid @NotNull PagamentoRequisicao> pagamentos,
             @Valid AprovacaoRequisicao aprovacaoDesconto,
-            @Valid ContingenciaRequisicao contingencia) {
+            @Valid ContingenciaRequisicao contingencia,
+            UUID clienteId,
+            @Valid FiadoRequisicao fiado) {
+    }
+
+    /** Parte do total a prazo: valor e prazo (15 ou 30 dias; omitido usa o padrão da loja). Exige `clienteId`. */
+    public record FiadoRequisicao(@NotNull BigDecimal valor, Integer prazoDias) {
     }
 
     /** Venda concluída sem rede (PDV-04): `realizadaEm` é o horário do terminal, só informativo. */
@@ -87,18 +93,26 @@ public class VendaController {
             + "Com `contingencia` (venda concluída sem rede, PDV-04) a API reconfere a política da loja: 409 "
             + "CONTINGENCIA_NAO_PERMITIDA, CONTINGENCIA_TERMINAL_NAO_PERMITIDO, CONTINGENCIA_MEIO_NAO_PERMITIDO ou "
             + "CONTINGENCIA_DESCONTO_NAO_PERMITIDO; a venda guarda origem, horário e versão da política. "
+            + "Cliente e fiado (CLI-01): `clienteId` identifica um cliente cadastrado e ativo da loja (409 CLIENTE_INVALIDO ou "
+            + "CLIENTE_INATIVO); com ele, qualquer saldo de fiado em aberto bloqueia a venda (409 CLIENTE_BLOQUEADO_FIADO) "
+            + "em qualquer meio de pagamento. `fiado` {valor, prazoDias 15|30} deixa essa parte do total a prazo e gera o título "
+            + "na mesma transação (exige clienteId: 400 CLIENTE_OBRIGATORIO); cartão, Pix e dinheiro cobrem o restante, e "
+            + "pagamentos pode ser vazio quando o fiado cobre tudo. Contingência não aceita cliente nem fiado "
+            + "(409 CONTINGENCIA_CLIENTE_NAO_PERMITIDO). "
             + "409: ESTOQUE_INSUFICIENTE (só com saldo negativo desligado), PRECO_ALTERADO, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
             + "CHAVE_OPERACAO_REUTILIZADA")
     public ResponseEntity<Venda> finalizar(@PathVariable UUID lojaId, @Valid @RequestBody VendaRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.PDV_OPERAR);
         var itens = r.itens().stream()
                 .map(i -> new ItemVenda(i.produtoId(), i.quantidade(), i.desconto(), i.precoEsperado())).toList();
-        var pagamentos = r.pagamentos().stream()
+        var pagamentos = (r.pagamentos() == null ? List.<PagamentoRequisicao>of() : r.pagamentos()).stream()
                 .map(p -> new PagamentoVenda(p.meio(), p.valor(), p.referenciaExterna())).toList();
         var aprovacao = r.aprovacaoDesconto() == null ? null
                 : new VendaService.AprovacaoDesconto(r.aprovacaoDesconto().email(), r.aprovacaoDesconto().senha());
         var origem = r.contingencia() == null ? null : new VendaService.Contingencia(r.contingencia().realizadaEm());
-        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos, aprovacao, origem);
+        var fiado = r.fiado() == null ? null : new VendaService.Fiado(r.fiado().valor(), r.fiado().prazoDias());
+        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos, aprovacao, origem,
+                r.clienteId(), fiado);
         return ResponseEntity.status(res.repetido() ? HttpStatus.OK : HttpStatus.CREATED).body(res.venda());
     }
 

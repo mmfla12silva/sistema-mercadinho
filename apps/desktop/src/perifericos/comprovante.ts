@@ -48,7 +48,13 @@ export function validarComprovante(valor: unknown): ComprovanteDados | null {
     itens.push({ descricao, unidade: i.unidade as Unidade, quantidade, precoUnitario, desconto, total });
   }
 
-  if (!Array.isArray(r.pagamentos) || r.pagamentos.length === 0 || r.pagamentos.length > 10) return null;
+  // Venda toda a prazo (fiado) não tem pagamentos; sem fiado, ao menos um.
+  const fiadoBruto = registro(r.fiado);
+  const fiado = fiadoBruto && numero(fiadoBruto.valor, 0.01) !== null && texto(fiadoBruto.cliente)
+    ? { valor: numero(fiadoBruto.valor, 0.01) as number, cliente: texto(fiadoBruto.cliente) as string }
+    : undefined;
+  if (r.fiado != null && !fiado) return null;
+  if (!Array.isArray(r.pagamentos) || (r.pagamentos.length === 0 && !fiado) || r.pagamentos.length > 10) return null;
   const pagamentos: ComprovanteDados['pagamentos'] = [];
   for (const bruto of r.pagamentos) {
     const p = registro(bruto);
@@ -66,5 +72,5 @@ export function validarComprovante(valor: unknown): ComprovanteDados | null {
   const troco = numero(r.troco);
   if (subtotal === null || descontoTotal === null || total === null || totalPago === null || troco === null) return null;
 
-  return { loja, operador, terminal, numero: numeroVenda, emitidoEm, itens, subtotal, descontoTotal, total, totalPago, troco, pagamentos };
+  return { loja, operador, terminal, numero: numeroVenda, emitidoEm, itens, subtotal, descontoTotal, total, totalPago, troco, pagamentos, ...(fiado ? { fiado } : {}) };
 }

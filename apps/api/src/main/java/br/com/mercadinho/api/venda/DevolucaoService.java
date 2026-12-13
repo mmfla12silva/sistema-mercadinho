@@ -195,6 +195,15 @@ public class DevolucaoService {
         if (existente != null) {
             return reenvio(lojaId, existente, impressao);
         }
+        // Venda com parte a prazo: abater o saldo do título e tratar o excedente depende da política da loja (#33, #34).
+        // Até lá, nada é restituído em dinheiro pelo que o cliente ainda não pagou.
+        Integer fiado = jdbc.sql("select count(*) from conta_receber where venda_id = :v and loja_id = :l and origem = 'FIADO'")
+                .param("v", vendaId).param("l", lojaId).query(Integer.class).single();
+        if (fiado > 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "DEVOLUCAO_VENDA_FIADO_NAO_SUPORTADA",
+                    "Venda com fiado: o abatimento do saldo e o tratamento do excedente aguardam a política aprovada pela loja. "
+                            + "Trate o título de fiado antes e registre a devolução com a gerência.");
+        }
 
         Map<UUID, ItemOriginal> originais = new LinkedHashMap<>();
         jdbc.sql(SELECT_ITENS_ORIGINAIS).param("v", vendaId).param("l", lojaId).query(ItemOriginal.class).list()

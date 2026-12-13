@@ -1656,7 +1656,15 @@ export interface NovaVenda {
   chaveOperacao: string;
   turnoId: string;
   itens: NovoItemVenda[];
+  /** Pode ficar vazio quando o `fiado` cobre todo o total. */
   pagamentos: NovoPagamentoVenda[];
+  /**
+   * Cliente cadastrado e ativo da loja (CLI-01). Com ele, qualquer saldo de fiado em aberto bloqueia a venda
+   * (`CLIENTE_BLOQUEADO_FIADO`), seja qual for o meio de pagamento. Sem rede o PDV não envia este campo.
+   */
+  clienteId?: string;
+  /** Parte do total a prazo (15 ou 30 dias; omitido usa o padrão da loja). Exige `clienteId`. */
+  fiado?: { valor: number; prazoDias?: 15 | 30 };
   /** Obrigatória se houver desconto e o operador não puder aprová-lo; a API valida e audita o aprovador. */
   aprovacaoDesconto?: AprovacaoDescontoVenda;
   /**
@@ -1706,6 +1714,10 @@ export interface VendaRegistrada {
   realizadaEm: string | null;
   itens: ItemVendaRegistrado[];
   pagamentos: PagamentoVendaRegistrado[];
+  /** Cliente identificado na venda; nulo na venda avulsa. */
+  clienteId: string | null;
+  /** Parte do total deixada a prazo (título de fiado); 0 sem fiado. */
+  fiado: number;
 }
 
 /** Cliente HTTP das vendas. A API valida loja, permissão, turno, preço e estoque; os métodos só repassam o token. */
@@ -1732,7 +1744,8 @@ export function clienteVendas(
     /**
      * Finaliza a venda numa transação. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve a venda
      * original sem nova cobrança, baixa de estoque ou comprovante. Erros: ESTOQUE_INSUFICIENTE, PRECO_ALTERADO,
-     * TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA.
+     * TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA, CLIENTE_INVALIDO, CLIENTE_INATIVO,
+     * CLIENTE_BLOQUEADO_FIADO, CLIENTE_OBRIGATORIO, CONTINGENCIA_CLIENTE_NAO_PERMITIDO.
      */
     finalizar: (venda: NovaVenda) => chamar<VendaRegistrada>('', 'POST', venda),
     venda: (vendaId: string) => chamar<VendaRegistrada>(`/${encodeURIComponent(vendaId)}`),
@@ -1747,6 +1760,114 @@ export function clienteVendas(
       const achadas = await this.vendas({ referenciaPagamento });
       return achadas[0] ?? null;
     },
+  };
+}
+
+// ---------- Clientes e fiado (CLI-01) ----------
+
+/**
+ * Cliente da loja. Quem não tem CLIENTE_GERENCIAR recebe o documento mascarado (`documentoMascarado`) e nenhum
+ * contato (`telefone` e `email` nulos).
+ */
+export interface Cliente {
+  id: string;
+  nome: string;
+  documento: string;
+  documentoMascarado: boolean;
+  telefone: string | null;
+  email: string | null;
+  ativo: boolean;
+  criadoEm: string;
+  atualizadoEm: string | null;
+}
+
+export interface NovoCliente {
+  nome: string;
+  /** CPF ou CNPJ válido, com ou sem pontuação. */
+  documento: string;
+  telefone?: string;
+  email?: string;
+}
+
+/** Campos ausentes ficam como estão. Trocar o documento ou inativar exige CLIENTE_GERENCIAR. */
+export interface AlteracaoCliente {
+  nome?: string;
+  documento?: string;
+  telefone?: string;
+  email?: string;
+  ativo?: boolean;
+}
+
+export interface VendaDoCliente {
+  id: string;
+  numero: number;
+  criadoEm: string;
+  total: number;
+  status: string;
+  fiado: number;
+}
+
+export interface TituloDoCliente {
+  id: string;
+  numero: number;
+  vendaId: string;
+  valor: number;
+  saldo: number;
+  vencimento: string;
+  prazoDias: number | null;
+  criadoEm: string;
+}
+
+export interface HistoricoCliente {
+  clienteId: string;
+  fiado: SituacaoFiadoCliente;
+  vendas: VendaDoCliente[];
+  titulos: TituloDoCliente[];
+}
+
+/**
+ * Cliente HTTP do cadastro de clientes. Cadastrar e alterar contato: CLIENTE_CADASTRAR ou CLIENTE_GERENCIAR; buscar e
+ * consultar também vale para quem opera o PDV; histórico: CLIENTE_GERENCIAR ou FINANCEIRO_CONSULTAR. Erros:
+ * CLIENTE_DUPLICADO (informa o cadastro existente), DOCUMENTO_INVALIDO, NOME_INVALIDO, TELEFONE_INVALIDO,
+ * EMAIL_INVALIDO, CLIENTE_NAO_ENCONTRADO, CLIENTE_COM_FIADO_ABERTO.
+ */
+export function clienteClientes(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/clientes`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+
+  return {
+    cadastrar: (cliente: NovoCliente) => chamar<Cliente>('', 'POST', cliente),
+    alterar: (clienteId: string, alteracao: AlteracaoCliente) => chamar<Cliente>(`/${id(clienteId)}`, 'PUT', alteracao),
+    cliente: (clienteId: string) => chamar<Cliente>(`/${id(clienteId)}`),
+    /** Busca parcial por nome, documento ou telefone; por padrão só clientes ativos. */
+    buscar(q: string, opcoes: { incluirInativos?: boolean; limite?: number } = {}) {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      if (opcoes.incluirInativos) p.set('incluirInativos', 'true');
+      if (opcoes.limite) p.set('limite', String(opcoes.limite));
+      return chamar<Cliente[]>(p.size > 0 ? `?${p.toString()}` : '');
+    },
+    /** Busca exata pelo CPF ou CNPJ; 404 CLIENTE_NAO_ENCONTRADO se não houver cadastro. */
+    porDocumento: (documento: string) => chamar<Cliente>(`/documento/${id(documento)}`),
+    /** Saldo em aberto e bloqueio: o PDV avisa antes de fechar a venda. A API revalida na finalização. */
+    fiado: (clienteId: string) => chamar<SituacaoFiadoCliente>(`/${id(clienteId)}/fiado`),
+    historico: (clienteId: string) => chamar<HistoricoCliente>(`/${id(clienteId)}/historico`),
   };
 }
 
@@ -2355,6 +2476,8 @@ export interface ComprovanteDados {
   totalPago: number;
   troco: number;
   pagamentos: PagamentoComprovante[];
+  /** Parte do total deixada a prazo (fiado), com o nome do cliente; sem ela a venda foi toda paga. */
+  fiado?: { valor: number; cliente: string };
 }
 
 /** Por que um periférico não atendeu: o PDV mostra a mensagem e mantém a venda registrada. */

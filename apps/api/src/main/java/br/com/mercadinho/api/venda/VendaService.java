@@ -6,10 +6,12 @@ import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
+import br.com.mercadinho.api.cliente.ClienteService;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import br.com.mercadinho.api.contingencia.ContingenciaService;
 import br.com.mercadinho.api.estoque.LoteService;
+import br.com.mercadinho.api.financeiro.ContaReceberService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +45,13 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Última unidade:</b> a baixa é uma atualização condicional do saldo no banco, então vendas simultâneas do
  * mesmo produto são serializadas pela linha do saldo. A política aprovada para o piloto permite saldo negativo; com
  * `mercadinho.estoque.permitir-saldo-negativo=false` só vence quem encontra saldo suficiente.
+ *
+ * <p><b>Cliente e fiado (CLI-01):</b> a venda pode identificar um cliente cadastrado e ativo da loja
+ * (`clienteId`); com a identificação, qualquer saldo de fiado em aberto bloqueia a venda (409
+ * CLIENTE_BLOQUEADO_FIADO), seja qual for o meio de pagamento, sob o bloqueio do cliente que serializa vendas
+ * simultâneas. O fiado é a parte do total que fica a prazo (15 ou 30 dias); gera o título na mesma transação, sem
+ * entrar no caixa nem em venda_pagamento. Sem cadastro válido não há fiado. A venda de contingência (sem rede) não
+ * aceita cliente nem fiado, porque o saldo não pode ser verificado.
  */
 @Service
 public class VendaService {
@@ -64,6 +73,10 @@ public class VendaService {
     public record Contingencia(OffsetDateTime realizadaEm) {
     }
 
+    /** Parte do total a prazo: valor e prazo em dias (15 ou 30; nulo usa o padrão da loja). Exige cliente identificado. */
+    public record Fiado(BigDecimal valor, Integer prazoDias) {
+    }
+
     public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
     }
 
@@ -81,7 +94,7 @@ public class VendaService {
     public record Venda(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                         BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
                         OffsetDateTime criadoEm, String origem, OffsetDateTime realizadaEm,
-                        List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos) {
+                        List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos, UUID clienteId, BigDecimal fiado) {
     }
 
     /** `repetido` é verdadeiro quando a chave já tinha uma venda concluída (reenvio): nada novo foi gravado. */
@@ -90,7 +103,8 @@ public class VendaService {
 
     private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                               BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
-                              OffsetDateTime criadoEm, String impressao, String origem, OffsetDateTime realizadaEm) {
+                              OffsetDateTime criadoEm, String impressao, String origem, OffsetDateTime realizadaEm,
+                              UUID clienteId, BigDecimal fiado) {
     }
 
     private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal precoAtual,
@@ -109,7 +123,9 @@ public class VendaService {
 
     private static final String SELECT_VENDA = """
             select id, numero, turno_id, operador_id, status, subtotal, desconto_total, desconto_aprovador_id, total, total_pago, troco,
-                   criado_em, impressao, origem, realizada_em
+                   criado_em, impressao, origem, realizada_em, cliente_id,
+                   coalesce((select sum(c.valor_bruto) from conta_receber c where c.venda_id = venda.id
+                             and c.loja_id = venda.loja_id and c.origem = 'FIADO'), 0) as fiado
             from venda
             """;
 
@@ -120,10 +136,13 @@ public class VendaService {
     private final ConfiguracaoService configuracao;
     private final LoteService lotes;
     private final ContingenciaService contingencia;
+    private final ClienteService clientes;
+    private final ContaReceberService contas;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
                         ConfiguracaoService configuracao, LoteService lotes, ContingenciaService contingencia,
+                        ClienteService clientes, ContaReceberService contas,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
@@ -132,6 +151,8 @@ public class VendaService {
         this.configuracao = configuracao;
         this.lotes = lotes;
         this.contingencia = contingencia;
+        this.clientes = clientes;
+        this.contas = contas;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -144,13 +165,20 @@ public class VendaService {
     @Transactional
     public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
                                     List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao) {
-        return finalizar(ator, chave, turnoId, pedidos, pagamentosPedidos, aprovacao, null);
+        return finalizar(ator, chave, turnoId, pedidos, pagamentosPedidos, aprovacao, null, null, null);
     }
 
     @Transactional
     public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
                                     List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao,
                                     Contingencia origemContingencia) {
+        return finalizar(ator, chave, turnoId, pedidos, pagamentosPedidos, aprovacao, origemContingencia, null, null);
+    }
+
+    @Transactional
+    public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
+                                    List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao,
+                                    Contingencia origemContingencia, UUID clienteId, Fiado fiadoPedido) {
         UUID lojaId = ator.lojaId();
         String chaveNorm = chave == null ? "" : chave.trim();
         if (chaveNorm.isEmpty() || chaveNorm.length() > 80) {
@@ -163,19 +191,43 @@ public class VendaService {
         if (pedidos == null || pedidos.isEmpty() || pedidos.size() > MAX_ITENS) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "ITENS_INVALIDOS", "Informe de 1 a " + MAX_ITENS + " itens.");
         }
-        if (pagamentosPedidos == null || pagamentosPedidos.isEmpty() || pagamentosPedidos.size() > MAX_PAGAMENTOS) {
+        if (pagamentosPedidos == null) {
+            pagamentosPedidos = List.of();
+        }
+        if ((pagamentosPedidos.isEmpty() && fiadoPedido == null) || pagamentosPedidos.size() > MAX_PAGAMENTOS) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTOS_INVALIDOS",
                     "Informe de 1 a " + MAX_PAGAMENTOS + " pagamentos.");
         }
         List<ItemVenda> itens = pedidos.stream().map(VendaService::normalizar).toList();
         List<PagamentoVenda> pagamentos = pagamentosPedidos.stream().map(VendaService::normalizar).toList();
+        Fiado fiado = normalizar(fiadoPedido);
+        if (fiado != null && clienteId == null) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CLIENTE_OBRIGATORIO",
+                    "O fiado exige um cliente identificado e com cadastro válido.");
+        }
+        if (origemContingencia != null && (clienteId != null || fiado != null)) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CONTINGENCIA_CLIENTE_NAO_PERMITIDO",
+                    "Sem conexão não é possível identificar cliente nem vender a prazo: o saldo de fiado não pode ser verificado.");
+        }
         boolean comDesconto = itens.stream().anyMatch(i -> i.desconto().signum() > 0);
-        String impressao = impressao(turnoId, itens, pagamentos);
+        String impressao = impressao(turnoId, itens, pagamentos, clienteId, fiado);
 
         // Reenvio comum (inclusive depois de timeout): devolve a venda original sem tocar em mais nada.
         VendaLinha existente = porChave(lojaId, chaveNorm);
         if (existente != null) {
             return reenvio(lojaId, existente, impressao);
+        }
+
+        // Cliente identificado: o bloqueio por cliente serializa vendas e estornos do mesmo cliente (ordem: cliente e
+        // depois turno, a mesma do estorno de fiado). Reconfere a chave após a espera, para o reenvio não ser bloqueado.
+        if (clienteId != null) {
+            contas.bloquearCliente(lojaId, clienteId);
+            existente = porChave(lojaId, chaveNorm);
+            if (existente != null) {
+                return reenvio(lojaId, existente, impressao);
+            }
+            clientes.exigirCadastroValido(lojaId, clienteId);
+            contas.exigirFiadoLiberado(lojaId, clienteId);
         }
 
         // O turno é travado antes de qualquer lançamento: vendas e movimentos do mesmo turno são serializados.
@@ -246,15 +298,17 @@ public class VendaService {
                 naoDinheiro = naoDinheiro.add(pg.valor());
             }
         }
-        if (naoDinheiro.compareTo(total) > 0) {
+        BigDecimal valorFiado = fiado == null ? BigDecimal.ZERO : fiado.valor();
+        BigDecimal coberto = naoDinheiro.add(valorFiado);
+        if (coberto.compareTo(total) > 0) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTO_EXCEDE_TOTAL",
-                    "Cartão e Pix somam " + naoDinheiro.toPlainString() + ", acima do total de " + total.toPlainString()
+                    "Cartão, Pix e fiado somam " + coberto.toPlainString() + ", acima do total de " + total.toPlainString()
                             + ". Só o dinheiro admite troco.");
         }
-        BigDecimal dinheiroDevido = total.subtract(naoDinheiro);
+        BigDecimal dinheiroDevido = total.subtract(coberto);
         if (dinheiroRecebido.compareTo(dinheiroDevido) < 0) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PAGAMENTO_INSUFICIENTE", "Os pagamentos somam "
-                    + naoDinheiro.add(dinheiroRecebido).toPlainString() + ", abaixo do total de " + total.toPlainString() + ".");
+                    + coberto.add(dinheiroRecebido).toPlainString() + ", abaixo do total de " + total.toPlainString() + ".");
         }
         BigDecimal troco = dinheiroRecebido.subtract(dinheiroDevido);
         if (dinheiroDevido.signum() == 0 && dinheiroRecebido.signum() > 0) {
@@ -269,9 +323,9 @@ public class VendaService {
         int criado = jdbc.sql("""
                 insert into venda (id, loja_id, numero, chave_operacao, impressao, turno_id, operador_id, subtotal,
                                    desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id,
-                                   origem, realizada_em, politica_contingencia_versao)
+                                   origem, realizada_em, politica_contingencia_versao, cliente_id)
                 values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov,
-                        :origem, :realizada, :versaoCont)
+                        :origem, :realizada, :versaoCont, :cliente)
                 on conflict (loja_id, chave_operacao) do nothing
                 """)
                 .param("id", vendaId).param("l", lojaId).param("n", numero).param("chave", chaveNorm).param("imp", impressao)
@@ -279,7 +333,7 @@ public class VendaService {
                 .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
                 .param("aprov", aprovadorId).param("origem", origemContingencia == null ? "ONLINE" : "CONTINGENCIA")
                 .param("realizada", origemContingencia == null ? null : origemContingencia.realizadaEm())
-                .param("versaoCont", versaoContingencia).update();
+                .param("versaoCont", versaoContingencia).param("cliente", clienteId).update();
         if (criado == 0) {
             return reenvio(lojaId, porChave(lojaId, chaveNorm), impressao);
         }
@@ -312,10 +366,16 @@ public class VendaService {
                         "Esta transação de pagamento já está registrada em uma venda desta loja.");
             }
         }
+        if (fiado != null) {
+            // Título de fiado na mesma transação: sob o bloqueio do cliente já tomado, recusa o que passar do total.
+            contas.gerarFiado(ator, vendaId, clienteId, "venda-fiado-" + vendaId, fiado.valor(), fiado.prazoDias());
+        }
         auditoria.registrar(lojaId, ator.usuarioId(), "VENDA_CONCLUIDA", "VENDA", vendaId.toString(),
                 "numero=" + numero + " turno=" + turnoId + " itens=" + linhas.size() + " total=" + total.toPlainString()
                         + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString()
                         + (aprovadorId == null ? "" : " aprovador=" + aprovadorId)
+                        + (clienteId == null ? "" : " cliente=" + clienteId)
+                        + (fiado == null ? "" : " fiado=" + fiado.valor().toPlainString())
                         + (origemContingencia == null ? "" : " contingencia=v" + versaoContingencia
                                 + " realizadaEm=" + origemContingencia.realizadaEm()));
         if (aprovadorId != null) {
@@ -508,7 +568,7 @@ public class VendaService {
                 where venda_id = :v and loja_id = :l order by meio, id
                 """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
         return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
-                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos);
+                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos, l.clienteId(), l.fiado());
     }
 
     // ---------- apoio ----------
@@ -532,6 +592,21 @@ public class VendaService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PRECO_INVALIDO", "O preço esperado deve ser maior que zero, com até 2 casas.");
         }
         return new ItemVenda(i.produtoId(), q.setScale(3), d.setScale(2), esperado == null ? null : esperado.setScale(2));
+    }
+
+    private static Fiado normalizar(Fiado f) {
+        if (f == null) {
+            return null;
+        }
+        BigDecimal v = f.valor();
+        if (v == null || v.signum() <= 0 || v.stripTrailingZeros().scale() > 2 || v.compareTo(MAX_VALOR) > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "VALOR_INVALIDO",
+                    "O valor do fiado deve ser maior que zero, com até 2 casas decimais.");
+        }
+        if (f.prazoDias() != null && !ConfiguracaoService.PRAZOS_FIADO.contains(f.prazoDias())) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PRAZO_FIADO_INVALIDO", "O prazo do fiado deve ser 15 ou 30 dias.");
+        }
+        return new Fiado(v.setScale(2), f.prazoDias());
     }
 
     private static PagamentoVenda normalizar(PagamentoVenda p) {
@@ -558,7 +633,8 @@ public class VendaService {
     }
 
     /** Resumo estável do conteúdo; a ordem dos itens e dos pagamentos não altera o resultado. */
-    private static String impressao(UUID turnoId, List<ItemVenda> itens, List<PagamentoVenda> pagamentos) {
+    private static String impressao(UUID turnoId, List<ItemVenda> itens, List<PagamentoVenda> pagamentos, UUID clienteId,
+                                    Fiado fiado) {
         List<String> linhas = new ArrayList<>();
         for (ItemVenda i : itens) {
             linhas.add("I|" + i.produtoId() + "|" + i.quantidade().toPlainString() + "|" + i.desconto().toPlainString()
@@ -567,6 +643,12 @@ public class VendaService {
         for (PagamentoVenda p : pagamentos) {
             linhas.add("P|" + p.meio() + "|" + p.valor().toPlainString() + "|"
                     + (p.referenciaExterna() == null ? "" : p.referenciaExterna().toLowerCase()));
+        }
+        if (clienteId != null) {
+            linhas.add("C|" + clienteId);
+        }
+        if (fiado != null) {
+            linhas.add("F|" + fiado.valor().toPlainString() + "|" + (fiado.prazoDias() == null ? "padrao" : fiado.prazoDias()));
         }
         linhas.sort(Comparator.naturalOrder());
         try {

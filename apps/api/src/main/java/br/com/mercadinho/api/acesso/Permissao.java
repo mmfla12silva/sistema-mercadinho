@@ -22,7 +22,9 @@ public enum Permissao {
     CONCILIACAO_GERENCIAR("Importar extratos de cartão e Pix, reprocessar e resolver divergências de conciliação"),
     FINANCEIRO_GERENCIAR("Gerar contas a pagar e registrar pagamentos"),
     FINANCEIRO_CONSULTAR("Consultar contas a pagar e o fluxo de caixa"),
-    RECEBIVEL_RECEBER("Registrar recebimentos (baixas) de contas a receber, inclusive fiado");
+    RECEBIVEL_RECEBER("Registrar recebimentos (baixas) de contas a receber, inclusive fiado"),
+    CLIENTE_CADASTRAR("Cadastrar e consultar clientes da loja"),
+    CLIENTE_GERENCIAR("Alterar e inativar clientes e consultar o histórico e o saldo de fiado");
 
     private final String descricao;
 

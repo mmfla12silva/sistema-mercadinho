@@ -17,7 +17,7 @@ const catalogo = {
 
 const registrada = (meio: 'DINHEIRO' | 'PIX', valor: number, referencia: string | null = null): VendaRegistrada => ({
   id: 'v1', numero: 9, turnoId: 't1', operadorId: 'u1', status: 'CONCLUIDA', subtotal: 24.9, descontoTotal: 0, descontoAprovadorId: null,
-  total: 24.9, totalPago: valor, troco: Math.round((valor - 24.9) * 100) / 100, criadoEm: '2026-12-12T15:00:00Z', origem: 'ONLINE', realizadaEm: null,
+  total: 24.9, totalPago: valor, troco: Math.round((valor - 24.9) * 100) / 100, criadoEm: '2026-12-12T15:00:00Z', origem: 'ONLINE', realizadaEm: null, clienteId: null, fiado: 0,
   itens: [{ id: 'i1', produtoId: 'p1', sku: 'ARROZ5', descricao: 'Arroz 5kg', unidade: 'UN', quantidade: 1, precoUnitario: 24.9, desconto: 0, total: 24.9 }],
   pagamentos: [{ id: 'g1', meio, valor, referenciaExterna: referencia }],
 });
