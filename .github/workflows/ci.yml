@@ -95,3 +95,28 @@ jobs:
           ./ops/ensaio-restauracao.ps1 -Ambiente 'CI (descartável)' -SemRegistro
       - if: always()
         run: docker compose --profile ops down -v
+
+  migracoes:
+    name: Migrações compatíveis com o retorno de versão
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compara as migrações com a base do PR
+        shell: pwsh
+        run: ./ops/verificar-migracoes.ps1 -Base origin/${{ github.base_ref }}
+
+  virada:
+    name: Ensaio de virada (implantação, falha, retorno)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Ambiente descartável e segredos efêmeros gerados pelo próprio roteiro. Prova: a migração que falha aciona o
+      # retorno automático, vendas e fila de sincronização sobrevivem, o backup pré-implantação é restaurável.
+      - name: Ensaio de virada
+        shell: pwsh
+        run: ./ops/ensaio-virada.ps1 -Ambiente 'CI (descartável)' -SemRegistro
+      - if: always()
+        run: docker compose -p mercadinho-ensaio --profile ops --profile web down -v
