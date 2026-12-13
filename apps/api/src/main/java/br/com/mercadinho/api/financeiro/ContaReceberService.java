@@ -183,10 +183,10 @@ public class ContaReceberService {
     }
 
     private static final String SELECT_CONTA = """
-            select c.id, c.numero, c.origem, c.venda_id, v.numero as venda_numero, c.venda_pagamento_id, c.cliente_id,
-                   c.intermediario, c.prazo_dias, c.descricao, c.valor_bruto, c.taxa_total, c.valor_liquido,
+            select c.id, c.numero, c.origem, c.venda_id, coalesce(v.numero, 0) as venda_numero, c.venda_pagamento_id,
+                   c.cliente_id, c.intermediario, c.prazo_dias, c.descricao, c.valor_bruto, c.taxa_total, c.valor_liquido,
                    c.criado_por, c.criado_em
-            from conta_receber c join venda v on v.id = c.venda_id and v.loja_id = c.loja_id
+            from conta_receber c left join venda v on v.id = c.venda_id and v.loja_id = c.loja_id
             """;
 
     private static final String SELECT_BAIXA = """
@@ -293,7 +293,7 @@ public class ContaReceberService {
         String origem = "PIX".equals(pagamento.meio()) ? PIX : CARTAO;
         String descricao = ("PIX".equals(origem) ? "Pix" : credito ? "Cartão de crédito " + parcelas.size() + "x" : "Cartão de débito")
                 + " - venda " + venda.numero();
-        UUID id = inserir(ator, origem, venda.id(), pagamentoId, null, inter, null, descricao, chaveNorm, impressao, parcelas);
+        UUID id = inserir(ator, origem, venda.id(), pagamentoId, null, inter, null, descricao, chaveNorm, impressao, parcelas, null);
         if (liquidado) {
             List<ParcelaLinha> criadas = parcelasDe(lojaId, id);
             for (ParcelaLinha p : criadas) {
@@ -373,16 +373,31 @@ public class ContaReceberService {
         LocalDate dataVenda = venda.criadoEm().atZoneSameInstant(fuso).toLocalDate();
         List<ParcelaEntrada> parcelas = List.of(new ParcelaEntrada(dataVenda.plusDays(prazo), v, BigDecimal.ZERO.setScale(2)));
         UUID id = inserir(ator, FIADO, vendaId, null, clienteId, null, prazo, "Fiado - venda " + venda.numero(), chaveNorm,
-                impressao, parcelas);
+                impressao, parcelas, null);
         auditoria.registrar(lojaId, ator.usuarioId(), "FIADO_GERADO", "CONTA_RECEBER", id.toString(),
                 "venda=" + venda.numero() + " cliente=" + clienteId + " valor=" + v.toPlainString() + " prazo=" + prazo
                         + " vencimento=" + parcelas.get(0).vencimento() + " chave=" + chaveNorm);
         return new ResultadoConta(obter(lojaId, id), false);
     }
 
+    /**
+     * Título de fiado de saldo de abertura (MIG-02): sem venda e sem prazo de 15 ou 30 dias, com o saldo em aberto na
+     * data de corte e o vencimento herdado da caderneta anterior. Não é receita do período: só o recebimento (baixa)
+     * entra no caixa. Chamado pela migração, que já validou o cliente e tomou o bloqueio dele na mesma transação.
+     */
+    @Transactional
+    public UUID gerarAbertura(SessaoUsuario ator, UUID aberturaTituloId, UUID clienteId, String descricao,
+                              LocalDate vencimento, BigDecimal saldo) {
+        BigDecimal v = valorMonetario(saldo);
+        String chave = "abertura-" + aberturaTituloId;
+        String impressao = hash("ABERTURA|" + aberturaTituloId + "|" + clienteId + "|" + v.toPlainString() + "|" + vencimento);
+        return inserir(ator, FIADO, null, null, clienteId, null, null, descricao, chave, impressao,
+                List.of(new ParcelaEntrada(vencimento, v, BigDecimal.ZERO.setScale(2))), aberturaTituloId);
+    }
+
     private UUID inserir(SessaoUsuario ator, String origem, UUID vendaId, UUID pagamentoId, UUID clienteId,
                          String intermediario, Integer prazo, String descricao, String chave, String impressao,
-                         List<ParcelaEntrada> parcelas) {
+                         List<ParcelaEntrada> parcelas, UUID aberturaId) {
         UUID lojaId = ator.lojaId();
         BigDecimal bruto = parcelas.stream().map(ParcelaEntrada::valorBruto).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal taxas = parcelas.stream().map(ParcelaEntrada::taxa).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -398,13 +413,13 @@ public class ContaReceberService {
         int criado = jdbc.sql("""
                 insert into conta_receber (id, loja_id, numero, origem, venda_id, venda_pagamento_id, cliente_id,
                                            intermediario, prazo_dias, descricao, chave_operacao, impressao, valor_bruto,
-                                           taxa_total, valor_liquido, criado_por)
-                values (:id, :l, :n, :o, :v, :p, :c, :i, :pz, :d, :chave, :imp, :b, :t, :liq, :u)
+                                           taxa_total, valor_liquido, criado_por, abertura_titulo_id)
+                values (:id, :l, :n, :o, :v, :p, :c, :i, :pz, :d, :chave, :imp, :b, :t, :liq, :u, :ab)
                 on conflict (loja_id, chave_operacao) do nothing
                 """).param("id", id).param("l", lojaId).param("n", numero).param("o", origem).param("v", vendaId)
                 .param("p", pagamentoId).param("c", clienteId).param("i", intermediario).param("pz", prazo)
                 .param("d", descricao).param("chave", chave).param("imp", impressao).param("b", bruto).param("t", taxas)
-                .param("liq", bruto.subtract(taxas)).param("u", ator.usuarioId()).update();
+                .param("liq", bruto.subtract(taxas)).param("u", ator.usuarioId()).param("ab", aberturaId).update();
         if (criado == 0) {
             throw new NegocioException(HttpStatus.CONFLICT, "CHAVE_OPERACAO_REUTILIZADA",
                     "Esta chave de operação já foi usada em outra requisição simultânea; reenvie.");

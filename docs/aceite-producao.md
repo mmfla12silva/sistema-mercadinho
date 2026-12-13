@@ -18,7 +18,8 @@ o resultado escritos por quem executou. **Enquanto houver linha pendente impedit
 | #29 FIN-02 | Conciliação de cartão e Pix | Integrado na `main` (PR #67); validação com extrato real pendente |
 | #33 FIN-03 | Contas a receber e agenda de liquidação (cartão, Pix e fiado) | API entregue (`ContaReceberIntegracaoTest`); homologação na loja, decisão de vencimento (#24) e política de devolução de fiado pendentes; PDV a prazo depende de #34 |
 | #34 CLI-01 | Cadastro de clientes e venda a prazo no PDV | API e PDV Web/Desktop entregues (`ClienteFiadoIntegracaoTest`, `Pdv.cliente.test.tsx`); homologação na loja, decisão de identificação e política de devolução de fiado pendentes |
-| #35, #36, #37, #38, #39 | Fechamento financeiro, documentos de compra, promoções, segurança, migração de saldos | **Não entregues** |
+| #35, #36, #37, #38 | Fechamento financeiro, documentos de compra, promoções, segurança | **Não entregues** |
+| #39 | Migração de saldos de abertura (MIG-02) | API entregue; ensaio com os dados reais da loja pendente |
 
 Consequência: os cenários de migração de saldos e privacidade e o fiado de ponta a ponta no PDV (seções 3 e 4) **não podem
 ser testados ainda** e ficam como bloqueio de entrada, não como "não se aplica". Cartão parcelado e as regras do fiado
@@ -59,7 +60,7 @@ Preencha só depois de executar. "Bloqueio" indica o card que precisa existir an
 | 2 | Reconexão: queda no meio de venda e de contagem, fila após reinício, conflito entre aparelhos | Testes de fila e conexão (Web, Mobile) | Desligar a rede, reconectar e conferir pendências e ausência de duplicidade | Homologação de #30 na loja | _pendente_ | _pendente_ | _pendente_ |
 | 3 | Falha de periférico: leitor, impressora, gaveta e balança | Nenhuma | Desligar o aparelho no meio da venda e reimprimir; venda original preservada | Equipamento do piloto | _pendente_ | _pendente_ | _pendente_ |
 | 4 | Restauração de backup no ambiente de homologação, com RPO e RTO medidos | `ops/ensaio-restauracao.ps1` (local) | Repetir em homologação e comparar com as metas | Ambiente de homologação separado (#31) | _pendente_ | _pendente_ | _pendente_ |
-| 5 | Migração com dados existentes e retorno de versão | Flyway aplicado nos testes | Ensaio em cópia de homologação, incluindo volta de versão | Ensaio com #31 e entrega de #39 | _pendente_ | _pendente_ | _pendente_ |
+| 5 | Migração com dados existentes e retorno de versão | Flyway aplicado nos testes | Ensaio em cópia de homologação, incluindo volta de versão | Ensaio com #31 e com a carga de #39 | _pendente_ | _pendente_ | _pendente_ |
 | 6 | Volumes observados (itens por venda, vendas por hora, produtos) | Nenhuma | Medir no piloto e comparar com o dimensionamento | Piloto assistido | _pendente_ | _pendente_ | _pendente_ |
 | 7 | Autorização por perfil e loja em cada canal | Seção 2 e `AcessoIntegracaoTest` | Perfil sem permissão tenta a ação em cada canal | Login nos clientes (#44) | _pendente_ | _pendente_ | _pendente_ |
 
@@ -100,7 +101,7 @@ loja (#24). Com #34, o bloqueio da venda a cliente identificado (inclusive à vi
 | Recebimento em outro turno (#13, #33) | API entregue (dinheiro no numerário do turno receptor, Pix no meio correto); falta homologar na loja | pendente |
 | Pagamento confirmado com retorno incerto (#11, #29) | #29 integrado; falta validar com extrato real | pendente |
 | Fechamento com pendências, se houver venda offline (#13, #23, #30) | #23 não entregue; #30 integrado | bloqueado |
-| Saldo antigo, se houver migração (#39) | #39 | bloqueado |
+| Saldo antigo, se houver migração (#39) | #39 | API entregue; ensaio e conciliação com a caderneta real pendentes |
 | Ciclo fiscal aplicável (#14) | Decisão fiscal (#2); emissor real | _pendente_ |
 
 ## 6. Autorização de entrada em produção

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteSaldosAbertura, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -483,6 +483,42 @@ describe('clienteMigracao', () => {
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/migracao/cargas/c%2F1');
     const c = clienteMigracao('l', 't', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
     await expect(c.importar({ chaveCarga: 'k', csv: 'x' })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('clienteSaldosAbertura', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('simula e importa com data de corte, origem, chave da carga e token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteSaldosAbertura('loja 1', 'tok', 'http://api', f({ totalLinhas: 1, linhas: [] }));
+    await c.simular({ dataCorte: '2026-12-12', csv: 'tipo;saldo', totalControleReceber: 230 });
+    await c.importar({ chaveCarga: 'mig-1', origemDados: 'Caderneta anterior', dataCorte: '2026-12-12', csv: 'x' });
+    expect(chamadas.map((x) => x.url)).toEqual([
+      'http://api/api/v1/lojas/loja%201/migracao/saldos-abertura/simulacao',
+      'http://api/api/v1/lojas/loja%201/migracao/saldos-abertura',
+    ]);
+    expect((chamadas[1]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).totalControleReceber).toBe(230);
+    expect(JSON.parse(String(chamadas[1]?.init?.body)).chaveCarga).toBe('mig-1');
+  });
+
+  it('consulta cargas e segregados e traduz o total de controle divergente em ErroApi', async () => {
+    chamadas.length = 0;
+    const c = clienteSaldosAbertura('l', 't', '', f([]));
+    await c.carga('c/1');
+    await c.segregados();
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/migracao/saldos-abertura/c%2F1',
+      '/api/v1/lojas/l/migracao/saldos-abertura/segregados',
+    ]);
+    const e = clienteSaldosAbertura('l', 't', '', f({ codigo: 'TOTAL_CONTROLE_DIVERGE', mensagem: 'x' }, 422));
+    await expect(e.importar({ chaveCarga: 'k', origemDados: 'Sistema', dataCorte: '2026-12-12', csv: 'x' })).rejects.toMatchObject({ status: 422 });
   });
 });
 

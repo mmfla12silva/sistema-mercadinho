@@ -38,6 +38,8 @@ public class ContaPagarService {
 
     public static final String COMPRA = "COMPRA";
     public static final String DESPESA = "DESPESA";
+    /** Saldo de abertura (MIG-02): dívida anterior à virada, que não é compra recebida nem despesa do período. */
+    public static final String ABERTURA = "ABERTURA";
     public static final String ABERTA = "ABERTA";
     public static final String PARCIAL = "PARCIAL";
     public static final String QUITADA = "QUITADA";
@@ -217,6 +219,38 @@ public class ContaPagarService {
         // Despesa com competência em período fechado é lançamento direto: recusada (ajuste auditado, FIN-04).
         periodos.exigirAberto(lojaId, competencia);
         return inserir(ator, DESPESA, null, fornecedorId, desc, cat, doc, competencia, chaveNorm, impressao, parcelas);
+    }
+
+    /**
+     * Obrigação de saldo de abertura (MIG-02): o saldo em aberto na data de corte, com o vencimento herdado da
+     * origem. Fica fora de compras recebidas e de despesas (origem própria, sem competência); só o pagamento
+     * (baixa) é saída de caixa. Chamado pela migração, que já validou o fornecedor.
+     */
+    @Transactional
+    public UUID gerarAbertura(SessaoUsuario ator, UUID aberturaTituloId, UUID fornecedorId, String descricao,
+                              String documentoRef, LocalDate vencimento, BigDecimal saldo) {
+        UUID lojaId = ator.lojaId();
+        BigDecimal v = valorMonetario(saldo);
+        int numero = jdbc.sql("""
+                insert into conta_pagar_contador (loja_id, ultimo) values (:l, 1)
+                on conflict (loja_id) do update set ultimo = conta_pagar_contador.ultimo + 1
+                returning ultimo
+                """).param("l", lojaId).query(Integer.class).single();
+        UUID id = UUID.randomUUID();
+        String impressao = hash("ABERTURA|" + aberturaTituloId + "|" + fornecedorId + "|" + v.toPlainString() + "|" + vencimento);
+        jdbc.sql("""
+                insert into conta_pagar (id, loja_id, numero, origem, fornecedor_id, descricao, documento_ref,
+                                         chave_operacao, impressao, valor_total, criado_por, abertura_titulo_id)
+                values (:id, :l, :n, 'ABERTURA', :f, :d, :doc, :chave, :imp, :t, :u, :ab)
+                """).param("id", id).param("l", lojaId).param("n", numero).param("f", fornecedorId)
+                .param("d", descricao).param("doc", documentoRef).param("chave", "abertura-" + aberturaTituloId)
+                .param("imp", impressao).param("t", v).param("u", ator.usuarioId()).param("ab", aberturaTituloId).update();
+        jdbc.sql("""
+                insert into conta_pagar_parcela (id, loja_id, conta_id, numero, vencimento, valor)
+                values (:id, :l, :c, 1, :v, :valor)
+                """).param("id", UUID.randomUUID()).param("l", lojaId).param("c", id).param("v", vencimento)
+                .param("valor", v).update();
+        return id;
     }
 
     private ResultadoConta inserir(SessaoUsuario ator, String origem, UUID pedidoId, UUID fornecedorId, String descricao,
@@ -429,7 +463,7 @@ public class ContaPagarService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "SITUACAO_INVALIDA", "Situação desconhecida.");
         }
         String org = origem == null || origem.isBlank() ? null : origem.trim().toUpperCase();
-        if (org != null && !Set.of(COMPRA, DESPESA).contains(org)) {
+        if (org != null && !Set.of(COMPRA, DESPESA, ABERTURA).contains(org)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "ORIGEM_INVALIDA", "Origem desconhecida.");
         }
         int lim = limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
