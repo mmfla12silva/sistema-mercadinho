@@ -24,7 +24,9 @@ public enum Permissao {
     FINANCEIRO_CONSULTAR("Consultar contas a pagar e o fluxo de caixa"),
     RECEBIVEL_RECEBER("Registrar recebimentos (baixas) de contas a receber, inclusive fiado"),
     CLIENTE_CADASTRAR("Cadastrar e consultar clientes da loja"),
-    CLIENTE_GERENCIAR("Alterar e inativar clientes e consultar o histórico e o saldo de fiado");
+    CLIENTE_GERENCIAR("Alterar e inativar clientes e consultar o histórico e o saldo de fiado"),
+    FECHAMENTO_FINANCEIRO("Fechar períodos financeiros, definir o critério de custo e lançar ajustes auditados"),
+    FECHAMENTO_REABRIR("Reabrir um período financeiro fechado");
 
     private final String descricao;
 
