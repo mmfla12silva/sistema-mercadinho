@@ -7,6 +7,7 @@ import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
+import br.com.mercadinho.api.estoque.LoteService;
 import br.com.mercadinho.api.venda.VendaService.Meio;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -120,10 +121,12 @@ public class DevolucaoService {
     private final AuditoriaService auditoria;
     private final CaixaService caixa;
     private final ConfiguracaoService configuracao;
+    private final LoteService lotes;
 
     public DevolucaoService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
-                            ConfiguracaoService configuracao) {
+                            ConfiguracaoService configuracao, LoteService lotes) {
         this.configuracao = configuracao;
+        this.lotes = lotes;
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
@@ -331,12 +334,15 @@ public class DevolucaoService {
             if (l.destino() != Destino.REVENDA) {
                 continue;
             }
+            UUID movimentoId = UUID.randomUUID();
             jdbc.sql("""
                     insert into estoque_movimento (id, loja_id, produto_id, tipo, quantidade, origem_tipo, origem_id, operador_id)
                     values (:id, :l, :p, 'DEVOLUCAO_CLIENTE', :q, 'DEVOLUCAO_ITEM', :o, :op)
                     """)
-                    .param("id", UUID.randomUUID()).param("l", lojaId).param("p", originais.get(l.vendaItemId()).produtoId())
+                    .param("id", movimentoId).param("l", lojaId).param("p", originais.get(l.vendaItemId()).produtoId())
                     .param("q", l.quantidade()).param("o", l.id()).param("op", ator.usuarioId()).update();
+            // O item volta ao(s) lote(s) de onde a venda o tirou; a linha do saldo já está travada acima.
+            lotes.gravarRazao(lojaId, movimentoId, lotes.devolver(lojaId, l.vendaItemId(), l.quantidade()), 1);
         }
     }
 
