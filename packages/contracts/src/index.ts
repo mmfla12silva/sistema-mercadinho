@@ -42,7 +42,9 @@ export type Permissao =
   | 'CAIXA_AUTORIZAR'
   | 'RELATORIO_CONSULTAR'
   | 'LOJA_CONFIGURAR'
-  | 'ALCADA_SUPERIOR';
+  | 'ALCADA_SUPERIOR'
+  | 'COMPRA_GERENCIAR'
+  | 'COMPRA_APROVAR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
@@ -238,6 +240,22 @@ export interface Fornecedor {
   nome: string;
   documento?: string | null;
   ativo: boolean;
+  contato?: string | null;
+  telefone?: string | null;
+  email?: string | null;
+  observacao?: string | null;
+}
+
+/** Dados editáveis do fornecedor (COM-01). Nome é único na loja, sem diferenciar maiúsculas. */
+export interface DadosFornecedor {
+  nome: string;
+  documento?: string;
+  contato?: string;
+  telefone?: string;
+  email?: string;
+  observacao?: string;
+  /** Só na alteração; omitido mantém ativo. Fornecedor inativo não recebe novos pedidos. */
+  ativo?: boolean;
 }
 
 /** Item do recebimento. Quantidade com até 3 casas (inteira para UN, CX e PCT); custo com até 4 casas. */
@@ -271,6 +289,11 @@ export interface ItemRecebimento {
   custoUnitario: number;
   lote?: string | null;
   validade?: string | null;
+  /** Presentes quando o item veio de uma entrega de pedido de compra. */
+  pedidoItemId?: string | null;
+  /** QUANTIDADE, CUSTO ou ambos separados por vírgula. */
+  divergencia?: string | null;
+  justificativa?: string | null;
 }
 
 export interface Recebimento {
@@ -282,6 +305,7 @@ export interface Recebimento {
   observacao?: string | null;
   operadorId: string;
   confirmadoEm: string;
+  pedidoCompraId?: string | null;
   itens: ItemRecebimento[];
 }
 
@@ -425,6 +449,165 @@ export function clienteEstoque(
     },
     criarFornecedor: (nome: string, documento?: string) =>
       chamar<Fornecedor>('/fornecedores', 'POST', { nome, documento }),
+  };
+}
+
+// ---------- Compras: fornecedores, pedidos e recebimento parcial (COM-01) ----------
+
+/** RASCUNHO, APROVADO, PARCIAL (com entrega e saldo), RECEBIDO, SALDO_CANCELADO (saldo cancelado após entrega) ou CANCELADO. */
+export type StatusPedidoCompra =
+  | 'RASCUNHO'
+  | 'APROVADO'
+  | 'PARCIAL'
+  | 'RECEBIDO'
+  | 'SALDO_CANCELADO'
+  | 'CANCELADO';
+
+export interface ItemPedidoCompraEntrada {
+  produtoId: string;
+  /** Até 3 casas (inteira para UN, CX e PCT). Um item por produto. */
+  quantidade: number;
+  /** Até 4 casas, sem negativos. A unidade é a do produto. */
+  custoUnitario: number;
+}
+
+export interface NovoPedidoCompra {
+  fornecedorId: string;
+  /** Data ISO (AAAA-MM-DD). */
+  previsaoEntrega?: string;
+  observacao?: string;
+  itens: ItemPedidoCompraEntrada[];
+}
+
+export interface ItemPedidoCompra {
+  id: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  quantidade: number;
+  custoUnitario: number;
+  quantidadeRecebida: number;
+  quantidadeCancelada: number;
+  /** Pedida − recebida − cancelada, nunca negativa. */
+  quantidadePendente: number;
+}
+
+export interface RecebimentoDoPedido {
+  id: string;
+  documentoRef?: string | null;
+  operadorId: string;
+  confirmadoEm: string;
+}
+
+export interface PedidoCompra {
+  id: string;
+  /** Sequencial por loja. */
+  numero: number;
+  fornecedorId: string;
+  fornecedorNome: string;
+  status: StatusPedidoCompra;
+  previsaoEntrega?: string | null;
+  observacao?: string | null;
+  valorTotal: number;
+  criadoPor: string;
+  criadoEm: string;
+  aprovadoPor?: string | null;
+  aprovadoEm?: string | null;
+  canceladoPor?: string | null;
+  canceladoEm?: string | null;
+  cancelamentoMotivo?: string | null;
+  itens: ItemPedidoCompra[];
+  recebimentos: RecebimentoDoPedido[];
+}
+
+export interface ResumoPedidoCompra {
+  id: string;
+  numero: number;
+  fornecedorId: string;
+  fornecedorNome: string;
+  status: StatusPedidoCompra;
+  previsaoEntrega?: string | null;
+  valorTotal: number;
+  criadoEm: string;
+}
+
+export interface ItemEntregaPedido {
+  pedidoItemId: string;
+  quantidade: number;
+  custoUnitario: number;
+  lote?: string;
+  validade?: string;
+  /** Obrigatória (422 JUSTIFICATIVA_OBRIGATORIA) quando a quantidade passa do saldo pendente ou o custo difere do pedido. */
+  justificativa?: string;
+}
+
+export interface NovaEntregaPedido {
+  /** Gere uma vez por entrega e reutilize no reenvio: a mesma chave nunca cria uma segunda entrada. */
+  chaveOperacao: string;
+  documentoRef?: string;
+  observacao?: string;
+  itens: ItemEntregaPedido[];
+}
+
+/**
+ * Cliente HTTP de compras. Criar, editar e cancelar exigem COMPRA_GERENCIAR; aprovar, COMPRA_APROVAR; receber,
+ * ESTOQUE_MOVIMENTAR. Erros: PEDIDO_NAO_EDITAVEL, PEDIDO_NAO_APROVAVEL, PEDIDO_NAO_RECEBIVEL, PEDIDO_NAO_CANCELAVEL,
+ * JUSTIFICATIVA_OBRIGATORIA, CHAVE_OPERACAO_REUTILIZADA, FORNECEDOR_INATIVO.
+ */
+export function clienteCompras(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const pedidos = '/compras/pedidos';
+
+  return {
+    pedidos(filtro: { status?: StatusPedidoCompra; fornecedorId?: string; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.fornecedorId) p.set('fornecedorId', filtro.fornecedorId);
+      if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
+      if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
+      const qs = p.toString();
+      return chamar<ResumoPedidoCompra[]>(`${pedidos}${qs ? `?${qs}` : ''}`);
+    },
+    pedido: (pedidoId: string) => chamar<PedidoCompra>(`${pedidos}/${id(pedidoId)}`),
+    criarPedido: (pedido: NovoPedidoCompra) => chamar<PedidoCompra>(pedidos, 'POST', pedido),
+    /** Só em rascunho: substitui fornecedor, previsão, observação e itens. */
+    atualizarPedido: (pedidoId: string, pedido: NovoPedidoCompra) =>
+      chamar<PedidoCompra>(`${pedidos}/${id(pedidoId)}`, 'PUT', pedido),
+    aprovarPedido: (pedidoId: string) => chamar<PedidoCompra>(`${pedidos}/${id(pedidoId)}/aprovar`, 'POST'),
+    /** Sem entrega cancela o pedido; com entrega parcial cancela só o saldo pendente e preserva o histórico. */
+    cancelarPedido: (pedidoId: string, motivo: string) =>
+      chamar<PedidoCompra>(`${pedidos}/${id(pedidoId)}/cancelar`, 'POST', { motivo }),
+    /** Confirma uma entrega. Reenviar com a mesma `chaveOperacao` devolve o recebimento original, sem nova entrada. */
+    receber: (pedidoId: string, entrega: NovaEntregaPedido) =>
+      chamar<Recebimento>(`${pedidos}/${id(pedidoId)}/recebimentos`, 'POST', entrega),
+    fornecedores(q?: string) {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      const qs = p.toString();
+      return chamar<Fornecedor[]>(`/fornecedores${qs ? `?${qs}` : ''}`);
+    },
+    fornecedor: (fornecedorId: string) => chamar<Fornecedor>(`/fornecedores/${id(fornecedorId)}`),
+    criarFornecedor: (dados: DadosFornecedor) => chamar<Fornecedor>('/fornecedores', 'POST', dados),
+    atualizarFornecedor: (fornecedorId: string, dados: DadosFornecedor) =>
+      chamar<Fornecedor>(`/fornecedores/${id(fornecedorId)}`, 'PUT', dados),
   };
 }
 

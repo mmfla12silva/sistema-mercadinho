@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -463,5 +463,53 @@ describe('clienteConfiguracao', () => {
   it('traduz versão desatualizada em ErroApi', async () => {
     const c = clienteConfiguracao('l', 't', '', f({ codigo: 'VERSAO_DESATUALIZADA', mensagem: 'x' }, 409));
     await expect(c.renomearLoja('X')).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('clienteCompras', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobre pedidos, aprovação, cancelamento e fornecedores com ids codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteCompras('l', 'tok', '', f({ id: 'x' }));
+    await c.pedidos({ status: 'PARCIAL', fornecedorId: 'f 1', limite: 10 });
+    await c.pedido('p/1');
+    await c.criarPedido({ fornecedorId: 'f', itens: [{ produtoId: 'p', quantidade: 2, custoUnitario: 3 }] });
+    await c.atualizarPedido('p/1', { fornecedorId: 'f', itens: [] });
+    await c.aprovarPedido('p/1');
+    await c.cancelarPedido('p/1', 'sem estoque');
+    await c.fornecedores('alfa beta');
+    await c.atualizarFornecedor('f/1', { nome: 'Alfa', ativo: false });
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/compras/pedidos?status=PARCIAL&fornecedorId=f+1&limite=10',
+      'GET /api/v1/lojas/l/compras/pedidos/p%2F1',
+      'POST /api/v1/lojas/l/compras/pedidos',
+      'PUT /api/v1/lojas/l/compras/pedidos/p%2F1',
+      'POST /api/v1/lojas/l/compras/pedidos/p%2F1/aprovar',
+      'POST /api/v1/lojas/l/compras/pedidos/p%2F1/cancelar',
+      'GET /api/v1/lojas/l/fornecedores?q=alfa+beta',
+      'PUT /api/v1/lojas/l/fornecedores/f%2F1',
+    ]);
+    expect(JSON.parse(String(chamadas[5]?.init?.body))).toEqual({ motivo: 'sem estoque' });
+  });
+
+  it('envia a entrega com a chave de operação e propaga a exigência de justificativa', async () => {
+    chamadas.length = 0;
+    const c = clienteCompras(
+      'l',
+      'tok',
+      '',
+      f({ codigo: 'JUSTIFICATIVA_OBRIGATORIA', mensagem: 'Divergência exige justificativa' }, 422),
+    );
+    await expect(
+      c.receber('p 1', { chaveOperacao: 'e-1', itens: [{ pedidoItemId: 'i', quantidade: 12, custoUnitario: 4 }] }),
+    ).rejects.toMatchObject({ codigo: 'JUSTIFICATIVA_OBRIGATORIA' });
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/compras/pedidos/p%201/recebimentos');
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('e-1');
   });
 });

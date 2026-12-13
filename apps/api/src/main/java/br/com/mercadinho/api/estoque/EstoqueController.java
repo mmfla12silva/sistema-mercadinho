@@ -24,6 +24,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -54,11 +55,19 @@ public class EstoqueController {
             @NotEmpty @Size(max = EstoqueService.MAX_ITENS) List<@Valid @NotNull ItemRequisicao> itens) {
     }
 
-    public record FornecedorRequisicao(@NotBlank @Size(max = 120) String nome, @Size(max = 20) String documento) {
+    public record FornecedorRequisicao(@NotBlank @Size(max = 120) String nome, @Size(max = 20) String documento,
+                                       @Size(max = 120) String contato, @Size(max = 30) String telefone,
+                                       @Size(max = 120) String email, @Size(max = 200) String observacao,
+                                       Boolean ativo) {
     }
 
     private static final Set<Permissao> LEITURA = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.CONTAGEM_REGISTRAR,
             Permissao.CATALOGO_GERENCIAR, Permissao.AJUSTE_APROVAR, Permissao.RELATORIO_CONSULTAR);
+
+    private static final Set<Permissao> GESTAO_FORNECEDOR = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.COMPRA_GERENCIAR);
+    private static final Set<Permissao> LEITURA_FORNECEDOR = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.COMPRA_GERENCIAR,
+            Permissao.COMPRA_APROVAR, Permissao.CONTAGEM_REGISTRAR, Permissao.CATALOGO_GERENCIAR, Permissao.AJUSTE_APROVAR,
+            Permissao.RELATORIO_CONSULTAR);
 
     private final Acesso acesso;
     private final EstoqueService estoque;
@@ -124,14 +133,33 @@ public class EstoqueController {
     @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Cadastra fornecedor (nome único na loja)")
     public Fornecedor criarFornecedor(@PathVariable UUID lojaId, @Valid @RequestBody FornecedorRequisicao r) {
-        var sessao = acesso.exigir(lojaId, Permissao.ESTOQUE_MOVIMENTAR);
-        return fornecedores.criar(sessao, r.nome(), r.documento());
+        var sessao = acesso.exigirAlguma(lojaId, GESTAO_FORNECEDOR);
+        return fornecedores.criar(sessao, dados(r));
+    }
+
+    @PutMapping("/fornecedores/{fornecedorId}")
+    @Operation(summary = "Altera dados e situação (ativo) do fornecedor; inativo não recebe novos pedidos")
+    public Fornecedor atualizarFornecedor(@PathVariable UUID lojaId, @PathVariable UUID fornecedorId,
+                                          @Valid @RequestBody FornecedorRequisicao r) {
+        var sessao = acesso.exigirAlguma(lojaId, GESTAO_FORNECEDOR);
+        return fornecedores.atualizar(sessao, fornecedorId, dados(r), r.ativo() == null || r.ativo());
+    }
+
+    @GetMapping("/fornecedores/{fornecedorId}")
+    @Operation(summary = "Consulta um fornecedor")
+    public Fornecedor fornecedor(@PathVariable UUID lojaId, @PathVariable UUID fornecedorId) {
+        acesso.exigirAlguma(lojaId, LEITURA_FORNECEDOR);
+        return fornecedores.obter(lojaId, fornecedorId);
     }
 
     @GetMapping("/fornecedores")
     @Operation(summary = "Lista fornecedores da loja")
     public List<Fornecedor> fornecedores(@PathVariable UUID lojaId, @RequestParam(required = false) String q) {
-        acesso.exigirAlguma(lojaId, LEITURA);
+        acesso.exigirAlguma(lojaId, LEITURA_FORNECEDOR);
         return fornecedores.listar(lojaId, q);
+    }
+
+    private static FornecedorService.Dados dados(FornecedorRequisicao r) {
+        return new FornecedorService.Dados(r.nome(), r.documento(), r.contato(), r.telefone(), r.email(), r.observacao());
     }
 }

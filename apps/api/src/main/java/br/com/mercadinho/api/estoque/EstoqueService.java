@@ -34,12 +34,13 @@ public class EstoqueService {
     }
 
     public record ItemRecebimento(UUID id, UUID produtoId, String sku, String descricao, BigDecimal quantidade,
-                                  BigDecimal custoUnitario, String lote, LocalDate validade) {
+                                  BigDecimal custoUnitario, String lote, LocalDate validade, UUID pedidoItemId,
+                                  String divergencia, String justificativa) {
     }
 
     public record Recebimento(UUID id, String chaveOperacao, UUID fornecedorId, String fornecedorNome,
                               String documentoRef, String observacao, UUID operadorId, OffsetDateTime confirmadoEm,
-                              List<ItemRecebimento> itens) {
+                              UUID pedidoCompraId, List<ItemRecebimento> itens) {
     }
 
     /** `repetido` é verdadeiro quando a chave já tinha um recebimento confirmado (reenvio). */
@@ -56,13 +57,13 @@ public class EstoqueService {
 
     private record RecebimentoLinha(UUID id, String chaveOperacao, String impressao, UUID fornecedorId,
                                     String fornecedorNome, String documentoRef, String observacao, UUID operadorId,
-                                    OffsetDateTime confirmadoEm) {
+                                    OffsetDateTime confirmadoEm, UUID pedidoCompraId) {
     }
 
     private record ProdutoLinha(UUID id, Unidade unidade, boolean ativo) {
     }
 
-    static final int MAX_ITENS = 200;
+    public static final int MAX_ITENS = 200;
     private static final BigDecimal MAX_QUANTIDADE = new BigDecimal("99999999999.999");
     private static final BigDecimal MAX_CUSTO = new BigDecimal("9999999999.9999");
     private static final int LIMITE_PADRAO = 50;
@@ -117,53 +118,69 @@ public class EstoqueService {
 
         Map<UUID, BigDecimal> totais = new TreeMap<>(); // ordem fixa de produtos evita impasse entre recebimentos
         for (ItemRecebido item : itens) {
-            ProdutoLinha p = jdbc.sql("select id, unidade, ativo from produto where id = :id and loja_id = :l")
-                    .param("id", item.produtoId()).param("l", lojaId).query(ProdutoLinha.class).optional()
-                    .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",
-                            "Produto do item não encontrado nesta loja."));
-            if (!p.ativo()) {
-                throw new NegocioException(HttpStatus.CONFLICT, "PRODUTO_INATIVO",
-                        "Não é possível receber produto inativo.");
-            }
-            if (p.unidade().inteira() && item.quantidade().stripTrailingZeros().scale() > 0) {
-                throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
-                        "Produtos em " + p.unidade() + " aceitam apenas quantidade inteira.");
-            }
-            UUID itemId = UUID.randomUUID();
-            jdbc.sql("""
-                    insert into recebimento_item (id, loja_id, recebimento_id, produto_id, quantidade, custo_unitario,
-                                                  lote, validade)
-                    values (:id, :l, :r, :p, :q, :c, :lote, :val)
-                    """)
-                    .param("id", itemId).param("l", lojaId).param("r", id).param("p", item.produtoId())
-                    .param("q", item.quantidade()).param("c", item.custoUnitario())
-                    .param("lote", item.lote()).param("val", item.validade()).update();
-            jdbc.sql("""
-                    insert into estoque_movimento (id, loja_id, produto_id, tipo, quantidade, origem_tipo, origem_id,
-                                                   operador_id)
-                    values (:id, :l, :p, 'ENTRADA_RECEBIMENTO', :q, 'RECEBIMENTO_ITEM', :o, :op)
-                    """)
-                    .param("id", UUID.randomUUID()).param("l", lojaId).param("p", item.produtoId())
-                    .param("q", item.quantidade()).param("o", itemId).param("op", ator.usuarioId()).update();
+            lancarItem(ator, id, item, null, null, null);
             totais.merge(item.produtoId(), item.quantidade(), BigDecimal::add);
         }
-        // Soma atômica no banco: recebimentos simultâneos do mesmo produto não perdem atualização.
-        totais.forEach((produtoId, qtd) -> jdbc.sql("""
-                insert into estoque_saldo (produto_id, loja_id, quantidade) values (:p, :l, :q)
-                on conflict (produto_id) do update
-                    set quantidade = estoque_saldo.quantidade + excluded.quantidade, atualizado_em = now()
-                """).param("p", produtoId).param("l", lojaId).param("q", qtd).update());
+        somarSaldos(lojaId, totais);
 
         auditoria.registrar(lojaId, ator.usuarioId(), "RECEBIMENTO_CONFIRMADO", "RECEBIMENTO", id.toString(),
                 "itens=" + itens.size() + " fornecedor=" + fornecedorId + " chave=" + chaveNorm);
         return new ResultadoRecebimento(obterRecebimento(lojaId, id), false);
     }
 
+    /**
+     * Valida o produto, grava o item do recebimento e o movimento de entrada (um por item). Exige transação
+     * aberta e que o recebimento já exista. `pedidoItemId`, `divergencia` e `justificativa` só vêm de compras.
+     */
+    public void lancarItem(SessaoUsuario ator, UUID recebimentoId, ItemRecebido item, UUID pedidoItemId,
+                           String divergencia, String justificativa) {
+        UUID lojaId = ator.lojaId();
+        ProdutoLinha p = jdbc.sql("select id, unidade, ativo from produto where id = :id and loja_id = :l")
+                .param("id", item.produtoId()).param("l", lojaId).query(ProdutoLinha.class).optional()
+                .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",
+                        "Produto do item não encontrado nesta loja."));
+        if (!p.ativo()) {
+            throw new NegocioException(HttpStatus.CONFLICT, "PRODUTO_INATIVO",
+                    "Não é possível receber produto inativo.");
+        }
+        if (p.unidade().inteira() && item.quantidade().stripTrailingZeros().scale() > 0) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
+                    "Produtos em " + p.unidade() + " aceitam apenas quantidade inteira.");
+        }
+        UUID itemId = UUID.randomUUID();
+        jdbc.sql("""
+                insert into recebimento_item (id, loja_id, recebimento_id, produto_id, quantidade, custo_unitario,
+                                              lote, validade, pedido_item_id, divergencia, justificativa)
+                values (:id, :l, :r, :p, :q, :c, :lote, :val, :pi, :dv, :js)
+                """)
+                .param("id", itemId).param("l", lojaId).param("r", recebimentoId).param("p", item.produtoId())
+                .param("q", item.quantidade()).param("c", item.custoUnitario())
+                .param("lote", item.lote()).param("val", item.validade())
+                .param("pi", pedidoItemId).param("dv", divergencia).param("js", justificativa).update();
+        jdbc.sql("""
+                insert into estoque_movimento (id, loja_id, produto_id, tipo, quantidade, origem_tipo, origem_id,
+                                               operador_id)
+                values (:id, :l, :p, 'ENTRADA_RECEBIMENTO', :q, 'RECEBIMENTO_ITEM', :o, :op)
+                """)
+                .param("id", UUID.randomUUID()).param("l", lojaId).param("p", item.produtoId())
+                .param("q", item.quantidade()).param("o", itemId).param("op", ator.usuarioId()).update();
+    }
+
+    /** Soma atômica no banco: recebimentos simultâneos do mesmo produto não perdem atualização. */
+    public void somarSaldos(UUID lojaId, Map<UUID, BigDecimal> totais) {
+        totais.forEach((produtoId, qtd) -> jdbc.sql("""
+                insert into estoque_saldo (produto_id, loja_id, quantidade) values (:p, :l, :q)
+                on conflict (produto_id) do update
+                    set quantidade = estoque_saldo.quantidade + excluded.quantidade, atualizado_em = now()
+                """).param("p", produtoId).param("l", lojaId).param("q", qtd).update());
+    }
+
     /** A chave já existe: mesmo conteúdo devolve o original; conteúdo diferente é conflito de uso da chave. */
     private ResultadoRecebimento reenvio(UUID lojaId, String chave, String impressao, UUID fornecedorId) {
         RecebimentoLinha existente = jdbc.sql("""
                 select r.id, r.chave_operacao, r.impressao, r.fornecedor_id, f.nome as fornecedor_nome,
-                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em
+                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em,
+                       r.pedido_compra_id
                 from recebimento r left join fornecedor f on f.id = r.fornecedor_id
                 where r.loja_id = :l and r.chave_operacao = :c
                 """).param("l", lojaId).param("c", chave).query(RecebimentoLinha.class).optional().orElse(null);
@@ -183,7 +200,8 @@ public class EstoqueService {
     public Recebimento obterRecebimento(UUID lojaId, UUID id) {
         RecebimentoLinha r = jdbc.sql("""
                 select r.id, r.chave_operacao, r.impressao, r.fornecedor_id, f.nome as fornecedor_nome,
-                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em
+                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em,
+                       r.pedido_compra_id
                 from recebimento r left join fornecedor f on f.id = r.fornecedor_id
                 where r.id = :id and r.loja_id = :l
                 """).param("id", id).param("l", lojaId).query(RecebimentoLinha.class).optional()
@@ -196,7 +214,8 @@ public class EstoqueService {
     public List<Recebimento> listarRecebimentos(UUID lojaId, int limite, int deslocamento) {
         return jdbc.sql("""
                 select r.id, r.chave_operacao, r.impressao, r.fornecedor_id, f.nome as fornecedor_nome,
-                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em
+                       r.documento_ref, r.observacao, r.operador_id, r.confirmado_em,
+                       r.pedido_compra_id
                 from recebimento r left join fornecedor f on f.id = r.fornecedor_id
                 where r.loja_id = :l order by r.confirmado_em desc, r.id limit :lim offset :off
                 """).param("l", lojaId).param("lim", limite(limite)).param("off", Math.max(deslocamento, 0))
@@ -205,12 +224,13 @@ public class EstoqueService {
 
     private Recebimento montar(UUID lojaId, RecebimentoLinha r) {
         List<ItemRecebimento> itens = jdbc.sql("""
-                select i.id, i.produto_id, p.sku, p.descricao, i.quantidade, i.custo_unitario, i.lote, i.validade
+                select i.id, i.produto_id, p.sku, p.descricao, i.quantidade, i.custo_unitario, i.lote, i.validade,
+                       i.pedido_item_id, i.divergencia, i.justificativa
                 from recebimento_item i join produto p on p.id = i.produto_id
                 where i.recebimento_id = :r and i.loja_id = :l order by p.sku, i.lote nulls first, i.id
                 """).param("r", r.id()).param("l", lojaId).query(ItemRecebimento.class).list();
         return new Recebimento(r.id(), r.chaveOperacao(), r.fornecedorId(), r.fornecedorNome(), r.documentoRef(),
-                r.observacao(), r.operadorId(), r.confirmadoEm(), itens);
+                r.observacao(), r.operadorId(), r.confirmadoEm(), r.pedidoCompraId(), itens);
     }
 
     // ---------- saldo e movimentos ----------
@@ -256,7 +276,7 @@ public class EstoqueService {
 
     // ---------- apoio ----------
 
-    private static ItemRecebido normalizar(ItemRecebido i) {
+    public static ItemRecebido normalizar(ItemRecebido i) {
         if (i == null || i.produtoId() == null) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "ITENS_INVALIDOS", "Cada item precisa de um produto.");
         }
@@ -274,7 +294,7 @@ public class EstoqueService {
                 vazioParaNulo(i.lote(), 40, "LOTE_INVALIDO"), i.validade());
     }
 
-    private static String vazioParaNulo(String valor, int max, String codigo) {
+    public static String vazioParaNulo(String valor, int max, String codigo) {
         if (valor == null || valor.isBlank()) {
             return null;
         }
