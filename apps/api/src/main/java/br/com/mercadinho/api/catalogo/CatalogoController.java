@@ -40,13 +40,24 @@ public class CatalogoController {
             @NotBlank @Size(max = 160) String descricao,
             @NotNull Unidade unidade,
             @NotNull BigDecimal preco,
-            Set<@NotBlank @Size(max = 64) String> codigos) {
+            Set<@NotBlank @Size(max = 64) String> codigos,
+            Boolean pesavel,
+            @Size(max = 10) String codigoBalanca) {
     }
 
     public record AtualizarProdutoRequisicao(
             @NotBlank @Size(max = 160) String descricao,
             @NotNull Unidade unidade,
-            @NotNull Boolean ativo) {
+            @NotNull Boolean ativo,
+            Boolean pesavel,
+            @Size(max = 10) String codigoBalanca) {
+    }
+
+    public record EmbalagemRequisicao(
+            @NotBlank @Size(max = 40) String nome,
+            @NotBlank @Size(max = 3) String tipo,
+            @NotNull BigDecimal fator,
+            Boolean ativo) {
     }
 
     public record PrecoRequisicao(@NotNull BigDecimal preco, @Size(max = 200) String motivo) {
@@ -103,15 +114,17 @@ public class CatalogoController {
     @Operation(summary = "Cadastra produto com SKU, unidade, preço inicial e códigos (recusa duplicados)")
     public Produto criar(@PathVariable UUID lojaId, @Valid @RequestBody ProdutoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
-        return catalogo.criar(sessao, r.sku(), r.descricao(), r.unidade(), r.preco(), r.codigos());
+        return catalogo.criar(sessao, r.sku(), r.descricao(), r.unidade(), r.preco(), r.codigos(),
+                Boolean.TRUE.equals(r.pesavel()), r.codigoBalanca());
     }
 
     @PutMapping("/{produtoId}")
-    @Operation(summary = "Altera descrição, unidade e situação (inativar preserva o histórico)")
+    @Operation(summary = "Altera descrição, unidade, situação e dados de produto pesável (inativar preserva o histórico)")
     public Produto atualizar(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
                              @Valid @RequestBody AtualizarProdutoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
-        return catalogo.atualizar(sessao, produtoId, r.descricao(), r.unidade(), r.ativo());
+        return catalogo.atualizar(sessao, produtoId, r.descricao(), r.unidade(), r.ativo(),
+                r.pesavel(), r.codigoBalanca());
     }
 
     @PutMapping("/{produtoId}/preco")
@@ -129,6 +142,24 @@ public class CatalogoController {
                                    @Valid @RequestBody CodigoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
         return catalogo.adicionarCodigo(sessao, produtoId, r.codigo());
+    }
+
+    @PostMapping("/{produtoId}/embalagens")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Cadastra embalagem (caixa ou pacote) com o fator de conversão para a unidade de venda")
+    public Produto adicionarEmbalagem(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
+                                      @Valid @RequestBody EmbalagemRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.adicionarEmbalagem(sessao, produtoId, r.nome(), r.tipo(), r.fator());
+    }
+
+    @PutMapping("/{produtoId}/embalagens/{embalagemId}")
+    @Operation(summary = "Altera a embalagem; o novo fator vale só para recebimentos futuros")
+    public Produto alterarEmbalagem(@PathVariable UUID lojaId, @PathVariable UUID produtoId,
+                                    @PathVariable UUID embalagemId, @Valid @RequestBody EmbalagemRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
+        return catalogo.alterarEmbalagem(sessao, produtoId, embalagemId, r.nome(), r.tipo(), r.fator(),
+                r.ativo() == null || r.ativo());
     }
 
     @DeleteMapping("/{produtoId}/codigos/{codigoId}")
