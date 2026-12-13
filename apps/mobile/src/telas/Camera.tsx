@@ -1,10 +1,11 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRef } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { estilos } from '../tema';
+import { useTemaVisual } from '../tema';
 
 /** Lê código de barras com a câmera. Ignora leituras repetidas do mesmo código em sequência. */
 export function LeitorCamera({ aoLer, aoFechar }: { aoLer: (codigo: string) => void; aoFechar: () => void }) {
+  const { estilos } = useTemaVisual();
   const [permissao, pedir] = useCameraPermissions();
   const ultimo = useRef<{ codigo: string; em: number } | null>(null);
 

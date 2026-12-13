@@ -17,8 +17,12 @@ import {
   type TurnoCaixa,
   type VendaRegistrada,
 } from '@mercadinho/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Contagem } from './estoque/Contagem';
+import { Marca } from './layout/Marca';
+import { Shell, type ItemMenu } from './layout/Layout';
+import { Aparencia } from './tema/Aparencia';
+import { useTema } from './tema/useTema';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
 import { limparDadosLocais, limparEscoposAlheios } from './offline/privacidade';
@@ -74,6 +78,7 @@ function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginRespost
 
   return (
     <form onSubmit={enviar} className="entrada">
+      <Marca variante="completa" />
       <h2>Entrar</h2>
       {aviso && (
         <p role="status" className="estado estado--alerta">
@@ -88,7 +93,7 @@ function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginRespost
         Senha
         <input name="senha" type="password" autoComplete="current-password" required />
       </label>
-      <button type="submit" disabled={enviando}>
+      <button type="submit" className="botao-primario" disabled={enviando}>
         Entrar
       </button>
       {erro && (
@@ -102,8 +107,10 @@ function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginRespost
 
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
+function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMudarTurno }: {
   login: LoginResposta;
+  /** O cabeçalho do Desktop mostra terminal e turno: recebe o turno sempre que ele muda. */
+  aoMudarTurno?: (turno: TurnoCaixa | null) => void;
   online: boolean;
   contingencia: ContingenciaCaixa | null;
   catalogo: ReturnType<typeof clienteCatalogo>;
@@ -114,6 +121,9 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
   const [turno, setTurno] = useState<TurnoCaixa | null | undefined>(undefined);
   const [inicial, setInicial] = useState<Carrinho | null | undefined>(undefined);
   const [fechando, setFechando] = useState(false);
+  useEffect(() => {
+    if (turno !== undefined) aoMudarTurno?.(turno);
+  }, [turno, aoMudarTurno]);
   const caixa = useMemo(() => clienteCaixa(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const vendas = useMemo<ServicoVendasPdv>(() => {
     const c = clienteVendas(sessao.loja.id, token, API_URL);
@@ -287,7 +297,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia';
+type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
 type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -298,9 +308,12 @@ const AVISO: Record<MotivoEncerramento, string> = {
 };
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, aoEncerrar }: {
+function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema }: {
   login: LoginResposta;
   online: boolean;
+  /** Faixa de rede, convite de instalação e saúde da API: ficam no conteúdo, sob o cabeçalho fixo. */
+  avisosGerais: ReactNode;
+  tema: ReturnType<typeof useTema>;
   /** Terminal reaberto sem rede com a última sessão verificada: a API ainda não a confirmou. */
   semRevalidar: boolean;
   aoFalharRede: () => void;
@@ -311,9 +324,10 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
   const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede, aoRevalidar });
   const conting = useContingenciaCaixa({ arm: armazenamento, escopo, token, apiUrl: API_URL, online });
-  const [turnoGuardado, setTurnoGuardado] = useState(false);
+  const [turnoAtual, setTurnoAtual] = useState<TurnoCaixa | null>(null);
+  const turnoGuardado = !!turnoAtual;
   useEffect(() => {
-    void lerTurnoGuardado(armazenamento, escopo).then((t) => setTurnoGuardado(!!t)).catch(() => setTurnoGuardado(false));
+    void lerTurnoGuardado(armazenamento, escopo).then(setTurnoAtual).catch(() => setTurnoAtual(null));
   }, [escopo, conting?.vendas.length, online]);
   const [usouLocalEm, setUsouLocalEm] = useState<string | undefined>();
   const catalogo = useMemo(
@@ -322,21 +336,36 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   ) as ReturnType<typeof clienteCatalogo>;
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
+  const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
   const [aba, setAba] = useState<Aba>(podePdv ? 'pdv' : 'contagem');
+  const pendenciasContingencia = conting ? conting.resumo.pendentes + conting.resumo.comProblema : 0;
+  const pendenciasContagem = sync ? sync.pendentes + sync.comProblema : 0;
+  const itensMenu: ItemMenu[] = [
+    ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒' }] : []),
+    ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
+    ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
+    ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
+    ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨' }] : []),
+  ];
+  const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
 
   return (
-    <>
-      <header className="operador">
-        <span>
-          Operador: <strong>{sessao.usuario.nome}</strong> · {sessao.loja.nome} · {sessao.perfil.nome}
-        </span>
-        <button type="button" onClick={() => aoEncerrar('trocar')}>
-          Trocar operador
-        </button>
-        <button type="button" onClick={() => aoEncerrar('sair')}>
-          Sair
-        </button>
-      </header>
+    <Shell
+      canal={window.mercadinho ? 'desktop' : 'web'}
+      loja={sessao.loja.nome}
+      operador={sessao.usuario.nome}
+      perfil={sessao.perfil.nome}
+      terminal={turnoAtual?.terminal}
+      turno={resumoTurno}
+      itens={itensMenu}
+      ativo={aba}
+      aoSelecionar={(id) => setAba(id as Aba)}
+      status={{ online, pendencias: (conting?.resumo.pendentes ?? 0) + (sync?.pendentes ?? 0), comProblema: (conting?.resumo.comProblema ?? 0) + (sync?.comProblema ?? 0), semRevalidar }}
+      aoTrocar={() => aoEncerrar('trocar')}
+      aoSair={() => aoEncerrar('sair')}
+    >
+      <main>
+      {avisosGerais}
       {semRevalidar && (
         <p role="status" className="estado estado--alerta">
           ⚠ Terminal reaberto sem rede com a última sessão verificada. Catálogo e contagens salvos continuam disponíveis; as permissões serão
@@ -369,29 +398,7 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
           ⏳ {sync.pendentes} contagem(ns) pendente(s) e {sync.comProblema} com problema na fila deste aparelho.
         </p>
       )}
-      <nav aria-label="Áreas" className="abas">
-        {podePdv && (
-          <button type="button" aria-pressed={aba === 'pdv'} onClick={() => setAba('pdv')}>
-            PDV
-          </button>
-        )}
-        {podePdv && (
-          <button type="button" aria-pressed={aba === 'contingencia'} onClick={() => setAba('contingencia')}>
-            Contingência{conting && conting.resumo.pendentes + conting.resumo.comProblema > 0 ? ` (${conting.resumo.pendentes + conting.resumo.comProblema})` : ''}
-          </button>
-        )}
-        {podePdv && window.mercadinho && (
-          <button type="button" aria-pressed={aba === 'perifericos'} onClick={() => setAba('perifericos')}>
-            Periféricos
-          </button>
-        )}
-        {podeContar && (
-          <button type="button" aria-pressed={aba === 'contagem'} onClick={() => setAba('contagem')}>
-            Contagem{sync && sync.pendentes + sync.comProblema > 0 ? ` (${sync.pendentes + sync.comProblema})` : ''}
-          </button>
-        )}
-      </nav>
-      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} />}
+      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia
@@ -419,7 +426,19 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
             ✖ O perfil {sessao.perfil.nome} não pode registrar contagens.
           </p>
         ))}
-    </>
+      {aba === 'aparencia' && podeAparencia && (
+        <Aparencia
+          vigente={tema.vigente}
+          previa={tema.previa}
+          definirPrevia={tema.definirPrevia}
+          salvar={tema.salvar}
+          recarregar={tema.recarregar}
+          podeEditar={podeAparencia}
+          online={online}
+        />
+      )}
+      </main>
+    </Shell>
   );
 }
 
@@ -432,6 +451,8 @@ export function App() {
   // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
   const [recuperacao, setRecuperacao] = useState<Recuperacao>(window.mercadinho ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
+  // O tema vale já na tela de entrada (última loja do aparelho) e passa a ser o da loja da sessão.
+  const tema = useTema({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });
 
   /**
    * Reabre a sessão guardada só depois de a API confirmá-la: sessão expirada ou revogada (401) é apagada
@@ -542,8 +563,8 @@ export function App() {
     };
   }, []);
 
-  return (
-    <main>
+  const avisosGerais = (
+    <>
       {!online && (
         <p role="status" className="estado estado--alerta faixa-rede">
           ⚠ Sem conexão. O catálogo salvo e as contagens continuam disponíveis; venda, pagamento, caixa e fiscal só são confirmados com a rede.
@@ -559,9 +580,27 @@ export function App() {
         )}
         {estado.tipo === 'erro' && <p className="estado estado--erro">✖ API indisponível: {estado.mensagem}</p>}
       </section>
-      {login ? (
-        <AreaLogada login={login} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={(m) => void encerrar(m)} />
-      ) : recuperacao === 'verificando' ? (
+    </>
+  );
+
+  if (login) {
+    return (
+      <AreaLogada
+        login={login}
+        online={online}
+        semRevalidar={semRevalidar}
+        aoFalharRede={informarFalhaDeRede}
+        aoRevalidar={revalidada}
+        aoEncerrar={(m) => void encerrar(m)}
+        avisosGerais={avisosGerais}
+        tema={tema}
+      />
+    );
+  }
+  return (
+    <main>
+      {avisosGerais}
+      {recuperacao === 'verificando' ? (
         <p role="status">Verificando a sessão deste terminal…</p>
       ) : recuperacao === 'indisponivel' ? (
         <section className="entrada" aria-label="Sessão guardada">
