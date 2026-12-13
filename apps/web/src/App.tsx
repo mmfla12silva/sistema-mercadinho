@@ -15,15 +15,18 @@ import {
   type TurnoCaixa,
   type VendaRegistrada,
 } from '@mercadinho/contracts';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Contagem } from './estoque/Contagem';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
 import { catalogoComReserva } from './offline/catalogo';
 import { useConexao } from './offline/conexao';
+import { PainelContingencia } from './offline/PainelContingencia';
+import { esquecerTurno, guardarTurno, lerTurnoGuardado, motivoDaContingencia } from './offline/contingencia';
+import { useContingenciaCaixa, type ContingenciaCaixa } from './offline/contingenciaCaixa';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
-import { Pdv, type ImpressaoPdv, type ServicoVendasPdv } from './pdv/Pdv';
+import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoVendasPdv } from './pdv/Pdv';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
@@ -93,9 +96,12 @@ function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginRespost
   );
 }
 
-function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
+const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
   login: LoginResposta;
   online: boolean;
+  contingencia: ContingenciaCaixa | null;
   catalogo: ReturnType<typeof clienteCatalogo>;
   catalogoLocalEm?: string;
 }) {
@@ -136,16 +142,65 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
     [inicial, escopo],
   );
 
+  // O turno aberto fica guardado no aparelho: queda de rede ou reinício não "fecham" o caixa na tela. A API continua
+  // sendo quem vale (turno já fechado lá devolve a venda como conflito, nunca a perde).
+  const atualizarPolitica = useRef(contingencia?.atualizarPolitica);
+  atualizarPolitica.current = contingencia?.atualizarPolitica;
   useEffect(() => {
     let ativo = true;
     caixa
       .turnos({ status: 'ABERTO', operadorId: sessao.usuario.id })
-      .then((turnos) => ativo && setTurno(turnos[0] ?? null))
-      .catch(() => ativo && setTurno(null));
+      .then(async (turnos) => {
+        const aberto = turnos[0] ?? null;
+        if (aberto) {
+          await guardarTurno(armazenamento, escopo, aberto).catch(() => undefined);
+          void atualizarPolitica.current?.(aberto.terminal);
+        } else {
+          await esquecerTurno(armazenamento, escopo).catch(() => undefined);
+        }
+        if (ativo) setTurno(aberto);
+      })
+      .catch(async (e) => {
+        if (!ativo) return;
+        const semResposta = !(e instanceof ErroApi) || e.status >= 500;
+        setTurno(semResposta ? ((await lerTurnoGuardado(armazenamento, escopo).catch(() => null)) ?? null) : null);
+      });
     return () => {
       ativo = false;
     };
-  }, [caixa, sessao.usuario.id, online]);
+  }, [caixa, sessao.usuario.id, online, escopo]);
+
+  const pendenciasDoTurno = contingencia && turno ? contingencia.fila.doTurno(turno.id) : [];
+  const bloqueioFechamento = !turno
+    ? null
+    : pendenciasDoTurno.length > 0
+      ? `Há ${pendenciasDoTurno.length} venda(s) de contingência sem confirmação (${reais(pendenciasDoTurno.reduce((t, v) => t + v.totalCentavos, 0))}). Envie ou trate na aba Contingência antes de fechar o turno.`
+      : !online
+        ? 'Sem rede o turno permanece aberto: o fechamento exige a API. O fechamento provisório com pendências ainda não foi decidido pela loja.'
+        : null;
+  const contingenciaPdv = useMemo<ContingenciaPdv | undefined>(() => {
+    if (!contingencia) return undefined;
+    const r = contingencia.resumo;
+    const motivoBloqueio = motivoDaContingencia({
+      politica: contingencia.politica,
+      turnoAberto: !!turno,
+      sessaoInvalida: contingencia.sessaoInvalida,
+      terminalDoTurno: turno?.terminal,
+    });
+    return {
+      motivoBloqueio,
+      aceitaCartaoPix: contingencia.politica?.cartaoPix ?? false,
+      versaoPolitica: contingencia.politica?.versao ?? 0,
+      situacao:
+        r.pendentes + r.comProblema > 0
+          ? `Contingência: ${r.pendentes} venda(s) aguardando envio (${reais(r.valorPendente)}) e ${r.comProblema} com problema (${reais(r.valorComProblema)}). Veja a aba Contingência.`
+          : '',
+      guardar: async (venda, info) => {
+        const g = await contingencia.fila.enfileirar({ venda, ...info });
+        return { numeroLocal: g.numeroLocal };
+      },
+    };
+  }, [contingencia, turno]);
 
   if (!temPermissao(sessao, 'PDV_OPERAR')) {
     return (
@@ -177,6 +232,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
         aoFechar={() => {
           setFechando(false);
           setTurno(null);
+          void esquecerTurno(armazenamento, escopo).catch(() => undefined);
         }}
       />
     );
@@ -188,6 +244,8 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
       pesar={periferico?.lerPeso}
       balanca={balanca}
       aoFecharTurno={turno && podeCaixa ? () => setFechando(true) : undefined}
+      bloqueioFechamento={bloqueioFechamento}
+      contingencia={contingenciaPdv}
       catalogo={catalogo}
       loja={sessao.loja.nome}
       operador={sessao.usuario.nome}
@@ -199,7 +257,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos';
+type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia';
 type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -222,6 +280,11 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   const { sessao, token } = login;
   const escopo = useMemo(() => ({ lojaId: sessao.loja.id, usuarioId: sessao.usuario.id }), [sessao.loja.id, sessao.usuario.id]);
   const sync = useSincronizacao({ arm: armazenamento, escopo, token, apiUrl: API_URL, online, aoFalharRede, aoRevalidar });
+  const conting = useContingenciaCaixa({ arm: armazenamento, escopo, token, apiUrl: API_URL, online });
+  const [turnoGuardado, setTurnoGuardado] = useState(false);
+  useEffect(() => {
+    void lerTurnoGuardado(armazenamento, escopo).then((t) => setTurnoGuardado(!!t)).catch(() => setTurnoGuardado(false));
+  }, [escopo, conting?.vendas.length, online]);
   const [usouLocalEm, setUsouLocalEm] = useState<string | undefined>();
   const catalogo = useMemo(
     () => catalogoComReserva(clienteCatalogo(sessao.loja.id, token, API_URL), armazenamento, escopo, setUsouLocalEm),
@@ -258,6 +321,19 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
           </button>
         </p>
       )}
+      {conting && conting.sessaoInvalida && !sync?.sessaoInvalida && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {conting.aviso}{' '}
+          <button type="button" onClick={() => aoEncerrar('expirada')}>
+            Entrar de novo
+          </button>
+        </p>
+      )}
+      {conting && conting.resumo.pendentes + conting.resumo.comProblema > 0 && aba !== 'contingencia' && (
+        <p role="status" className="estado estado--alerta">
+          ⏳ {conting.resumo.pendentes} venda(s) de contingência aguardando envio e {conting.resumo.comProblema} com problema neste aparelho.
+        </p>
+      )}
       {sync && sync.pendentes + sync.comProblema > 0 && aba !== 'contagem' && (
         <p role="status" className="estado estado--alerta">
           ⏳ {sync.pendentes} contagem(ns) pendente(s) e {sync.comProblema} com problema na fila deste aparelho.
@@ -267,6 +343,11 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
         {podePdv && (
           <button type="button" aria-pressed={aba === 'pdv'} onClick={() => setAba('pdv')}>
             PDV
+          </button>
+        )}
+        {podePdv && (
+          <button type="button" aria-pressed={aba === 'contingencia'} onClick={() => setAba('contingencia')}>
+            Contingência{conting && conting.resumo.pendentes + conting.resumo.comProblema > 0 ? ` (${conting.resumo.pendentes + conting.resumo.comProblema})` : ''}
           </button>
         )}
         {podePdv && window.mercadinho && (
@@ -280,7 +361,19 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
           </button>
         )}
       </nav>
-      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} />}
+      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} />}
+      {aba === 'contingencia' &&
+        (conting ? (
+          <PainelContingencia
+            contingencia={conting}
+            online={online}
+            turnoAberto={turnoGuardado}
+            contagensPendentes={sync ? sync.pendentes : undefined}
+            podeDescartar={temPermissao(sessao, 'CAIXA_AUTORIZAR')}
+          />
+        ) : (
+          <p>Carregando dados do aparelho…</p>
+        ))}
       {aba === 'perifericos' && window.mercadinho && (
         <Perifericos bridge={window.mercadinho.perifericos} podeTestar={temPermissao(sessao, 'CAIXA_AUTORIZAR')} />
       )}

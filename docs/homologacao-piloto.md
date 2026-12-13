@@ -102,7 +102,7 @@ Registre aqui o que impede a liberação. Item impeditivo resolvido ganha data e
 | 3 | Decidir se o piloto emite documento fiscal e escolher o emissor (DISC-02, #2) | Sim | responsável fiscal | aberto |
 | 4 | Ambiente de homologação separado (dev, homologação, produção) e ensaio de restauração nele | Sim | operação | aberto |
 | 5 | Decisões da loja ainda sem resposta: referência de vencimento do fiado, dias sem expediente, limite de sangria, política de saldo negativo, aprovação do próprio pedido de ajuste | A confirmar | loja | aberto |
-| 6 | Contingência de venda com pendências (#30) e política de fiado em devolução parcial | A confirmar | loja | aberto |
+| 6 | Contingência (#30): decidir terminais e meios permitidos sem rede, se haverá fechamento provisório com pendências (hoje o turno fica aberto) e como tratar vendas avulsas em contingência (#34); política de fiado em devolução parcial. O código está pronto com tudo desligado por padrão | A confirmar | loja | aberto |
 | 7 | Aparelhos, leitor e impressora do piloto definidos e disponíveis | Sim | loja | aberto |
 
 ## 7. Entrada em operação e retorno
@@ -114,6 +114,8 @@ inicial trocada e `.env` fora do Git; `BACKUP_PASSPHRASE` guardada no cofre de s
 **Entrada**: aplicar migrações e subir a API (`docker compose up -d --build --wait`); conferir `/api/v1/saude`; criar
 usuários por perfil; executar a carga inicial (#19) em simulação e depois confirmar; conferir saldos por amostragem com
 a contagem física; abrir o primeiro turno acompanhado.
+
+**Procedimento automatizado e plano completo:** [implantacao.md](implantacao.md) (OPS-02): `ops/implantar.ps1` faz a entrada com retorno automático e `ops/retornar-versao.ps1` o retorno manual.
 
 **Retorno**: critérios para voltar atrás são divergência de caixa ou estoque sem explicação, falha de sincronização que
 duplique movimento ou perda de dados. Passos: suspender a venda nova nos terminais; fechar os turnos abertos; gerar

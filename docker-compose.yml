@@ -19,6 +19,9 @@ services:
 
   api:
     build: ./apps/api
+    # Versão da API em execução. Em implantação, informe a etiqueta exata (API_IMAGE=mercadinho-api:1.4.0) e use
+    # `up --no-build`: o retorno de versão volta a etiqueta anterior (ops/implantar.ps1 e ops/retornar-versao.ps1).
+    image: ${API_IMAGE:-mercadinho-api:local}
     environment:
       DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-mercadinho}
       DB_USER: ${DB_USER:-mercadinho}
@@ -35,6 +38,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Web/PWA publicada (OPS-02): arquivos estáticos e proxy de /api para a API, na mesma origem. Fora do fluxo padrão:
+  # docker compose --profile web up -d --build web. Em implantação, use WEB_IMAGE com a etiqueta da versão.
+  web:
+    profiles: [web]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: ${WEB_IMAGE:-mercadinho-web:local}
+    ports:
+      - "${WEB_PORT:-8081}:80"
+    depends_on:
+      - api
 
   # Backup criptografado (OPS-01). Fora do fluxo padrão: docker compose --profile ops up -d backup
   # Defina BACKUP_PASSPHRASE no .env (16+ caracteres) e guarde-a fora do servidor; sem ela não há restauração.

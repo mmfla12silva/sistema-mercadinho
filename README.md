@@ -10,7 +10,7 @@ Sistema para Mercadinho com PDV, estoque e caixa para Web, Mobile e PWA.
 | `apps/desktop` | Desktop em Electron; empacota a interface do `apps/web` e gera o instalador Windows |
 | `apps/mobile` | Mobile em React Native (Expo) com TypeScript |
 | `packages/contracts` | Contratos e cliente HTTP compartilhados entre Web, Desktop e Mobile |
-| `ops` | Backup criptografado, restauração isolada, ensaio de RPO e RTO e runbook de recuperação (OPS-01) |
+| `ops` | Backup criptografado, restauração isolada, ensaio de RPO e RTO e runbook de recuperação (OPS-01); implantação, retorno de versão e ensaio de virada (OPS-02) |
 | `.github/workflows/ci.yml` | Pipeline: build e verificações da API e dos clientes, instalador Windows e ambiente Docker |
 
 O Desktop reaproveita a interface do Web e os contratos de `packages/contracts`. O renderer roda com
@@ -246,6 +246,18 @@ Tela de venda no Web (`apps/web/src/pdv`), reaproveitada pelo Desktop. Usa só `
 - **Valores:** centavos e milésimos inteiros, sem ponto flutuante; a linha arredonda meio centavo para cima (regra para pesáveis ainda a validar em CAT-02, #27). Quantidade inteira para `UN`, `CX` e `PCT`, até 3 casas nas demais.
 - **Pendências:** Fiado aparece indisponível até CLI-01 (#34) e a decisão da loja; rascunho do carrinho offline (por operador e loja), Mobile, descontos e promoções ficam fora desta entrega. **A demonstração com leitor real (critério de aceite) ainda precisa ser feita na loja.**
 
+### Contingência do caixa offline (PDV-04)
+
+O que a loja ainda não decidiu fica **desligado**: sem política gravada, o PDV não conclui venda sem rede e mostra o motivo. A política fica em `/api/v1/lojas/{lojaId}/contingencia` (migração V19, `packages/contracts`: `clienteContingencia`).
+
+- **Política:** `PUT .../contingencia/politica` (exige `LOJA_CONFIGURAR`) grava `vendaAvulsa`, `cartaoPix` e a lista de terminais autorizados, com versão (`409 VERSAO_DESATUALIZADA`), histórico imutável e auditoria. `GET .../contingencia?terminal=` devolve a situação do terminal para quem opera o PDV; o aparelho a guarda a cada conexão.
+- **Venda sem rede:** só avulsa, só nos terminais autorizados e, por padrão, só dinheiro (cartão e Pix só com a política ligada e a referência já confirmada). Fiado, cliente identificado, desconto com aprovação do gerente, abrir turno, sangria, suprimento, devolução e estorno ficam **bloqueados** sem rede, porque dependem de saldo ou de decisão confirmados na API.
+- **Fila persistente:** a venda é guardada no aparelho (por loja e usuário) com a `chaveOperacao` gerada uma vez e o horário do terminal. Ao reconectar, o cliente revalida a sessão, atualiza a política e envia em ordem. `POST .../vendas` aceita `contingencia: { realizadaEm }`; a API reconfere política, terminal e meio e grava `origem=CONTINGENCIA`, o horário e a versão da política. Reenvio com a mesma chave devolve a venda original (200), sem nova baixa nem lançamento no caixa, mesmo que a política tenha sido revogada depois.
+- **Ocorrências na reconexão:** estoque insuficiente (com saldo negativo desligado), item vencido, preço alterado, turno fechado, referência de cartão/Pix já registrada (pagamento incerto) e rejeição da regra ficam na fila com a mensagem da API e a orientação de tratamento. O operador pode **tentar de novo** (mesma chave); só quem tem `CAIXA_AUTORIZAR` **descarta**, com motivo, e o valor permanece no histórico. Após o envio, o documento fiscal é emitido por `clienteFiscal`; rejeição ou retorno incerto sinaliza a venda sem desfazê-la.
+- **Turno:** em contingência o turno **permanece aberto**. O PDV deste aparelho não fecha o turno enquanto houver venda de contingência sem confirmação (a API não enxerga a fila local; vale só no aparelho que a guarda). O fechamento provisório com pendências **não foi implementado**: aguarda a decisão da loja (#30, #34). A API não aceita venda em turno já fechado (`409 TURNO_FECHADO`); a venda segue guardada e visível na aba **Contingência** com o valor, para decisão do gerente.
+- **Interface:** a aba **Contingência** lista cada operação como permitida, bloqueada ou pendente (sempre com texto), as vendas guardadas e os totais por situação; o cabeçalho do PDV mostra as pendências.
+- **Limite conhecido:** na Web/PWA o token vive só em memória; recarregar a página sem rede exige entrar de novo com rede. O Desktop recupera a última sessão verificada e a revalida antes de enviar.
+
 ### Instalar a PWA e tratar conexão instável (PWA-01)
 
 A Web é uma PWA instalável: `apps/web/public` traz o manifesto (`manifest.webmanifest`), os ícones, a tela `offline.html` e o service worker `sw.js`. O build (`vite.config.ts`) preenche no `sw.js` a lista de arquivos do aplicativo e uma versão derivada do conteúdo, então cada publicação renova o cache. O service worker só é registrado em **https (ou localhost) de produção**; no Desktop (Electron, `file://`) e em `npm run dev` não há cache.
@@ -293,6 +305,29 @@ Importa a planilha de produtos e o inventário inicial em `/api/v1/lojas/{lojaId
 ### Aceite de cenários críticos e entrada em produção (QA-02)
 
 [docs/aceite-producao.md](docs/aceite-producao.md) consolida o aceite sobre o QA-01: o estado das dependências, o cenário automatizado do pedido de compra ao fechamento (`PilotoPontaAPontaIntegracaoTest`, com recebimento parcial, contas a pagar, vendas e reenvios simultâneos, devolução, fechamento e acesso), os cenários que a loja executa, o aceite financeiro, o roteiro do fiado e a autorização de entrada. Fiado, cartão parcelado, migração de saldos e privacidade (#33, #34, #35, #38, #39 e correlatos) **ainda não foram entregues** e bloqueiam a entrada; nenhum aceite está registrado.
+
+### Implantação, atualização e retorno de versão (OPS-02)
+
+[docs/implantacao.md](docs/implantacao.md) traz o plano de implantação, as regras de migração, os gatilhos e o plano de retorno por camada, o roteiro de treinamento dos operadores e as pendências. O procedimento é automatizado e ensaiado em ambiente descartável:
+
+- `.\ops\implantar.ps1 -Imagem mercadinho-api:<versão>` faz o backup, sobe a versão nova sem reconstruir, confere saúde, esquema e dados (vendas, estoque, caixa) e **volta sozinho** à versão anterior se algo falhar.
+- `.\ops\retornar-versao.ps1 -Para mercadinho-api:<versão>` é o retorno manual, também com backup e conferência dos dados.
+- `.\ops\ensaio-virada.ps1` simula a virada completa (migração que falha, retorno automático, fila de sincronização reenviada, migração aditiva, retorno com esquema avançado, restauração do backup pré-implantação e Web publicada). `-Manter` deixa o ambiente de ensaio no ar para treinar os operadores. Resultados em [ops/registro-ensaios-virada.md](ops/registro-ensaios-virada.md).
+- `.\ops\verificar-migracoes.ps1` (no CI dos PRs) bloqueia migração que quebraria o retorno de versão: o retorno volta só a aplicação, então cada versão só acrescenta ao esquema.
+- A API usa `API_IMAGE` e a Web/PWA publicada (nginx com proxy de `/api`), `docker compose --profile web up -d --build web`, usa `WEB_IMAGE`; em implantação use sempre etiquetas exatas, nunca `latest`.
+- **Pendente (humano):** treinamento e simulação de virada com a equipe, responsáveis, onde hospedar, TLS, canal de distribuição do Mobile e reinstalação do Desktop anterior em terminal limpo (docs/implantacao.md, seção 11).
+
+### Conciliação de cartão e Pix (FIN-02)
+
+Compara o extrato da adquirente ou do PSP com os pagamentos e estornos do PDV, em `/api/v1/lojas/{lojaId}/conciliacao`. **Importar, reprocessar e resolver** exigem `CONCILIACAO_GERENCIAR` (Administrador e Gerente, por padrão); **consultar** aceita também `RELATORIO_CONSULTAR`. Sempre na loja da sessão.
+
+- **Arquivo (`POST .../arquivos`):** JSON `{ adquirente, nomeArquivo?, csv }`, com cabeçalho `tipo;meio;referencia;data;data_credito;bruto;taxa;liquido` (ordem livre; `data_credito` opcional; informe `taxa` ou `liquido`, e `liquido = bruto - taxa`). `tipo` é `VENDA` ou `ESTORNO`; `meio`, `CARTAO_DEBITO`, `CARTAO_CREDITO` ou `PIX`; valores com vírgula ou ponto; datas `aaaa-mm-dd` ou `dd/mm/aaaa`; até 5.000 transações. O arquivo é aceito inteiro ou recusado inteiro (`400 ARQUIVO_INVALIDO`, com os erros por linha).
+- **Sem duplicar:** o conteúdo (normalizado) tem impressão SHA-256 única por loja, então reimportar o mesmo arquivo, mesmo com outro nome, devolve `200` com o original e `repetido: true`. Cada transação (loja, tipo, meio, referência) existe uma só vez também entre arquivos que se sobrepõem; as repetidas são ignoradas e as de valor diferente voltam em `referenciasConflitantes`.
+- **Comparação:** por loja, meio e referência externa (NSU, autorização, txid), vendas contra `venda_pagamento` e estornos contra as restituições de devolução e cancelamento. Estados: `CONCILIADA`; `PENDENTE` com divergência `SEM_REGISTRO` ou `VALOR_DIFERENTE` (traz o `valorSistema`); `RESOLVIDA`.
+- **Resumo (`GET .../resumo?de&ate`):** bruto, taxas, estornos e **recebimento líquido** (vendas líquidas menos estornos líquidos, por data da transação), totais por meio, contagem por estado e os `pagamentosSemRetorno`: pagamentos de cartão ou Pix do PDV que o extrato não trouxe. Transações com filtros em `GET .../transacoes`.
+- **Resolução auditada (`POST .../transacoes/{id}/resolucao`):** ação (`ACEITAR_DIVERGENCIA`, ou `ESTORNADA_EXTERNAMENTE` só para `SEM_REGISTRO`) e motivo obrigatório. Gravam operador, data, divergência e valor de sistema numa tabela imutável e na auditoria (`CONCILIACAO_DIVERGENCIA_RESOLVIDA`).
+- **Venda incerta após timeout:** consulte `GET .../vendas?referenciaPagamento=` (`clienteVendas.localizarPorReferencia`). Se vier vazia e o PSP confirmou, a transação fica `PENDENTE / SEM_REGISTRO`, visível na lista e no resumo. Registre a venda pelo PDV com a chave de operação original e a mesma referência (a finalização é idempotente e a referência é única por loja e meio) e rode `POST .../reprocessamento`, que a concilia. A conciliação **só lê o PDV**: não cobra, não baixa estoque e não cria venda, e reprocessar ou reenviar não duplica nada (coberto em `ConciliacaoIntegracaoTest`).
+- **Pendências e fora desta entrega:** integração direta com API de adquirente ou PSP (só arquivo), formato real do extrato da adquirente da loja (o layout acima é o contrato inicial e depende do arquivo real do piloto), lançamento da taxa e da data de crédito no fluxo de caixa de FIN-01 (#28), tratamento de chargeback e telas dos clientes. A migração é a `V18`. `packages/contracts` traz `clienteConciliacao`.
 
 ### API fora do Docker (desenvolvimento)
 
