@@ -6,8 +6,8 @@ import {
   clientePromocoes,
   clienteVendas,
   consultarSaude,
+  classificarFalhaDeAcesso,
   consultarSessao,
-  entrar,
   ErroApi,
   sair,
   temPermissao,
@@ -17,7 +17,8 @@ import {
   type TurnoCaixa,
   type VendaRegistrada,
 } from '@mercadinho/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Entrada } from './acesso/Entrada';
 import { Contagem } from './estoque/Contagem';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
@@ -50,60 +51,12 @@ export function buscarSaude(): Promise<SaudeResposta> {
   return window.mercadinho ? window.mercadinho.consultarSaude() : consultarSaude(API_URL);
 }
 
-/**
- * Entrada provisória até AUTH-02 (#44) trazer login e sessão completos nos canais: pede e-mail e senha
- * e entrega a sessão ao PDV. O token fica em memória; no Desktop, também cifrado pelo sistema (ver App).
- */
-function EntradaProvisoria({ aoEntrar, aviso }: { aoEntrar: (login: LoginResposta) => void; aviso: string | null }) {
-  const [erro, setErro] = useState<string | null>(null);
-  const [enviando, setEnviando] = useState(false);
-
-  async function enviar(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const dados = new FormData(e.currentTarget);
-    setEnviando(true);
-    setErro(null);
-    try {
-      aoEntrar(await entrar({ email: String(dados.get('email')), senha: String(dados.get('senha')) }, API_URL));
-    } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Falha desconhecida');
-    } finally {
-      setEnviando(false);
-    }
-  }
-
-  return (
-    <form onSubmit={enviar} className="entrada">
-      <h2>Entrar</h2>
-      {aviso && (
-        <p role="status" className="estado estado--alerta">
-          {aviso}
-        </p>
-      )}
-      <label>
-        E-mail
-        <input name="email" type="email" autoComplete="username" required />
-      </label>
-      <label>
-        Senha
-        <input name="senha" type="password" autoComplete="current-password" required />
-      </label>
-      <button type="submit" disabled={enviando}>
-        Entrar
-      </button>
-      {erro && (
-        <p role="alert" className="estado estado--erro">
-          ✖ {erro}
-        </p>
-      )}
-    </form>
-  );
-}
-
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
+function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoSessaoInvalida }: {
   login: LoginResposta;
+  /** A API recusou a sessão (401) numa chamada do PDV: volta à entrada. */
+  aoSessaoInvalida: () => void;
   online: boolean;
   contingencia: ContingenciaCaixa | null;
   catalogo: ReturnType<typeof clienteCatalogo>;
@@ -114,6 +67,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
   const [turno, setTurno] = useState<TurnoCaixa | null | undefined>(undefined);
   const [inicial, setInicial] = useState<Carrinho | null | undefined>(undefined);
   const [fechando, setFechando] = useState(false);
+  const [acessoNegado, setAcessoNegado] = useState<string | null>(null);
   const caixa = useMemo(() => clienteCaixa(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const vendas = useMemo<ServicoVendasPdv>(() => {
     const c = clienteVendas(sessao.loja.id, token, API_URL);
@@ -190,13 +144,16 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
       })
       .catch(async (e) => {
         if (!ativo) return;
+        const falha = classificarFalhaDeAcesso(e);
+        if (falha.tipo === 'sessao-invalida') return aoSessaoInvalida();
+        setAcessoNegado(falha.tipo === 'sem-acesso' ? falha.mensagem : null);
         const semResposta = !(e instanceof ErroApi) || e.status >= 500;
         setTurno(semResposta ? ((await lerTurnoGuardado(armazenamento, escopo).catch(() => null)) ?? null) : null);
       });
     return () => {
       ativo = false;
     };
-  }, [caixa, sessao.usuario.id, online, escopo]);
+  }, [caixa, sessao.usuario.id, online, escopo, aoSessaoInvalida]);
 
   const pendenciasDoTurno = contingencia && turno ? contingencia.fila.doTurno(turno.id) : [];
   const bloqueioFechamento = !turno
@@ -266,6 +223,12 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
     );
   }
   return (
+    <>
+      {acessoNegado && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {acessoNegado}
+        </p>
+      )}
     <Pdv
       vendas={turno ? vendas : undefined}
       clientes={turno ? clientes : undefined}
@@ -284,16 +247,18 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia }: {
       catalogoLocalEm={catalogoLocalEm}
       promocoes={promocoesPdv}
     />
+    </>
   );
 }
 
 type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia';
-type MotivoEncerramento = 'sair' | 'trocar' | 'expirada';
+type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
 const AVISO: Record<MotivoEncerramento, string> = {
   sair: 'Sessão encerrada.',
   trocar: 'Informe o próximo operador.',
+  loja: 'Informe a loja para a nova sessão.',
   expirada: 'Sua sessão expirou ou foi revogada. Entre novamente.',
 };
 
@@ -320,6 +285,7 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
     () => catalogoComReserva(clienteCatalogo(sessao.loja.id, token, API_URL), armazenamento, escopo, setUsouLocalEm),
     [sessao.loja.id, token, escopo],
   ) as ReturnType<typeof clienteCatalogo>;
+  const aoSessaoInvalida = useCallback(() => aoEncerrar('expirada'), [aoEncerrar]);
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
   const [aba, setAba] = useState<Aba>(podePdv ? 'pdv' : 'contagem');
@@ -332,6 +298,9 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
         </span>
         <button type="button" onClick={() => aoEncerrar('trocar')}>
           Trocar operador
+        </button>
+        <button type="button" onClick={() => aoEncerrar('loja')}>
+          Trocar de loja
         </button>
         <button type="button" onClick={() => aoEncerrar('sair')}>
           Sair
@@ -391,7 +360,7 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
           </button>
         )}
       </nav>
-      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} />}
+      {aba === 'pdv' && <TelaPdv login={login} aoSessaoInvalida={aoSessaoInvalida} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} />}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia
@@ -427,6 +396,7 @@ export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [login, setLogin] = useState<LoginResposta | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [pedirLoja, setPedirLoja] = useState(false);
   /** Verdadeiro enquanto a sessão em uso veio do instantâneo guardado e a API ainda não a confirmou. */
   const [semRevalidar, setSemRevalidar] = useState(false);
   // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
@@ -477,6 +447,7 @@ export function App() {
 
   const entrou = useCallback((novo: LoginResposta) => {
     setAviso(null);
+    setPedirLoja(false);
     setSemRevalidar(false);
     setLogin(novo);
     // Aparelho compartilhado: o que ficou de outro usuário ou loja sai daqui (as pendências dele continuam só dele).
@@ -502,6 +473,7 @@ export function App() {
     async (motivo: MotivoEncerramento) => {
       const anterior = login;
       setLogin(null);
+      setPedirLoja(motivo === 'loja');
       setAviso(AVISO[motivo]);
       await window.mercadinho?.sessao.limpar().catch(() => undefined);
       // O aparelho esquece o que é do usuário que saiu; só ficam as pendências de envio, isoladas por loja e usuário.
@@ -521,6 +493,8 @@ export function App() {
     },
     [login],
   );
+
+  const encerrarEmSegundoPlano = useCallback((m: MotivoEncerramento) => void encerrar(m), [encerrar]);
 
   async function entrarComOutraConta() {
     await window.mercadinho?.sessao.limpar().catch(() => undefined);
@@ -560,7 +534,7 @@ export function App() {
         {estado.tipo === 'erro' && <p className="estado estado--erro">✖ API indisponível: {estado.mensagem}</p>}
       </section>
       {login ? (
-        <AreaLogada login={login} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={(m) => void encerrar(m)} />
+        <AreaLogada login={login} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={encerrarEmSegundoPlano} />
       ) : recuperacao === 'verificando' ? (
         <p role="status">Verificando a sessão deste terminal…</p>
       ) : recuperacao === 'indisponivel' ? (
@@ -576,7 +550,7 @@ export function App() {
           </button>
         </section>
       ) : (
-        <EntradaProvisoria aoEntrar={entrou} aviso={aviso} />
+        <Entrada apiUrl={API_URL} online={online} aviso={aviso} pedirLoja={pedirLoja} aoEntrar={entrou} />
       )}
     </main>
   );

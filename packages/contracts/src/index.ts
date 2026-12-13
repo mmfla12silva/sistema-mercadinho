@@ -142,6 +142,78 @@ export function temPermissao(sessao: Pick<SessaoResposta, 'permissoes'>, permiss
   return sessao.permissoes.includes(permissao);
 }
 
+// ---------- Login e sessão nos clientes (AUTH-02) ----------
+
+/** Situações de falha de acesso que os quatro canais tratam do mesmo jeito. */
+export type TipoFalhaDeAcesso =
+  | 'credenciais' // e-mail ou senha inválidos (ou conta bloqueada: a API responde igual de propósito)
+  | 'loja-obrigatoria' // o usuário tem mais de uma loja: pedir a loja e repetir
+  | 'sem-acesso' // autenticado, mas sem vínculo ou permissão (403): a sessão é mantida
+  | 'sessao-invalida' // sessão expirada ou revogada (401 fora do login): pedir nova entrada
+  | 'offline' // sem rede: o primeiro login exige a API
+  | 'api-indisponivel' // a API respondeu 5xx ou não está acessível
+  | 'outro';
+
+export interface FalhaDeAcesso {
+  tipo: TipoFalhaDeAcesso;
+  /** Texto pronto para a tela, sem detalhes técnicos, credenciais ou tokens. */
+  mensagem: string;
+  /** Verdadeiro quando tentar de novo pode resolver (rede e API), sem apagar o que o usuário digitou. */
+  podeTentarDeNovo: boolean;
+}
+
+/** Falha de transporte (fetch sem resposta). O React Native e os navegadores lançam TypeError; o Electron também. */
+export function ehFalhaDeRedeDeAcesso(e: unknown): boolean {
+  return e instanceof TypeError || (e instanceof Error && /network|fetch|rede|failed to fetch/i.test(e.message) && !(e instanceof ErroApi));
+}
+
+/**
+ * Traduz o erro de uma chamada de acesso (login, revalidação ou operação protegida) em estado de tela. `noLogin`
+ * distingue o 401 de credenciais inválidas do 401 de sessão expirada. Nunca devolve o texto bruto de falhas de
+ * transporte, que pode citar endereços internos.
+ */
+export function classificarFalhaDeAcesso(e: unknown, opcoes: { noLogin?: boolean; online?: boolean } = {}): FalhaDeAcesso {
+  if (opcoes.online === false) {
+    return {
+      tipo: 'offline',
+      mensagem: 'Sem conexão. O primeiro acesso exige a API: conecte-se à rede e tente de novo.',
+      podeTentarDeNovo: true,
+    };
+  }
+  if (e instanceof ErroApi) {
+    if (e.codigo === 'LOJA_OBRIGATORIA') {
+      return { tipo: 'loja-obrigatoria', mensagem: 'Seu usuário tem acesso a mais de uma loja. Informe a loja para entrar.', podeTentarDeNovo: false };
+    }
+    if (opcoes.noLogin && (e.status === 401 || e.codigo === 'CREDENCIAIS_INVALIDAS')) {
+      return { tipo: 'credenciais', mensagem: 'E-mail ou senha inválidos.', podeTentarDeNovo: false };
+    }
+    if (e.status === 401) {
+      return { tipo: 'sessao-invalida', mensagem: 'Sua sessão expirou ou foi revogada. Entre novamente.', podeTentarDeNovo: false };
+    }
+    if (e.status === 403) {
+      return {
+        tipo: 'sem-acesso',
+        mensagem: opcoes.noLogin
+          ? 'Este usuário não tem acesso à loja informada.'
+          : 'Acesso negado: seu perfil não tem permissão para esta ação. A sessão continua ativa.',
+        podeTentarDeNovo: false,
+      };
+    }
+    if (e.status >= 500) {
+      return { tipo: 'api-indisponivel', mensagem: 'A API está indisponível no momento. Tente de novo em instantes.', podeTentarDeNovo: true };
+    }
+    return { tipo: 'outro', mensagem: e.message, podeTentarDeNovo: false };
+  }
+  if (ehFalhaDeRedeDeAcesso(e)) {
+    return {
+      tipo: 'api-indisponivel',
+      mensagem: 'Não foi possível falar com a API. Verifique a rede e tente de novo; nenhum acesso é liberado sem a verificação.',
+      podeTentarDeNovo: true,
+    };
+  }
+  return { tipo: 'outro', mensagem: 'Não foi possível concluir a operação. Tente de novo.', podeTentarDeNovo: true };
+}
+
 // ---------- Catálogo: produtos, códigos e preços (CAT-01) ----------
 
 export type Unidade = 'UN' | 'KG' | 'G' | 'L' | 'ML' | 'CX' | 'PCT';

@@ -27,7 +27,7 @@ interface Props {
   sessao: SessaoLocal;
   aoAtualizarSessao: (s: SessaoLocal) => void;
   aoExpirar: () => void;
-  aoSair: () => void;
+  aoSair: (trocarLoja?: boolean) => void;
 }
 
 export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props) {
@@ -176,12 +176,12 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
     else setMensagem({ texto: 'Sem conexão: a operação ficou na fila e será enviada ao reconectar.' });
   }
 
-  function sair() {
+  function sair(trocarLoja = false) {
     const { pendentes, comProblema } = fila.resumo();
     const aviso = pendentes + comProblema > 0
       ? `Há ${pendentes + comProblema} operação(ões) não concluída(s). Elas continuam guardadas neste aparelho apenas para ${sessao.sessao.usuario.nome} e serão enviadas no próximo acesso. Sair mesmo assim?`
       : 'Encerrar a sessão neste aparelho?';
-    Alert.alert('Sair', aviso, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Sair', style: 'destructive', onPress: aoSair }]);
+    Alert.alert(trocarLoja ? 'Trocar de loja' : 'Sair', aviso, [{ text: 'Cancelar', style: 'cancel' }, { text: trocarLoja ? 'Trocar' : 'Sair', style: 'destructive', onPress: () => aoSair(trocarLoja) }]);
   }
 
   const resumo = fila.resumo();
@@ -305,9 +305,14 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
           <Text style={estilos.subtitulo} accessibilityRole="header">{sessao.sessao.loja.nome}</Text>
           <Text style={estilos.suave}>{sessao.sessao.usuario.nome} · {sessao.sessao.perfil.nome}</Text>
         </View>
-        <Pressable accessibilityRole="button" style={estilos.botaoSecundario} onPress={sair}>
-          <Text style={estilos.botaoSecundarioTexto}>Sair</Text>
-        </Pressable>
+        <View style={estilos.linha}>
+          <Pressable accessibilityRole="button" style={estilos.botaoSecundario} onPress={() => sair(true)}>
+            <Text style={estilos.botaoSecundarioTexto}>Trocar loja</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={estilos.botaoSecundario} onPress={() => sair()}>
+            <Text style={estilos.botaoSecundarioTexto}>Sair</Text>
+          </Pressable>
+        </View>
       </View>
       <View accessibilityLiveRegion="polite" style={{ padding: 8, backgroundColor: online === false ? '#fff3cd' : online ? '#e3f4ea' : cores.fundo }}>
         <Text style={{ fontSize: 13, color: online === false ? cores.aviso : cores.ok }}>

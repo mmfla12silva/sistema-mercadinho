@@ -1,6 +1,7 @@
 import type { SessaoResposta } from '@mercadinho/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { armazenamentoMemoria } from './armazenamento';
+import { classificarFalhaDeAcesso } from '@mercadinho/contracts';
 import { encerrarSessao, fazerLogin, restaurarSessao } from './sessao';
 
 const sessao: SessaoResposta = {
@@ -70,5 +71,27 @@ describe('privacidade do aparelho', () => {
     });
     await fazerLogin({ email: 'b', senha: 'b' }, '', seguro, vi.fn().mockResolvedValue(json(200, { token: 't2', expiraEm: futuro, sessao: outra })), local);
     expect([...local.dados.keys()].sort()).toEqual(['mercadinho:v1:l1:u1:fila', 'mercadinho:v1:l1:u2:catalogo']);
+  });
+
+  it('mais de uma loja: a API pede a loja e o login repetido com ela guarda a sessão', async () => {
+    const seguro = armazenamentoMemoria();
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(json(400, { codigo: 'LOJA_OBRIGATORIA', mensagem: 'Informe a loja para entrar.' }))
+      .mockResolvedValueOnce(json(200, { token: 't', expiraEm: futuro, sessao }));
+    const erro = await fazerLogin({ email: 'ana@x.test', senha: 'segredo-teste' }, '', seguro, f).catch((e: unknown) => e);
+    expect(classificarFalhaDeAcesso(erro, { noLogin: true }).tipo).toBe('loja-obrigatoria');
+    expect(seguro.dados.size).toBe(0);
+    await fazerLogin({ email: 'ana@x.test', senha: 'segredo-teste', lojaId: 'l1' }, '', seguro, f);
+    expect(JSON.parse(String(f.mock.calls[1]![1].body)).lojaId).toBe('l1');
+    expect(seguro.dados.size).toBe(1);
+  });
+
+  it('sem rede no primeiro login: nada é gravado e a falha é de API indisponível', async () => {
+    const seguro = armazenamentoMemoria();
+    const f = vi.fn().mockRejectedValue(new TypeError('Network request failed'));
+    const erro = await fazerLogin({ email: 'a@x.test', senha: 'segredo-teste' }, '', seguro, f).catch((e: unknown) => e);
+    expect(classificarFalhaDeAcesso(erro, { noLogin: true })).toMatchObject({ tipo: 'api-indisponivel', podeTentarDeNovo: true });
+    expect(seguro.dados.size).toBe(0);
   });
 });
