@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -546,5 +546,46 @@ describe('clienteCompras', () => {
     ).rejects.toMatchObject({ codigo: 'JUSTIFICATIVA_OBRIGATORIA' });
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/compras/pedidos/p%201/recebimentos');
     expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('e-1');
+  });
+});
+
+describe('clienteFinanceiro', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobre obrigações, baixas, estorno e fluxo com ids codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteFinanceiro('l', 'tok', '', f({ id: 'x' }));
+    await c.contas({ situacao: 'PARCIAL', origem: 'COMPRA', vencimentoDe: '2026-01-01', limite: 10 });
+    await c.conta('c/1');
+    await c.gerarDeCompra({ pedidoId: 'p', chaveOperacao: 'k1', parcelas: [{ vencimento: '2026-02-01', valor: 10 }] });
+    await c.gerarDespesa({ chaveOperacao: 'k2', descricao: 'Aluguel', parcelas: [{ vencimento: '2026-02-01', valor: 10 }] });
+    await c.pagar('c/1', 'p 1', { chaveOperacao: 'k3', valor: 5, meio: 'PIX' });
+    await c.estornar('c/1', 'b/1', { chaveOperacao: 'k4', motivo: 'duplicado' });
+    await c.fluxoCaixa({ de: '2026-01-01', ate: '2026-01-31' });
+    await c.fluxoCaixa();
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/financeiro/contas-pagar?situacao=PARCIAL&origem=COMPRA&vencimentoDe=2026-01-01&limite=10',
+      'GET /api/v1/lojas/l/financeiro/contas-pagar/c%2F1',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/compras',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/despesas',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/c%2F1/parcelas/p%201/baixas',
+      'POST /api/v1/lojas/l/financeiro/contas-pagar/c%2F1/baixas/b%2F1/estornos',
+      'GET /api/v1/lojas/l/financeiro/fluxo-caixa?de=2026-01-01&ate=2026-01-31',
+      'GET /api/v1/lojas/l/financeiro/fluxo-caixa',
+    ]);
+    expect(JSON.parse(String(chamadas[4]?.init?.body))).toEqual({ chaveOperacao: 'k3', valor: 5, meio: 'PIX' });
+  });
+
+  it('propaga o erro de valor acima do saldo', async () => {
+    const c = clienteFinanceiro('l', 'tok', '', f({ codigo: 'VALOR_ACIMA_DO_SALDO', mensagem: 'Acima do saldo' }, 422));
+    await expect(c.pagar('c', 'p', { chaveOperacao: 'k', valor: 999, meio: 'PIX' })).rejects.toMatchObject({
+      codigo: 'VALOR_ACIMA_DO_SALDO',
+      status: 422,
+    });
   });
 });
