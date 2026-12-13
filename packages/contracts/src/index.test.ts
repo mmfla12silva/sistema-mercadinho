@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -831,5 +831,63 @@ describe('clienteFechamento', () => {
     const c = clienteFechamento('l', 'tok', '', f({ codigo: 'FECHAMENTO_COM_PENDENCIAS', mensagem: 'Há pendências' }, 422));
     await expect(c.fechar({ de: '2026-11-01', ate: '2026-11-30', chaveOperacao: 'k', justificativa: 'Período conferido' }))
       .rejects.toBeInstanceOf(ErroApi);
+  });
+});
+
+describe('clienteDocumentosCompra', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobre documento, conferência, obrigação, devolução e créditos com ids codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteDocumentosCompra('l', 'tok', '', f({ id: 'x' }));
+    await c.documentos({ status: 'CONFERIDO', fornecedorId: 'f 1', comDivergencia: true });
+    await c.documento('d/1');
+    await c.registrarDocumento({
+      fornecedorId: 'f',
+      numero: '123',
+      emissao: '2026-12-01',
+      valorTotal: 10,
+      itens: [{ produtoId: 'p', quantidade: 2, custoUnitario: 5 }],
+    });
+    await c.conferir('d/1', { itens: [{ documentoItemId: 'i', quantidadeEntregue: 2 }] });
+    await c.gerarObrigacao('d/1', [{ vencimento: '2027-01-10', valor: 10 }]);
+    await c.devolucoes({ documentoId: 'd/1' });
+    await c.devolucao('v/1');
+    await c.devolverAoFornecedor({
+      chaveOperacao: 'k1',
+      documentoId: 'd',
+      motivo: 'DEFEITO',
+      itens: [{ documentoItemId: 'i', quantidade: 1 }],
+    });
+    await c.creditos('f/1');
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/compras/documentos?status=CONFERIDO&fornecedorId=f+1&comDivergencia=true',
+      'GET /api/v1/lojas/l/compras/documentos/d%2F1',
+      'POST /api/v1/lojas/l/compras/documentos',
+      'POST /api/v1/lojas/l/compras/documentos/d%2F1/conferencia',
+      'POST /api/v1/lojas/l/compras/documentos/d%2F1/obrigacao',
+      'GET /api/v1/lojas/l/compras/devolucoes?documentoId=d%2F1',
+      'GET /api/v1/lojas/l/compras/devolucoes/v%2F1',
+      'POST /api/v1/lojas/l/compras/devolucoes',
+      'GET /api/v1/lojas/l/fornecedores/f%2F1/creditos',
+    ]);
+    expect(JSON.parse(String(chamadas[7]?.init?.body)).chaveOperacao).toBe('k1');
+  });
+
+  it('propaga a recusa de devolução acima do entregue', async () => {
+    const c = clienteDocumentosCompra(
+      'l',
+      'tok',
+      '',
+      f({ codigo: 'QUANTIDADE_ACIMA_DO_RECEBIDO', mensagem: 'acima' }, 422),
+    );
+    await expect(
+      c.devolverAoFornecedor({ chaveOperacao: 'k', documentoId: 'd', motivo: 'EXCESSO', itens: [] }),
+    ).rejects.toMatchObject({ codigo: 'QUANTIDADE_ACIMA_DO_RECEBIDO' });
   });
 });
