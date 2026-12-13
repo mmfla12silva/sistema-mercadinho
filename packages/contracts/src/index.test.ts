@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -793,6 +793,44 @@ describe('clienteClientes', () => {
   it('propaga o cadastro duplicado com o código da API', async () => {
     const c = clienteClientes('l', 'tok', '', f({ codigo: 'CLIENTE_DUPLICADO', mensagem: 'Já existe' }, 409));
     await expect(c.cadastrar({ nome: 'Maria da Silva', documento: '52998224725' })).rejects.toBeInstanceOf(ErroApi);
+  });
+});
+
+describe('clienteFechamento', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('usa as rotas do fechamento com o token Bearer e o corpo em JSON', async () => {
+    chamadas.length = 0;
+    const c = clienteFechamento('loja 1', 'tok', 'http://api', f({}));
+    await c.definirCriterioCusto('CUSTO_MEDIO');
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/politica-custo');
+    expect(chamadas[0]?.init?.method).toBe('PUT');
+    expect(chamadas[0]?.init?.body).toBe('{"criterioCusto":"CUSTO_MEDIO"}');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    await c.apurar('2026-11-01', '2026-11-30');
+    expect(chamadas[1]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/apuracao?de=2026-11-01&ate=2026-11-30');
+    await c.fechar({ de: '2026-11-01', ate: '2026-11-30', chaveOperacao: 'k1', justificativa: 'Período conferido' });
+    expect(chamadas[2]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/fechamentos');
+    expect(chamadas[2]?.init?.method).toBe('POST');
+    await c.fechamentos({ limite: 10 });
+    expect(chamadas[3]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/fechamentos?limite=10');
+    await c.reabrir('f 1', { chaveOperacao: 'k2', justificativa: 'Corrigir o pagamento' });
+    expect(chamadas[4]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/fechamentos/f%201/reabertura');
+    await c.ajustar('f1', { chaveOperacao: 'k3', classe: 'RECEITA', valor: 5, descricao: 'Ajuste', justificativa: 'Conferência posterior' });
+    expect(chamadas[5]?.url).toBe('http://api/api/v1/lojas/loja%201/financeiro/fechamentos/f1/ajustes');
+    await c.classificarDespesa('aluguel', 'OPERACIONAL');
+    expect(chamadas[6]?.init?.body).toBe('{"categoria":"aluguel","classe":"OPERACIONAL"}');
+  });
+
+  it('propaga a recusa por período fechado com o código da API', async () => {
+    const c = clienteFechamento('l', 'tok', '', f({ codigo: 'FECHAMENTO_COM_PENDENCIAS', mensagem: 'Há pendências' }, 422));
+    await expect(c.fechar({ de: '2026-11-01', ate: '2026-11-30', chaveOperacao: 'k', justificativa: 'Período conferido' }))
+      .rejects.toBeInstanceOf(ErroApi);
   });
 });
 

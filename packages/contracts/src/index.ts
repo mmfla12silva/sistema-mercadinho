@@ -1268,6 +1268,8 @@ export interface NovaDespesa {
   descricao: string;
   categoria?: string;
   documentoRef?: string;
+  /** Mês a que a despesa pertence (padrão: hoje); em período fechado é recusada (PERIODO_FECHADO). */
+  competencia?: string;
   parcelas: ParcelaNova[];
 }
 
@@ -2865,5 +2867,230 @@ export function clienteConciliacao(
     /** Encerra uma pendência com motivo. Erros: TRANSACAO_NAO_PENDENTE, ACAO_INCOMPATIVEL. */
     resolver: (transacaoId: string, acao: AcaoResolucao, motivo: string) =>
       chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}/resolucao`, 'POST', { acao, motivo }),
+  };
+}
+
+// ---------- Fechamento financeiro e margem gerencial (FIN-04) ----------
+
+export type CriterioCusto = 'CUSTO_MEDIO' | 'ULTIMA_COMPRA';
+export type ClasseDespesa = 'OPERACIONAL' | 'ADMINISTRATIVA' | 'FINANCEIRA' | 'TRIBUTARIA' | 'OUTRA';
+export type ClasseAjuste =
+  | 'RECEITA'
+  | 'CUSTO_MERCADORIA'
+  | 'TAXA'
+  | 'PERDA'
+  | 'DESPESA_OPERACIONAL'
+  | 'DESPESA_ADMINISTRATIVA'
+  | 'DESPESA_FINANCEIRA'
+  | 'DESPESA_TRIBUTARIA'
+  | 'DESPESA_OUTRA';
+export type SituacaoFechamento = 'FECHADO' | 'REABERTO';
+
+export interface PoliticaCusto {
+  /** Nulo até o responsável da loja decidir: sem critério a margem não é calculada e o fechamento é recusado. */
+  criterioCusto: CriterioCusto | null;
+  atualizadoPor: string | null;
+  atualizadoEm: string | null;
+}
+
+export interface ClasseDeCategoria {
+  categoria: string;
+  classe: ClasseDespesa;
+  atualizadoPor: string;
+  atualizadoEm: string;
+}
+
+export interface ValorApurado {
+  chave: string;
+  descricao: string;
+  valor: number;
+}
+
+/** Competência: custo, lucro e resultado são nulos enquanto o critério de custo não estiver definido. */
+export interface CompetenciaApurada {
+  vendas: number;
+  devolucoes: number;
+  ajustesReceita: number;
+  receitaLiquida: number;
+  custoMercadoria: number | null;
+  lucroBruto: number | null;
+  margemBrutaPercentual: number | null;
+  taxas: number;
+  perdas: ValorApurado[];
+  totalPerdas: number | null;
+  contribuicao: number | null;
+  contribuicaoPercentual: number | null;
+  despesas: ValorApurado[];
+  totalDespesas: number;
+  resultado: number | null;
+}
+
+export interface CaixaApurado {
+  vendasDinheiro: number;
+  devolucoesDinheiro: number;
+  recebimentos: number;
+  estornosRecebimentos: number;
+  pagamentos: number;
+  estornosPagamentos: number;
+  entradas: number;
+  saidas: number;
+  saldoMovimento: number;
+}
+
+/** `diferenca = esperado - apurado`; qualquer diferença só fecha com `aceitarDivergencias` e justificativa. */
+export interface ConferenciaFechamento {
+  codigo: string;
+  descricao: string;
+  esperado: number;
+  apurado: number;
+  diferenca: number;
+}
+
+/** Impedimento que justificativa nenhuma supera (critério de custo, despesa sem classe, turno aberto, período em curso). */
+export interface PendenciaFechamento {
+  codigo:
+    | 'CRITERIO_CUSTO_NAO_DEFINIDO'
+    | 'DESPESAS_NAO_CLASSIFICADAS'
+    | 'TURNO_ABERTO_NO_PERIODO'
+    | 'PERIODO_NAO_ENCERRADO';
+  mensagem: string;
+}
+
+export interface MargemProduto {
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  quantidade: number;
+  receita: number;
+  custo: number;
+  lucro: number;
+  margemPercentual: number | null;
+}
+
+export interface AjusteFechamento {
+  id: string;
+  fechamentoId: string;
+  classe: ClasseAjuste;
+  valor: number;
+  descricao: string;
+  justificativa: string;
+  dataLancamento: string;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface ApuracaoFinanceira {
+  de: string;
+  ate: string;
+  criterioCusto: CriterioCusto | null;
+  custoCompleto: boolean;
+  competencia: CompetenciaApurada;
+  caixa: CaixaApurado;
+  conferencias: ConferenciaFechamento[];
+  pendencias: PendenciaFechamento[];
+  produtos: MargemProduto[];
+  ajustes: { id: string; fechamentoId: string; classe: ClasseAjuste; valor: number; descricao: string; dataLancamento: string }[];
+  semDivergencias: boolean;
+  aptoParaFechar: boolean;
+}
+
+export interface ResumoFechamento {
+  id: string;
+  numero: number;
+  de: string;
+  ate: string;
+  status: SituacaoFechamento;
+  criterioCusto: CriterioCusto;
+  divergenciasAceitas: boolean;
+  receitaLiquida: number;
+  custoMercadoria: number;
+  lucroBruto: number;
+  resultado: number;
+  fechadoEm: string;
+  reabertoEm: string | null;
+}
+
+/** A fotografia (`apuracao`) é imutável: ajustes lançados depois aparecem em `ajustes`, não nela. */
+export interface FechamentoFinanceiro extends Omit<ResumoFechamento, 'reabertoEm'> {
+  justificativa: string;
+  fechadoPor: string;
+  reabertoPor: string | null;
+  reabertoEm: string | null;
+  reaberturaJustificativa: string | null;
+  apuracao: ApuracaoFinanceira;
+  ajustes: AjusteFechamento[];
+}
+
+export interface NovoFechamento {
+  de: string;
+  ate: string;
+  chaveOperacao: string;
+  /** De 10 a 300 caracteres. */
+  justificativa: string;
+  aceitarDivergencias?: boolean;
+}
+
+export interface NovoAjusteFechamento {
+  chaveOperacao: string;
+  classe: ClasseAjuste;
+  /** Diferente de zero, até 2 casas. Em RECEITA aumenta a receita; nas demais classes, o custo ou a despesa. */
+  valor: number;
+  descricao: string;
+  justificativa: string;
+}
+
+/**
+ * Cliente HTTP do fechamento financeiro e da margem gerencial. Fechar, ajustar e definir o critério de custo exigem
+ * FECHAMENTO_FINANCEIRO; reabrir, FECHAMENTO_REABRIR; classificar despesas, FINANCEIRO_GERENCIAR; consultar,
+ * FINANCEIRO_CONSULTAR, RELATORIO_CONSULTAR ou FECHAMENTO_FINANCEIRO. Erros: PERIODO_FECHADO (lançamento direto em
+ * período fechado, em `clienteFinanceiro`/`clienteContasReceber`), FECHAMENTO_COM_PENDENCIAS,
+ * FECHAMENTO_COM_DIVERGENCIAS, PERIODO_JA_FECHADO, JUSTIFICATIVA_OBRIGATORIA, CHAVE_OPERACAO_REUTILIZADA,
+ * FECHAMENTO_NAO_VIGENTE, REABRIR_MAIS_RECENTE_PRIMEIRO.
+ */
+export function clienteFechamento(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/financeiro`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+
+  return {
+    politicaCusto: () => chamar<PoliticaCusto>('/politica-custo'),
+    definirCriterioCusto: (criterioCusto: CriterioCusto) =>
+      chamar<PoliticaCusto>('/politica-custo', 'PUT', { criterioCusto }),
+    classesDeDespesa: () => chamar<ClasseDeCategoria[]>('/classificacao-despesas'),
+    /** Categoria vazia vale para a despesa sem categoria. */
+    classificarDespesa: (categoria: string, classe: ClasseDespesa) =>
+      chamar<ClasseDeCategoria>('/classificacao-despesas', 'PUT', { categoria, classe }),
+    /** Apura sem fechar (máximo de 366 dias): competência, caixa, conferências e pendências. */
+    apurar: (de: string, ate: string) =>
+      chamar<ApuracaoFinanceira>(`/apuracao?${new URLSearchParams({ de, ate }).toString()}`),
+    fechar: (fechamento: NovoFechamento) => chamar<FechamentoFinanceiro>('/fechamentos', 'POST', fechamento),
+    fechamentos: (filtro: { limite?: number; deslocamento?: number } = {}) => {
+      const p = new URLSearchParams();
+      if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
+      if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
+      const qs = p.toString();
+      return chamar<ResumoFechamento[]>(`/fechamentos${qs ? `?${qs}` : ''}`);
+    },
+    fechamento: (fechamentoId: string) => chamar<FechamentoFinanceiro>(`/fechamentos/${id(fechamentoId)}`),
+    /** Só o fechamento mais recente reabre. */
+    reabrir: (fechamentoId: string, reabertura: { chaveOperacao: string; justificativa: string }) =>
+      chamar<FechamentoFinanceiro>(`/fechamentos/${id(fechamentoId)}/reabertura`, 'POST', reabertura),
+    ajustar: (fechamentoId: string, ajuste: NovoAjusteFechamento) =>
+      chamar<{ ajuste: AjusteFechamento; repetido: boolean }>(`/fechamentos/${id(fechamentoId)}/ajustes`, 'POST', ajuste),
   };
 }
