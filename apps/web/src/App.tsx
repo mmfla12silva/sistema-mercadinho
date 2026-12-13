@@ -19,6 +19,7 @@ import {
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Entrada } from './acesso/Entrada';
+import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Contagem } from './estoque/Contagem';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
@@ -263,8 +264,11 @@ const AVISO: Record<MotivoEncerramento, string> = {
 };
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, aoEncerrar }: {
+function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar }: {
   login: LoginResposta;
+  /** Aba em que o mesmo operador estava quando a sessão expirou; vale só se o perfil ainda a permite. */
+  abaInicial?: Aba;
+  aoMudarAba: (aba: Aba) => void;
   online: boolean;
   /** Terminal reaberto sem rede com a última sessão verificada: a API ainda não a confirmou. */
   semRevalidar: boolean;
@@ -288,7 +292,13 @@ function AreaLogada({ login, online, semRevalidar, aoFalharRede, aoRevalidar, ao
   const aoSessaoInvalida = useCallback(() => aoEncerrar('expirada'), [aoEncerrar]);
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
-  const [aba, setAba] = useState<Aba>(podePdv ? 'pdv' : 'contagem');
+  const permitida = (a: Aba | undefined): a is Aba =>
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : 'contagem');
+  const setAba = (a: Aba) => {
+    setAbaEstado(a);
+    aoMudarAba(a);
+  };
 
   return (
     <>
@@ -396,9 +406,11 @@ export function App() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [login, setLogin] = useState<LoginResposta | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [pedirLoja, setPedirLoja] = useState(false);
   /** Verdadeiro enquanto a sessão em uso veio do instantâneo guardado e a API ainda não a confirmou. */
   const [semRevalidar, setSemRevalidar] = useState(false);
+  // Contexto da tela: só sobrevive à expiração da sessão e só para o mesmo operador e a mesma loja.
+  const abaAtual = useRef<Aba>('pdv');
+  const [retorno, setRetorno] = useState<{ usuarioId: string; lojaId: string; aba: Aba } | null>(null);
   // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
   const [recuperacao, setRecuperacao] = useState<Recuperacao>(window.mercadinho ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
@@ -447,9 +459,9 @@ export function App() {
 
   const entrou = useCallback((novo: LoginResposta) => {
     setAviso(null);
-    setPedirLoja(false);
     setSemRevalidar(false);
     setLogin(novo);
+    setRetorno((r) => (r && r.usuarioId === novo.sessao.usuario.id && r.lojaId === novo.sessao.loja.id ? r : null));
     // Aparelho compartilhado: o que ficou de outro usuário ou loja sai daqui (as pendências dele continuam só dele).
     void limparEscoposAlheios(armazenamento, { lojaId: novo.sessao.loja.id, usuarioId: novo.sessao.usuario.id }).catch(() => undefined);
     void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
@@ -473,7 +485,7 @@ export function App() {
     async (motivo: MotivoEncerramento) => {
       const anterior = login;
       setLogin(null);
-      setPedirLoja(motivo === 'loja');
+      setRetorno(anterior && motivo === 'expirada' ? { usuarioId: anterior.sessao.usuario.id, lojaId: anterior.sessao.loja.id, aba: abaAtual.current } : null);
       setAviso(AVISO[motivo]);
       await window.mercadinho?.sessao.limpar().catch(() => undefined);
       // O aparelho esquece o que é do usuário que saiu; só ficam as pendências de envio, isoladas por loja e usuário.
@@ -495,6 +507,7 @@ export function App() {
   );
 
   const encerrarEmSegundoPlano = useCallback((m: MotivoEncerramento) => void encerrar(m), [encerrar]);
+  useSessaoInvalida(login?.token ?? null, () => encerrarEmSegundoPlano('expirada'));
 
   async function entrarComOutraConta() {
     await window.mercadinho?.sessao.limpar().catch(() => undefined);
@@ -534,7 +547,7 @@ export function App() {
         {estado.tipo === 'erro' && <p className="estado estado--erro">✖ API indisponível: {estado.mensagem}</p>}
       </section>
       {login ? (
-        <AreaLogada login={login} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={encerrarEmSegundoPlano} />
+        <AreaLogada login={login} abaInicial={retorno?.aba} aoMudarAba={(a) => (abaAtual.current = a)} online={online} semRevalidar={semRevalidar} aoFalharRede={informarFalhaDeRede} aoRevalidar={revalidada} aoEncerrar={encerrarEmSegundoPlano} />
       ) : recuperacao === 'verificando' ? (
         <p role="status">Verificando a sessão deste terminal…</p>
       ) : recuperacao === 'indisponivel' ? (
@@ -550,7 +563,7 @@ export function App() {
           </button>
         </section>
       ) : (
-        <Entrada apiUrl={API_URL} online={online} aviso={aviso} pedirLoja={pedirLoja} aoEntrar={entrou} />
+        <Entrada apiUrl={API_URL} online={online} aviso={aviso} aoEntrar={entrou} />
       )}
     </main>
   );

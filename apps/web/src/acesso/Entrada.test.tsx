@@ -83,28 +83,37 @@ describe('Entrada (Web/PWA/Desktop)', () => {
     await waitFor(() => expect(aoEntrar).toHaveBeenCalledWith(login));
   });
 
-  it('sem rede não tenta o login nem libera acesso', () => {
-    const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
+  it('sem rede não libera acesso e avisa; com a rede de volta a mesma tela entra, mesmo com o estado antigo', async () => {
+    let fora = true;
     const aoEntrar = vi.fn();
+    vi.stubGlobal('fetch', async () => {
+      if (fora) throw new TypeError('Failed to fetch');
+      return json(login);
+    });
     render(<Entrada apiUrl="" aviso={null} online={false} aoEntrar={aoEntrar} />);
     preencher();
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
-    expect(screen.getAllByText(/Sem conexão/).length).toBeGreaterThan(0);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Sem conexão/);
     expect(aoEntrar).not.toHaveBeenCalled();
+    fora = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    await waitFor(() => expect(aoEntrar).toHaveBeenCalledWith(login));
   });
 
-  it('mais de uma loja: pede o código da loja e repete o login com ele', async () => {
+  it('mais de uma loja: mostra as lojas pelo nome e repete o login com a escolhida', async () => {
+    const lojas = [{ id: 'l1', nome: 'Loja Centro' }, { id: 'l2', nome: 'Loja Bairro' }];
     const chamadas = api({
-      'POST /api/v1/auth/login': (c) => ((c as { lojaId?: string }).lojaId ? json(login) : json({ codigo: 'LOJA_OBRIGATORIA', mensagem: 'x' }, 400)),
+      'POST /api/v1/auth/login': (c) => ((c as { lojaId?: string }).lojaId ? json(login) : json({ codigo: 'LOJA_OBRIGATORIA', mensagem: 'x', lojas }, 400)),
     });
     const aoEntrar = vi.fn();
     render(<Entrada apiUrl="" aviso={null} online aoEntrar={aoEntrar} />);
-    expect(screen.queryByLabelText('Código da loja')).toBeNull();
+    expect(screen.queryByLabelText('Loja')).toBeNull();
     preencher();
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
-    fireEvent.change(await screen.findByLabelText('Código da loja'), { target: { value: 'l1' } });
+    const seletor = await screen.findByLabelText('Loja');
+    expect(screen.getByRole('option', { name: 'Loja Bairro' })).toBeTruthy();
+    expect((screen.getByLabelText('Senha') as HTMLInputElement).value).toBe('senha-de-teste');
+    fireEvent.change(seletor, { target: { value: 'l1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
     await waitFor(() => expect(aoEntrar).toHaveBeenCalledWith(login));
     expect(chamadas.at(-1)?.corpo).toEqual({ email: 'ana@loja.test', senha: 'senha-de-teste', lojaId: 'l1' });
@@ -167,10 +176,48 @@ describe('App: sessão nos canais Web/PWA', () => {
     expect(screen.queryByText('Ana Operadora')).toBeNull();
   });
 
+  it('401 em qualquer ação protegida (ex.: abrir turno) leva à entrada', async () => {
+    await entrarNoApp({
+      '/caixa/turnos?status=ABERTO&operadorId=u1': () => json([]),
+      'POST /api/v1/lojas/l1/caixa/turnos': () => json({ codigo: 'NAO_AUTENTICADO', mensagem: 'x' }, 401),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir turno' }));
+    expect(await screen.findByText(/Sua sessão expirou ou foi revogada/)).toBeTruthy();
+    expect(screen.queryByText('Ana Operadora')).toBeNull();
+  });
+
   it('ação proibida (403) mantém a sessão e mostra acesso negado', async () => {
     await entrarNoApp({ '/caixa/turnos?status=ABERTO&operadorId=u1': () => json({ codigo: 'ACESSO_NEGADO', mensagem: 'x' }, 403) });
     expect((await screen.findByText(/Acesso negado/)).textContent).toMatch(/sessão continua ativa/);
     expect(screen.getByText('Ana Operadora')).toBeTruthy();
+  });
+
+  it('sessão expirada: ao entrar de novo o mesmo operador volta à aba em que estava', async () => {
+    const dois = { ...login, sessao: { ...sessaoApi, permissoes: ['PDV_OPERAR', 'CAIXA_OPERAR', 'CONTAGEM_REGISTRAR'] } };
+    let expirou = true;
+    let liberar!: () => void;
+    const portao = new Promise<void>((r) => (liberar = r));
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const chave = `${init?.method ?? 'GET'} ${url}`;
+      if (chave.endsWith('/api/v1/saude')) return saude();
+      if (chave.endsWith('POST /api/v1/auth/login')) return json(dois);
+      if (chave.endsWith('POST /api/v1/auth/logout')) return new Response(null, { status: 204 });
+      if (chave.endsWith('GET /api/v1/auth/sessao')) {
+        await portao; // a primeira revalidação só responde depois de o operador abrir a aba Contagem
+        return expirou ? json({ codigo: 'NAO_AUTENTICADO', mensagem: 'x' }, 401) : json(dois.sessao);
+      }
+      if (chave.includes('/caixa/turnos')) return json([]);
+      return json([]);
+    });
+    render(<App />);
+    await preencher_depois();
+    fireEvent.click(await screen.findByRole('button', { name: /Contagem/ }));
+    liberar();
+    expect(await screen.findByText(/Sua sessão expirou ou foi revogada/)).toBeTruthy();
+    expirou = false;
+    preencher();
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Contagem/ }).getAttribute('aria-pressed')).toBe('true'));
   });
 
   it('logout encerra no servidor, apaga o token e volta à entrada', async () => {
@@ -182,10 +229,11 @@ describe('App: sessão nos canais Web/PWA', () => {
     expect((screen.getByLabelText('Senha') as HTMLInputElement).value).toBe('');
   });
 
-  it('trocar de loja encerra a sessão e já pede o código da loja', async () => {
+  it('trocar de loja encerra a sessão e volta à entrada com o aviso', async () => {
     await entrarNoApp({ '/caixa/turnos?status=ABERTO&operadorId=u1': () => json([]) });
     fireEvent.click(await screen.findByRole('button', { name: 'Trocar de loja' }));
     expect(await screen.findByText('Informe a loja para a nova sessão.')).toBeTruthy();
-    expect(screen.getByLabelText('Código da loja')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Entrar' })).toBeTruthy();
+    expect(screen.queryByText('Ana Operadora')).toBeNull();
   });
 });

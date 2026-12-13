@@ -1,14 +1,12 @@
-import { classificarFalhaDeAcesso, type FalhaDeAcesso } from '@mercadinho/contracts';
+import { classificarFalhaDeAcesso, type FalhaDeAcesso, type LojaOpcao } from '@mercadinho/contracts';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, Text, TextInput } from 'react-native';
+import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 import { fazerLogin, type SessaoLocal } from '../dominio/sessao';
 import { API_URL, armazenamentoLocal, armazenamentoSeguro } from '../plataforma';
 import { estilos } from '../tema';
 
 interface Props {
   aviso?: string;
-  /** Pede a loja desde o início (troca de loja); sem isso o campo aparece só quando a API o exige. */
-  pedirLoja?: boolean;
   aoEntrar: (s: SessaoLocal) => void;
 }
 
@@ -16,11 +14,12 @@ interface Props {
  * Entrada do app de estoque (AUTH-02). O primeiro acesso exige a API: sem rede ou com a API fora do ar nada é liberado
  * e o que foi digitado fica na tela para tentar de novo. A API decide quem entra e em qual loja.
  */
-export function Login({ aviso, pedirLoja = false, aoEntrar }: Props) {
+export function Login({ aviso, aoEntrar }: Props) {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [lojaId, setLojaId] = useState('');
-  const [mostrarLoja, setMostrarLoja] = useState(pedirLoja);
+  const [mostrarLoja, setMostrarLoja] = useState(false);
+  const [opcoesLoja, setOpcoesLoja] = useState<LojaOpcao[]>([]);
   const [falha, setFalha] = useState<FalhaDeAcesso | null>(null);
   const [carregando, setCarregando] = useState(false);
   const bloqueado = carregando || !email || !senha || (mostrarLoja && !lojaId.trim());
@@ -42,6 +41,10 @@ export function Login({ aviso, pedirLoja = false, aoEntrar }: Props) {
     } catch (e) {
       const f = classificarFalhaDeAcesso(e, { noLogin: true });
       if (f.tipo === 'loja-obrigatoria' || f.tipo === 'sem-acesso') setMostrarLoja(true);
+      if (f.lojas?.length) {
+        setOpcoesLoja(f.lojas);
+        setLojaId('');
+      }
       if (f.tipo === 'credenciais') setSenha('');
       setFalha(f);
     } finally {
@@ -56,7 +59,17 @@ export function Login({ aviso, pedirLoja = false, aoEntrar }: Props) {
         {aviso && <Text style={estilos.erro} accessibilityLiveRegion="polite">{aviso}</Text>}
         <TextInput style={estilos.campo} placeholder="E-mail" accessibilityLabel="E-mail" autoCapitalize="none" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} />
         <TextInput style={estilos.campo} placeholder="Senha" accessibilityLabel="Senha" secureTextEntry autoComplete="current-password" value={senha} onChangeText={setSenha} onSubmitEditing={() => void enviar()} />
-        {mostrarLoja && (
+        {mostrarLoja && opcoesLoja.length > 0 && (
+          <View accessibilityRole="radiogroup" accessibilityLabel="Loja" style={{ gap: 8 }}>
+            <Text style={estilos.suave}>Escolha a loja</Text>
+            {opcoesLoja.map((l) => (
+              <Pressable key={l.id} accessibilityRole="radio" accessibilityState={{ selected: lojaId === l.id }} style={[estilos.botaoSecundario, lojaId === l.id && { borderWidth: 2 }]} onPress={() => setLojaId(l.id)}>
+                <Text style={estilos.botaoSecundarioTexto}>{lojaId === l.id ? '● ' : '○ '}{l.nome}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {mostrarLoja && opcoesLoja.length === 0 && (
           <TextInput style={estilos.campo} placeholder="Código da loja" accessibilityLabel="Código da loja" autoCapitalize="none" autoCorrect={false} value={lojaId} onChangeText={setLojaId} onSubmitEditing={() => void enviar()} />
         )}
         {falha && <Text style={estilos.erro} accessibilityLiveRegion="assertive">{falha.mensagem}</Text>}

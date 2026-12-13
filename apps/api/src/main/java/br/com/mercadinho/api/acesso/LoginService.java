@@ -62,10 +62,11 @@ public class LoginService {
             throw credenciaisInvalidas();
         }
 
-        List<UUID> lojas = jdbc.sql("""
-                select v.loja_id from vinculo_loja v join loja l on l.id = v.loja_id
+        List<LojaObrigatoriaException.LojaOpcao> opcoes = jdbc.sql("""
+                select l.id, l.nome from vinculo_loja v join loja l on l.id = v.loja_id
                 where v.usuario_id = :u and v.ativo and l.ativa order by v.criado_em
-                """).param("u", u.id()).query(UUID.class).list();
+                """).param("u", u.id()).query(LojaObrigatoriaException.LojaOpcao.class).list();
+        List<UUID> lojas = opcoes.stream().map(LojaObrigatoriaException.LojaOpcao::id).toList();
         UUID loja;
         if (lojaSolicitada != null) {
             if (!lojas.contains(lojaSolicitada)) {
@@ -79,7 +80,7 @@ public class LoginService {
             auditoria.registrar(null, u.id(), "LOGIN_NEGADO", "USUARIO", u.id().toString(), "sem loja vinculada");
             throw semAcesso();
         } else {
-            throw new NegocioException(HttpStatus.BAD_REQUEST, "LOJA_OBRIGATORIA", "Informe a loja para entrar.");
+            throw new LojaObrigatoriaException(opcoes);
         }
 
         jdbc.sql("update usuario set tentativas_falhas = 0, bloqueado_ate = null where id = :id")

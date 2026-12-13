@@ -10,6 +10,14 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class TratadorErros {
 
+    record ErroLojaObrigatoria(String codigo, String mensagem, java.util.List<br.com.mercadinho.api.acesso.LojaObrigatoriaException.LojaOpcao> lojas) {
+    }
+
+    @ExceptionHandler(br.com.mercadinho.api.acesso.LojaObrigatoriaException.class)
+    ResponseEntity<ErroLojaObrigatoria> lojaObrigatoria(br.com.mercadinho.api.acesso.LojaObrigatoriaException e) {
+        return ResponseEntity.status(e.status()).body(new ErroLojaObrigatoria(e.codigo(), e.getMessage(), e.lojas()));
+    }
+
     @ExceptionHandler(NegocioException.class)
     ResponseEntity<ErroResposta> negocio(NegocioException e) {
         return ResponseEntity.status(e.status()).body(new ErroResposta(e.codigo(), e.getMessage()));

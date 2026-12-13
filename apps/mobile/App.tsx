@@ -10,7 +10,6 @@ export default function App() {
   const [carregando, setCarregando] = useState(true);
   const [sessao, setSessao] = useState<SessaoLocal | null>(null);
   const [aviso, setAviso] = useState<string | undefined>();
-  const [pedirLoja, setPedirLoja] = useState(false);
 
   useEffect(() => {
     void restaurarSessao(API_URL, armazenamentoSeguro).then((r) => {
@@ -28,7 +27,7 @@ export default function App() {
     );
   }
   if (!sessao) {
-    return <Login aviso={aviso} pedirLoja={pedirLoja} aoEntrar={(s) => { setAviso(undefined); setPedirLoja(false); setSessao(s); }} />;
+    return <Login aviso={aviso} aoEntrar={(s) => { setAviso(undefined); setSessao(s); }} />;
   }
   return (
     <Estoque
@@ -43,7 +42,6 @@ export default function App() {
         // O logout apaga o token e o catálogo deste usuário; só a fila com pendências fica, isolada por loja e usuário.
         void encerrarSessao(sessao, API_URL, armazenamentoSeguro, fetch, armazenamentoLocal);
         setAviso(trocarLoja ? 'Informe a loja para a nova sessão.' : undefined);
-        setPedirLoja(!!trocarLoja);
         setSessao(null);
       }}
     />

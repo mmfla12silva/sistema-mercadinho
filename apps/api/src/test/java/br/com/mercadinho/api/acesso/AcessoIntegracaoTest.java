@@ -263,7 +263,12 @@ class AcessoIntegracaoTest {
         jdbc.update("insert into vinculo_loja (id, usuario_id, loja_id, perfil_id) values (?,?,?,?)",
                 UUID.randomUUID(), u, loja2, perfilId(loja2, PerfisPadrao.OPERADOR_CAIXA));
         tentarLogin("multi@teste.local", SENHA, null).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.codigo").value("LOJA_OBRIGATORIA"));
+                .andExpect(jsonPath("$.codigo").value("LOJA_OBRIGATORIA"))
+                .andExpect(jsonPath("$.lojas.length()").value(2))
+                .andExpect(jsonPath("$.lojas[?(@.id=='" + loja2 + "')].nome").isNotEmpty());
+        // senha errada nunca revela as lojas do usuário
+        tentarLogin("multi@teste.local", "senha-errada-xx", null).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.lojas").doesNotExist());
         tentarLogin("multi@teste.local", SENHA, UUID.randomUUID()).andExpect(status().isForbidden());
         tentarLogin("multi@teste.local", SENHA, loja2).andExpect(status().isOk());
     }

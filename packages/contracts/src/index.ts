@@ -51,14 +51,23 @@ export type Permissao =
 export interface ErroResposta {
   codigo: string;
   mensagem: string;
+  lojas?: LojaOpcao[];
 }
 
 /** Erro HTTP da API com o código estável (CREDENCIAIS_INVALIDAS, ACESSO_NEGADO, NAO_AUTENTICADO...). */
+/** Loja que o usuário pode escolher ao entrar (vem com LOJA_OBRIGATORIA). */
+export interface LojaOpcao {
+  id: string;
+  nome: string;
+}
+
 export class ErroApi extends Error {
   constructor(
     readonly status: number,
     readonly codigo: string,
     mensagem: string,
+    /** Só em LOJA_OBRIGATORIA: as lojas do usuário, já autenticado. */
+    readonly lojas?: LojaOpcao[],
   ) {
     super(mensagem);
     this.name = 'ErroApi';
@@ -97,7 +106,7 @@ async function lerJson<T>(resposta: Response): Promise<T> {
     } catch {
       // corpo vazio ou não JSON
     }
-    throw new ErroApi(resposta.status, erro.codigo ?? 'ERRO', erro.mensagem ?? `API respondeu ${resposta.status}`);
+    throw new ErroApi(resposta.status, erro.codigo ?? 'ERRO', erro.mensagem ?? `API respondeu ${resposta.status}`, Array.isArray(erro.lojas) ? erro.lojas : undefined);
   }
   return (await resposta.json()) as T;
 }
@@ -158,6 +167,8 @@ export interface FalhaDeAcesso {
   tipo: TipoFalhaDeAcesso;
   /** Texto pronto para a tela, sem detalhes técnicos, credenciais ou tokens. */
   mensagem: string;
+  /** Lojas para escolher, quando a API as informa (tipo 'loja-obrigatoria'). */
+  lojas?: LojaOpcao[];
   /** Verdadeiro quando tentar de novo pode resolver (rede e API), sem apagar o que o usuário digitou. */
   podeTentarDeNovo: boolean;
 }
@@ -182,7 +193,7 @@ export function classificarFalhaDeAcesso(e: unknown, opcoes: { noLogin?: boolean
   }
   if (e instanceof ErroApi) {
     if (e.codigo === 'LOJA_OBRIGATORIA') {
-      return { tipo: 'loja-obrigatoria', mensagem: 'Seu usuário tem acesso a mais de uma loja. Informe a loja para entrar.', podeTentarDeNovo: false };
+      return { tipo: 'loja-obrigatoria', mensagem: 'Seu usuário tem acesso a mais de uma loja. Escolha a loja para entrar.', ...(e.lojas?.length ? { lojas: e.lojas } : {}), podeTentarDeNovo: false };
     }
     if (opcoes.noLogin && (e.status === 401 || e.codigo === 'CREDENCIAIS_INVALIDAS')) {
       return { tipo: 'credenciais', mensagem: 'E-mail ou senha inválidos.', podeTentarDeNovo: false };
