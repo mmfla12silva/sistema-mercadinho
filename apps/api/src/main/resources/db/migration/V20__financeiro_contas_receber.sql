@@ -12,6 +12,7 @@ on conflict do nothing;
 
 -- Numerário: o dinheiro recebido de um título entra no turno em que é recebido (não no da venda) e o estorno desse
 -- recebimento sai do turno em que é feito. Não são venda, nem devolução: o fechamento mostra a linha à parte.
+-- retorno-compativel: a restrição é recriada na mesma migração com um conjunto maior de tipos; a versão anterior só grava os tipos antigos, que continuam aceitos.
 alter table caixa_movimento drop constraint caixa_movimento_tipo_check;
 alter table caixa_movimento add constraint caixa_movimento_tipo_check
     check (tipo in ('FUNDO_INICIAL', 'SUPRIMENTO', 'SANGRIA', 'VENDA', 'DEVOLUCAO', 'RECEBIMENTO', 'ESTORNO_RECEB'));
