@@ -384,6 +384,176 @@ export interface AjusteEstoque {
   movimentoId?: string | null;
 }
 
+// ---------- Estoque: validade, perdas e reposição (EST-03) ----------
+
+/** SEM_VALIDADE (lote sem data), VENCIDO, A_VENCER (dentro dos dias de alerta da loja) ou VALIDO. */
+export type SituacaoLote = 'SEM_VALIDADE' | 'VENCIDO' | 'A_VENCER' | 'VALIDO';
+
+/** Lote rastreável: cada item recebido com lote ou validade cria um lote com saldo próprio. */
+export interface LoteEstoque {
+  id: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  lote?: string | null;
+  /** Data (AAAA-MM-DD) até a qual o lote vale. */
+  validade?: string | null;
+  quantidadeInicial: number;
+  quantidade: number;
+  situacao: SituacaoLote;
+  /** Negativo quando já venceu; nulo sem validade. */
+  diasParaVencer?: number | null;
+  recebimentoItemId: string;
+  criadoEm: string;
+}
+
+/** Quanto do movimento entrou (positivo) ou saiu (negativo) do lote. */
+export interface MovimentoLote {
+  movimentoId: string;
+  tipo: TipoMovimentoEstoque;
+  quantidade: number;
+  origemTipo: string;
+  origemId: string;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface RetiradaSugerida {
+  loteId: string;
+  lote?: string | null;
+  validade?: string | null;
+  quantidade: number;
+}
+
+/** De onde tirar a quantidade: lotes pelo primeiro vencimento, sem os vencidos quando a política bloqueia. */
+export interface SugestaoSaida {
+  produtoId: string;
+  quantidade: number;
+  bloquearVencido: boolean;
+  retiradas: RetiradaSugerida[];
+  /** Estoque do produto que não pertence a lote algum. */
+  semLote: number;
+  /** Quanto está parado em lotes vencidos (e não entra na sugestão). */
+  vencidoBloqueado: number;
+  /** Falso quando lotes e estoque sem lote não cobrem a quantidade. */
+  completa: boolean;
+}
+
+export type MotivoPerda = 'VENCIMENTO' | 'AVARIA' | 'QUEBRA' | 'EXTRAVIO' | 'OUTRO';
+
+export interface NovaPerda {
+  /** Gere uma vez por perda (ex.: UUID) e reutilize no reenvio: a mesma chave nunca baixa duas vezes. */
+  chaveOperacao: string;
+  produtoId: string;
+  /** Sem lote, a perda sai pelo primeiro vencimento. VENCIMENTO exige lote já vencido. */
+  loteId?: string;
+  /** Maior que zero, até 3 casas (inteira para UN, CX e PCT); nunca passa do saldo. */
+  quantidade: number;
+  motivo: MotivoPerda;
+  /** Obrigatória (3+ caracteres) para EXTRAVIO e OUTRO. */
+  observacao?: string;
+}
+
+export interface PerdaEstoque {
+  id: string;
+  chaveOperacao: string;
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  loteId?: string | null;
+  lote?: string | null;
+  quantidade: number;
+  motivo: MotivoPerda;
+  observacao?: string | null;
+  /** O movimento PERDA gerado no razão. */
+  movimentoId: string;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface PoliticaProdutoEstoque {
+  produtoId: string;
+  /** Zero desliga o alerta de reposição do produto. */
+  estoqueMinimo: number;
+  /** Com verdadeiro, o recebimento exige a validade do item. */
+  controlaValidade: boolean;
+  atualizadoEm?: string | null;
+}
+
+export interface PoliticaValidade {
+  /** Com verdadeiro (padrão), a venda não tira lote vencido (409 ITEM_VENCIDO). */
+  bloquearVencido: boolean;
+  /** Quantos dias antes do vencimento o lote entra no alerta. Padrão 7. */
+  diasAlerta: number;
+  atualizadaEm?: string | null;
+}
+
+export interface ItemAbaixoDoMinimo {
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  saldo: number;
+  estoqueMinimo: number;
+  falta: number;
+  /** O que ainda falta chegar de pedidos de compra aprovados ou parciais. */
+  aReceber: number;
+  sugestaoCompra: number;
+}
+
+export interface AlertasEstoque {
+  dataBase: string;
+  diasAlerta: number;
+  vencidos: LoteEstoque[];
+  aVencer: LoteEstoque[];
+  abaixoDoMinimo: ItemAbaixoDoMinimo[];
+}
+
+export interface LoteEmRisco {
+  loteId: string;
+  lote?: string | null;
+  validade: string;
+  quantidade: number;
+  vendaPrevista: number;
+  quantidadeEmRisco: number;
+  jaVencido: boolean;
+}
+
+export interface ProdutoSimulado {
+  produtoId: string;
+  sku: string;
+  descricao: string;
+  unidade: Unidade;
+  saldo: number;
+  estoqueMinimo: number;
+  consumoDiario: number;
+  diasDeCobertura?: number | null;
+  saldoProjetado: number;
+  abaixoDoMinimoHoje: boolean;
+  abaixoDoMinimoNoHorizonte: boolean;
+  faltaPrevista: boolean;
+  dataPrevistaDeFalta?: string | null;
+  sugestaoCompra: number;
+  quantidadeEmRisco: number;
+  lotesEmRisco: LoteEmRisco[];
+}
+
+/** Estimativa pelo ritmo de venda recente; só consulta, nada é gravado. */
+export interface SimulacaoEstoque {
+  dataBase: string;
+  horizonteDias: number;
+  janelaConsumoDias: number;
+  bloqueiaVencido: boolean;
+  resumo: {
+    produtosAvaliados: number;
+    produtosComVencimento: number;
+    produtosComFalta: number;
+    produtosAbaixoDoMinimo: number;
+    quantidadeEmRisco: number;
+  };
+  produtos: ProdutoSimulado[];
+}
+
 /** Cliente HTTP do estoque. A API valida loja e permissão; os métodos só repassam o token da sessão. */
 export function clienteEstoque(
   lojaId: string,
@@ -441,6 +611,46 @@ export function clienteEstoque(
     aprovarAjuste: (ajusteId: string) => chamar<AjusteEstoque>(`/estoque/ajustes/${id(ajusteId)}/aprovar`, 'POST'),
     rejeitarAjuste: (ajusteId: string, motivo: string) =>
       chamar<AjusteEstoque>(`/estoque/ajustes/${id(ajusteId)}/rejeitar`, 'POST', { motivo }),
+    // ---- validade, perdas e reposição (EST-03) ----
+    lotes(filtro: { produtoId?: string; incluirZerados?: boolean; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
+      if (filtro.incluirZerados) p.set('incluirZerados', 'true');
+      return chamar<LoteEstoque[]>(`/estoque/lotes${paginacao(p, filtro.limite, filtro.deslocamento)}`);
+    },
+    lote: (loteId: string) => chamar<LoteEstoque>(`/estoque/lotes/${id(loteId)}`),
+    movimentosDoLote: (loteId: string) => chamar<MovimentoLote[]>(`/estoque/lotes/${id(loteId)}/movimentos`),
+    /** Sugere de quais lotes tirar a quantidade (primeiro vencimento, sem vencidos se a política bloqueia). */
+    saidaSugerida: (produtoId: string, quantidade: number) =>
+      chamar<SugestaoSaida>(`/estoque/produtos/${id(produtoId)}/saida-sugerida?quantidade=${encodeURIComponent(String(quantidade))}`),
+    /** Registra a perda. Reenviar com a mesma `chaveOperacao` devolve a original, sem nova baixa. */
+    registrarPerda: (perda: NovaPerda) => chamar<PerdaEstoque>('/estoque/perdas', 'POST', perda),
+    perdas(filtro: { produtoId?: string; limite?: number; deslocamento?: number } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
+      return chamar<PerdaEstoque[]>(`/estoque/perdas${paginacao(p, filtro.limite, filtro.deslocamento)}`);
+    },
+    perda: (perdaId: string) => chamar<PerdaEstoque>(`/estoque/perdas/${id(perdaId)}`),
+    politicaProduto: (produtoId: string) => chamar<PoliticaProdutoEstoque>(`/estoque/produtos/${id(produtoId)}/politica`),
+    definirPoliticaProduto: (produtoId: string, politica: { estoqueMinimo: number; controlaValidade: boolean }) =>
+      chamar<PoliticaProdutoEstoque>(`/estoque/produtos/${id(produtoId)}/politica`, 'PUT', politica),
+    politicaValidade: () => chamar<PoliticaValidade>('/estoque/politica-validade'),
+    /** Exige LOJA_CONFIGURAR. */
+    definirPoliticaValidade: (politica: { bloquearVencido: boolean; diasAlerta: number }) =>
+      chamar<PoliticaValidade>('/estoque/politica-validade', 'PUT', politica),
+    alertas(dias?: number) {
+      const p = new URLSearchParams();
+      if (dias !== undefined) p.set('dias', String(dias));
+      const qs = p.toString();
+      return chamar<AlertasEstoque>(`/estoque/alertas${qs ? `?${qs}` : ''}`);
+    },
+    simulacao(opcoes: { horizonteDias?: number; janelaConsumoDias?: number } = {}) {
+      const p = new URLSearchParams();
+      if (opcoes.horizonteDias !== undefined) p.set('horizonteDias', String(opcoes.horizonteDias));
+      if (opcoes.janelaConsumoDias !== undefined) p.set('janelaConsumoDias', String(opcoes.janelaConsumoDias));
+      const qs = p.toString();
+      return chamar<SimulacaoEstoque>(`/estoque/simulacao${qs ? `?${qs}` : ''}`);
+    },
     fornecedores(q?: string) {
       const p = new URLSearchParams();
       if (q) p.set('q', q);
