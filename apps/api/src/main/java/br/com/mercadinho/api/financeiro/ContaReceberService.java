@@ -201,15 +201,17 @@ public class ContaReceberService {
     private final ConfiguracaoService configuracao;
     private final ContaPagarService contasPagar;
     private final ZoneId fuso;
+    private final PeriodoFinanceiro periodos;
 
     public ContaReceberService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
-                               ConfiguracaoService configuracao, ContaPagarService contasPagar,
+                               ConfiguracaoService configuracao, ContaPagarService contasPagar, PeriodoFinanceiro periodos,
                                @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
         this.configuracao = configuracao;
         this.contasPagar = contasPagar;
+        this.periodos = periodos;
         this.fuso = ZoneId.of(fuso);
     }
 
@@ -284,6 +286,10 @@ public class ContaReceberService {
         }
         VendaLinha venda = venda(lojaId, pagamento.vendaId());
         exigirVendaNaoCancelada(lojaId, venda);
+        if (liquidado) {
+            // A liquidação na venda cria baixas datadas: em período fechado é lançamento direto (FIN-04).
+            periodos.exigirAberto(lojaId, dia);
+        }
         String origem = "PIX".equals(pagamento.meio()) ? PIX : CARTAO;
         String descricao = ("PIX".equals(origem) ? "Pix" : credito ? "Cartão de crédito " + parcelas.size() + "x" : "Cartão de débito")
                 + " - venda " + venda.numero();
@@ -488,6 +494,8 @@ public class ContaReceberService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_FUTURA",
                     "A data do recebimento não pode ser futura; a agenda de liquidação mostra o previsto pelo vencimento.");
         }
+        // Recebimento com data em período fechado é lançamento direto: recusado (ajuste auditado, FIN-04).
+        periodos.exigirAberto(lojaId, dia);
         ParcelaLinha p = jdbc.sql("""
                 select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido from conta_receber_parcela
                 where id = :p and conta_id = :c and loja_id = :l

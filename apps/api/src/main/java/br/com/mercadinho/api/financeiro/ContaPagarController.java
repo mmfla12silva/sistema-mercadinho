@@ -58,6 +58,7 @@ public class ContaPagarController {
             @NotBlank @Size(max = 120) String descricao,
             @Size(max = 40) String categoria,
             @Size(max = 60) String documentoRef,
+            LocalDate competencia,
             @NotEmpty @Size(max = ContaPagarService.MAX_PARCELAS) List<@Valid @NotNull ParcelaRequisicao> parcelas) {
     }
 
@@ -99,7 +100,7 @@ public class ContaPagarController {
     public ResponseEntity<Conta> gerarDespesa(@PathVariable UUID lojaId, @Valid @RequestBody DespesaRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.FINANCEIRO_GERENCIAR);
         return resposta(contas.gerarDespesa(sessao, r.fornecedorId(), r.chaveOperacao(), r.descricao(), r.categoria(),
-                r.documentoRef(), parcelas(r.parcelas())));
+                r.documentoRef(), r.competencia(), parcelas(r.parcelas())));
     }
 
     @PostMapping("/contas-pagar/{contaId}/parcelas/{parcelaId}/baixas")

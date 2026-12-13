@@ -123,11 +123,13 @@ public class ContaPagarService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final ZoneId fuso;
+    private final PeriodoFinanceiro periodos;
 
-    public ContaPagarService(JdbcClient jdbc, AuditoriaService auditoria,
+    public ContaPagarService(JdbcClient jdbc, AuditoriaService auditoria, PeriodoFinanceiro periodos,
                              @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
+        this.periodos = periodos;
         this.fuso = ZoneId.of(fuso);
     }
 
@@ -174,13 +176,14 @@ public class ContaPagarService {
                     "Pedido " + pedido.status() + " não gera obrigação a pagar.");
         }
         String descFinal = desc != null ? desc : "Compra - pedido " + pedido.numero();
-        return inserir(ator, COMPRA, pedidoId, pedido.fornecedorId(), descFinal, cat, doc, chaveNorm, impressao, parcelas);
+        return inserir(ator, COMPRA, pedidoId, pedido.fornecedorId(), descFinal, cat, doc, null, chaveNorm, impressao, parcelas);
     }
 
     /** Gera a obrigação de uma despesa (sem pedido de compra). */
     @Transactional
     public ResultadoConta gerarDespesa(SessaoUsuario ator, UUID fornecedorId, String chave, String descricao,
-                                       String categoria, String documentoRef, List<ParcelaEntrada> entradas) {
+                                       String categoria, String documentoRef, LocalDate competencia,
+                                       List<ParcelaEntrada> entradas) {
         UUID lojaId = ator.lojaId();
         String chaveNorm = chaveValida(chave);
         List<ParcelaEntrada> parcelas = normalizarParcelas(entradas);
@@ -199,12 +202,25 @@ public class ContaPagarService {
                         "Fornecedor não encontrado nesta loja.");
             }
         }
+        if (competencia != null && competencia.isAfter(hoje())) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "COMPETENCIA_FUTURA",
+                    "A competência da despesa não pode ser futura.");
+        }
         String impressao = impressao(DESPESA, null, fornecedorId, desc, cat, doc, parcelas);
-        return inserir(ator, DESPESA, null, fornecedorId, desc, cat, doc, chaveNorm, impressao, parcelas);
+        if (competencia != null) {
+            impressao = hash(impressao + "|competencia=" + competencia);
+        }
+        ResultadoConta repetido = reenvioSeExistir(lojaId, chaveNorm, impressao);
+        if (repetido != null) {
+            return repetido;
+        }
+        // Despesa com competência em período fechado é lançamento direto: recusada (ajuste auditado, FIN-04).
+        periodos.exigirAberto(lojaId, competencia);
+        return inserir(ator, DESPESA, null, fornecedorId, desc, cat, doc, competencia, chaveNorm, impressao, parcelas);
     }
 
     private ResultadoConta inserir(SessaoUsuario ator, String origem, UUID pedidoId, UUID fornecedorId, String descricao,
-                                   String categoria, String doc, String chave, String impressao,
+                                   String categoria, String doc, LocalDate competencia, String chave, String impressao,
                                    List<ParcelaEntrada> parcelas) {
         UUID lojaId = ator.lojaId();
         BigDecimal total = parcelas.stream().map(ParcelaEntrada::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -219,11 +235,13 @@ public class ContaPagarService {
         UUID id = UUID.randomUUID();
         int criado = jdbc.sql("""
                 insert into conta_pagar (id, loja_id, numero, origem, pedido_compra_id, fornecedor_id, descricao,
-                                         categoria, documento_ref, chave_operacao, impressao, valor_total, criado_por)
-                values (:id, :l, :n, :o, :ped, :f, :d, :c, :doc, :chave, :imp, :t, :u)
+                                         categoria, documento_ref, competencia, chave_operacao, impressao, valor_total,
+                                         criado_por)
+                values (:id, :l, :n, :o, :ped, :f, :d, :c, :doc, :comp, :chave, :imp, :t, :u)
                 on conflict (loja_id, chave_operacao) do nothing
                 """).param("id", id).param("l", lojaId).param("n", numero).param("o", origem).param("ped", pedidoId)
                 .param("f", fornecedorId).param("d", descricao).param("c", categoria).param("doc", doc)
+                .param("comp", competencia)
                 .param("chave", chave).param("imp", impressao).param("t", total).param("u", ator.usuarioId()).update();
         if (criado == 0) {
             ResultadoConta repetido = reenvioSeExistir(lojaId, chave, impressao);
@@ -291,6 +309,8 @@ public class ContaPagarService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_FUTURA",
                     "A data do pagamento não pode ser futura; agende pelo vencimento da parcela.");
         }
+        // Pagamento com data em período fechado é lançamento direto: recusado (ajuste auditado, FIN-04).
+        periodos.exigirAberto(lojaId, dia);
         ParcelaLinha p = jdbc.sql("""
                 select id, numero, vencimento, valor, valor_pago from conta_pagar_parcela
                 where id = :p and conta_id = :c and loja_id = :l
