@@ -192,3 +192,22 @@ describe('PDV: etiqueta de balança (CAT-02)', () => {
     expect(campo().value).toBe('7891000100103');
   });
 });
+
+describe('PDV: foco do leitor (UX-02)', () => {
+  it('mantém o foco no campo do leitor após incluir um item e aceita a leitura seguinte sem clique', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    expect(document.activeElement).toBe(campo());
+    // a leitura seguinte entra direto, sem o operador tocar no campo
+    await ler('7891000200202');
+    expect(document.activeElement).toBe(campo());
+    expect(total()).toBe('R$ 33,40');
+  });
+
+  it('a barra de total e pagamento fica na tela com o carrinho cheio', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    const barra = screen.getByRole('contentinfo', { name: 'Total e pagamento' });
+    expect(barra.textContent).toMatch(/Pagamento \(F2\)/);
+  });
+});

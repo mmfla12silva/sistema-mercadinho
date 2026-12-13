@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, Text, TextInput } from 'react-native';
 import { fazerLogin, type SessaoLocal } from '../dominio/sessao';
 import { API_URL, armazenamentoLocal, armazenamentoSeguro } from '../plataforma';
-import { estilos } from '../tema';
+import { useTemaVisual } from '../tema';
+import { Marca } from './Marca';
 
 function mensagem(e: unknown): string {
   if (e instanceof ErroApi) {
@@ -14,6 +15,7 @@ function mensagem(e: unknown): string {
 }
 
 export function Login({ aviso, aoEntrar }: { aviso?: string; aoEntrar: (s: SessaoLocal) => void }) {
+  const { estilos } = useTemaVisual();
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [lojaId, setLojaId] = useState('');
@@ -35,7 +37,8 @@ export function Login({ aviso, aoEntrar }: { aviso?: string; aoEntrar: (s: Sessa
   return (
     <SafeAreaView style={estilos.tela}>
       <ScrollView contentContainerStyle={[estilos.conteudo, { maxWidth: 480, width: '100%', alignSelf: 'center' }]} keyboardShouldPersistTaps="handled">
-        <Text style={estilos.titulo} accessibilityRole="header">Mercadinho · Estoque</Text>
+        <Marca variante="completa" tamanho={40} />
+        <Text style={estilos.titulo} accessibilityRole="header">Estoque</Text>
         {aviso && <Text style={estilos.erro} accessibilityLiveRegion="polite">{aviso}</Text>}
         <TextInput style={estilos.campo} placeholder="E-mail" accessibilityLabel="E-mail" autoCapitalize="none" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} />
         <TextInput style={estilos.campo} placeholder="Senha" accessibilityLabel="Senha" secureTextEntry autoComplete="current-password" value={senha} onChangeText={setSenha} onSubmitEditing={() => void enviar()} />

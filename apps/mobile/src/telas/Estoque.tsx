@@ -1,14 +1,15 @@
 import { clienteCatalogo, clienteEstoque, ErroApi, temPermissao, type Produto } from '@mercadinho/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 import { lerCatalogo, localizarProduto, sincronizarCatalogo } from '../dominio/catalogo';
 import { FilaOperacoes, type OperacaoFila } from '../dominio/fila';
 import { enviadorEstoque, novaContagem, novoRecebimento } from '../dominio/operacoes';
 import { interpretarQuantidade } from '../dominio/quantidade';
 import { escopoDe, revalidarSessao, type SessaoLocal } from '../dominio/sessao';
 import { API_URL, armazenamentoLocal, armazenamentoSeguro, novaChaveOperacao } from '../plataforma';
-import { cores, estilos, useLayout } from '../tema';
+import { useLayout, useTemaVisual } from '../tema';
 import { LeitorCamera } from './Camera';
+import { Marca } from './Marca';
 
 type Modo = 'CONTAGEM' | 'RECEBIMENTO';
 
@@ -32,6 +33,9 @@ interface Props {
 
 export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props) {
   const { tablet } = useLayout();
+  const { cores, estilos } = useTemaVisual();
+  /** Telas estreitas mostram um painel por vez (barra inferior); tablets mostram operação e fila lado a lado. */
+  const [painel, setPainel] = useState<'operacao' | 'fila'>('operacao');
   const escopo = useMemo(() => escopoDe(sessao), [sessao.sessao.loja.id, sessao.sessao.usuario.id]);
   const fila = useMemo(() => new FilaOperacoes(armazenamentoLocal, escopo), [escopo]);
   const [pronta, setPronta] = useState(false);
@@ -189,18 +193,7 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
 
   const painelOperacao = (
     <View style={estilos.cartao}>
-      <View style={estilos.linha}>
-        {podeContar && (
-          <Pressable accessibilityRole="tab" accessibilityState={{ selected: modoEfetivo === 'CONTAGEM' }} style={[estilos.botaoSecundario, { flex: 1 }, modoEfetivo === 'CONTAGEM' && { backgroundColor: cores.primaria }]} onPress={() => setModo('CONTAGEM')}>
-            <Text style={modoEfetivo === 'CONTAGEM' ? estilos.botaoTexto : estilos.botaoSecundarioTexto}>Contagem</Text>
-          </Pressable>
-        )}
-        {podeReceber && (
-          <Pressable accessibilityRole="tab" accessibilityState={{ selected: modoEfetivo === 'RECEBIMENTO' }} style={[estilos.botaoSecundario, { flex: 1 }, modoEfetivo === 'RECEBIMENTO' && { backgroundColor: cores.primaria }]} onPress={() => setModo('RECEBIMENTO')}>
-            <Text style={modoEfetivo === 'RECEBIMENTO' ? estilos.botaoTexto : estilos.botaoSecundarioTexto}>Recebimento</Text>
-          </Pressable>
-        )}
-      </View>
+      <Text style={estilos.subtitulo} accessibilityRole="header">{modoEfetivo === 'CONTAGEM' ? 'Contagem de estoque' : 'Recebimento de mercadoria'}</Text>
       {!podeContar && !podeReceber && <Text style={estilos.erro}>Seu perfil não pode registrar contagem nem recebimento. Peça acesso a um gerente.</Text>}
 
       {(podeContar || podeReceber) && (
@@ -248,9 +241,6 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
                   <TextInput style={estilos.campo} placeholder="Documento / nota (opcional)" accessibilityLabel="Documento" value={documento} onChangeText={setDocumento} />
                 </>
               )}
-              <Pressable accessibilityRole="button" style={estilos.botao} onPress={() => void confirmar()}>
-                <Text style={estilos.botaoTexto}>{modoEfetivo === 'CONTAGEM' ? 'Enviar contagem' : 'Confirmar recebimento'}</Text>
-              </Pressable>
             </View>
           )}
         </>
@@ -298,31 +288,69 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
     </View>
   );
 
+  const nomeAcao = modoEfetivo === 'CONTAGEM' ? 'Enviar contagem' : 'Confirmar recebimento';
+  const emTarefa = !!produto && painel === 'operacao' && (podeContar || podeReceber);
+  const itensNav: { id: string; rotulo: string; icone: string; ativo: boolean; aoPressionar: () => void }[] = [
+    ...(podeContar ? [{ id: 'CONTAGEM', rotulo: 'Contagem', icone: '📦', ativo: painel === 'operacao' && modoEfetivo === 'CONTAGEM', aoPressionar: () => { setModo('CONTAGEM'); setPainel('operacao'); } }] : []),
+    ...(podeReceber ? [{ id: 'RECEBIMENTO', rotulo: 'Recebimento', icone: '🚚', ativo: painel === 'operacao' && modoEfetivo === 'RECEBIMENTO', aoPressionar: () => { setModo('RECEBIMENTO'); setPainel('operacao'); } }] : []),
+    ...(!tablet ? [{ id: 'FILA', rotulo: resumo.pendentes + resumo.comProblema > 0 ? `Fila (${resumo.pendentes + resumo.comProblema})` : 'Fila', icone: '⏳', ativo: painel === 'fila', aoPressionar: () => setPainel('fila') }] : []),
+  ];
+  const estadoConexao = online === null ? '… Verificando conexão' : online ? '✔ Online' : '⏸ Offline: as operações ficam na fila e são enviadas ao reconectar';
+  const pendencias = resumo.pendentes > 0 ? ` · ⚠ ${resumo.pendentes} pendente(s)` : '';
+
   return (
     <SafeAreaView style={estilos.tela}>
-      <View style={[estilos.linha, { padding: 12, justifyContent: 'space-between', backgroundColor: cores.superficie, borderBottomWidth: 1, borderBottomColor: cores.borda }]}>
-        <View style={{ flexShrink: 1 }}>
-          <Text style={estilos.subtitulo} accessibilityRole="header">{sessao.sessao.loja.nome}</Text>
-          <Text style={estilos.suave}>{sessao.sessao.usuario.nome} · {sessao.sessao.perfil.nome}</Text>
+      <View style={[estilos.linha, { paddingHorizontal: 12, paddingVertical: 8, minHeight: 52, justifyContent: 'space-between', backgroundColor: cores.cabecalho }]}>
+        <View style={[estilos.linha, { flexShrink: 1 }]}>
+          <Marca variante="compacta" tamanho={30} />
+          <View style={{ flexShrink: 1 }}>
+            <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 15 }} accessibilityRole="header" numberOfLines={1}>{sessao.sessao.loja.nome}</Text>
+            <Text style={{ color: '#cbd5e1', fontSize: 12 }} numberOfLines={1}>{sessao.sessao.usuario.nome} · {sessao.sessao.perfil.nome}</Text>
+          </View>
         </View>
-        <Pressable accessibilityRole="button" style={estilos.botaoSecundario} onPress={sair}>
-          <Text style={estilos.botaoSecundarioTexto}>Sair</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Sair" style={[estilos.botaoSecundario, { minHeight: 40, borderColor: '#ffffff' }]} onPress={sair}>
+          <Text style={[estilos.botaoSecundarioTexto, { color: '#ffffff' }]}>Sair</Text>
         </Pressable>
       </View>
-      <View accessibilityLiveRegion="polite" style={{ padding: 8, backgroundColor: online === false ? '#fff3cd' : online ? '#e3f4ea' : cores.fundo }}>
+      <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: online === false ? '#fff3cd' : online ? '#e3f4ea' : cores.fundo }}>
         <Text style={{ fontSize: 13, color: online === false ? cores.aviso : cores.ok }}>
-          {online === null ? 'Verificando conexão…' : online ? '● Online' : '● Offline: contagens ficam na fila e serão enviadas ao reconectar'}
-          {resumo.pendentes > 0 ? ` · ${resumo.pendentes} pendente(s)` : ''}
+          {estadoConexao}
+          {pendencias}
         </Text>
       </View>
-      {!pronta ? (
-        <ActivityIndicator style={{ marginTop: 24 }} />
-      ) : (
-        <ScrollView contentContainerStyle={[estilos.conteudo, tablet && { flexDirection: 'row', alignItems: 'flex-start' }]} keyboardShouldPersistTaps="handled">
-          <View style={tablet ? { flex: 1, gap: 12 } : { gap: 12 }}>{painelOperacao}</View>
-          <View style={tablet ? { flex: 1, gap: 12 } : { gap: 12 }}>{painelFila}</View>
-        </ScrollView>
-      )}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {!pronta ? (
+          <ActivityIndicator style={{ marginTop: 24 }} />
+        ) : (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={[estilos.conteudo, tablet && { flexDirection: 'row', alignItems: 'flex-start' }]} keyboardShouldPersistTaps="handled">
+            {(tablet || painel === 'operacao') && <View style={tablet ? { flex: 1, gap: 12 } : { gap: 12 }}>{painelOperacao}</View>}
+            {(tablet || painel === 'fila') && <View style={tablet ? { flex: 1, gap: 12 } : { gap: 12 }}>{painelFila}</View>}
+          </ScrollView>
+        )}
+        {/* Barra inferior fixa, fora da rolagem: não encobre conteúdo e acompanha o teclado e a área segura. Na tarefa
+            (produto escolhido) mostra a ação principal; fora dela, a navegação. */}
+        {pronta && emTarefa ? (
+          <View style={[estilos.linha, { padding: 8, gap: 8, backgroundColor: cores.superficie, borderTopWidth: 2, borderTopColor: cores.primaria }]}>
+            <Pressable accessibilityRole="button" style={[estilos.botaoSecundario, { flex: 1 }]} onPress={() => setProduto(null)}>
+              <Text style={estilos.botaoSecundarioTexto}>Cancelar</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={[estilos.botao, { flex: 2 }]} onPress={() => void confirmar()}>
+              <Text style={estilos.botaoTexto}>{nomeAcao}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          pronta && itensNav.length > 0 && (
+            <View accessibilityRole="tablist" style={[estilos.linha, { backgroundColor: cores.superficie, borderTopWidth: 2, borderTopColor: cores.primaria, gap: 0 }]}>
+              {itensNav.map((i) => (
+                <Pressable key={i.id} accessibilityRole="tab" accessibilityState={{ selected: i.ativo }} accessibilityLabel={i.rotulo} onPress={i.aoPressionar} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: i.ativo ? cores.selecionado : 'transparent', borderTopWidth: 3, borderTopColor: i.ativo ? cores.primaria : 'transparent' }}>
+                  <Text style={{ fontSize: 18 }} importantForAccessibility="no">{i.icone}</Text>
+                  <Text style={{ fontSize: 12, color: cores.texto, fontWeight: i.ativo ? '700' : '400' }}>{i.rotulo}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

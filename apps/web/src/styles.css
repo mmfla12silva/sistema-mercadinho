@@ -1,4 +1,15 @@
-:root { font-family: system-ui, sans-serif; color: #1b1b1f; background: #fff; --borda: #6b6b76; --ativo: #e8f0fe; --foco: #1a56db; }
+/* UX-02: tokens do tema. Valores abaixo são o padrão (verde petróleo); o tema da loja os troca em tempo de execução
+   (tema/tema.ts), só a família --cor-primaria*, --cor-selecionado e --cor-foco. Estados semânticos não dependem do tema. */
+:root {
+  font-family: system-ui, sans-serif;
+  --cor-primaria: #0f766e; --cor-sobre-primaria: #ffffff; --cor-primaria-hover: #0b5a54; --cor-selecionado: #dbeeec;
+  --cor-foco: #0f766e; --cor-fundo: #f8fafc; --cor-texto: #0f172a; --cor-cabecalho: #0f172a;
+  --sem-erro: #b3261e; --sem-sucesso: #166534; --sem-alerta: #8a4b00; --sem-info: #1d4ed8;
+  color: var(--cor-texto); background: var(--cor-fundo);
+  --borda: #6b6b76; --ativo: var(--cor-selecionado); --foco: var(--cor-foco);
+  /* alturas das barras fixas: o conteúdo e a barra de total do PDV as descontam, então nada fica encoberto */
+  --cabecalho-h: 3.5rem; --rodape-h: 1.75rem; --nav-h: 0rem; --lateral-w: 13rem;
+}
 body { margin: 0; }
 main { max-width: 64rem; margin: 0 auto; padding: 0.75rem 1rem 7.5rem; }
 h1, h2 { margin: 0 0 0.25rem; }
@@ -6,7 +17,14 @@ h1, h2 { margin: 0 0 0.25rem; }
 .estado--ok { border-color: #1b7f3b; }
 .estado--erro { border-color: #b3261e; }
 :focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
-button { min-height: 2.75rem; padding: 0 1rem; font: inherit; border: 2px solid var(--borda); border-radius: 0.5rem; background: #fff; cursor: pointer; }
+button { min-height: 2.75rem; padding: 0 1rem; font: inherit; border: 2px solid var(--cor-primaria); border-radius: 0.5rem; background: #fff; color: var(--cor-primaria); cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+button:hover:not(:disabled) { background: var(--cor-selecionado); }
+button:disabled { border-color: var(--borda); color: #55555f; cursor: not-allowed; }
+button.botao-primario, button[type='submit'] { background: var(--cor-primaria); color: var(--cor-sobre-primaria); }
+button.botao-primario:hover:not(:disabled), button[type='submit']:hover:not(:disabled) { background: var(--cor-primaria-hover); }
+button.botao-primario:disabled, button[type='submit']:disabled { background: #e2e8f0; color: #55555f; }
+a { color: var(--cor-primaria); text-underline-offset: 0.15em; }
+a:hover { color: var(--cor-primaria-hover); }
 input { min-height: 2.75rem; padding: 0 0.75rem; font: inherit; border: 2px solid var(--borda); border-radius: 0.5rem; box-sizing: border-box; }
 .entrada { display: grid; gap: 0.75rem; max-width: 22rem; }
 .entrada label { display: grid; gap: 0.25rem; }
@@ -30,7 +48,7 @@ caption { text-align: left; font-weight: 600; padding: 0.25rem 0; }
 th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .num { text-align: right; white-space: nowrap; }
 .pdv__qtd { width: 6rem; text-align: right; }
-.pdv__total { position: fixed; inset: auto 0 0 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: #fff; border-top: 3px solid var(--foco); }
+.pdv__total { position: fixed; inset: auto 0 calc(var(--rodape-h) + var(--nav-h)) 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: #fff; border-top: 3px solid var(--cor-primaria); }
 .pdv__total p { margin: 0; flex: 1 1 14rem; }
 .pdv__total strong { font-size: 2rem; margin-left: 0.5rem; }
 .pdv__modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.5); display: grid; place-items: center; padding: 1rem; }
@@ -44,7 +62,7 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .estado--alerta { border-color: #8a4b00; color: #5c3200; }
 .faixa-rede { position: sticky; top: 0; background: #fff4e0; z-index: 1; }
 .abas { display: flex; gap: 0.5rem; margin: 0.5rem 0; }
-.abas button[aria-pressed='true'] { background: var(--ativo); box-shadow: inset 0 -4px 0 var(--foco); font-weight: 600; }
+.abas button[aria-pressed='true'] { background: var(--ativo); box-shadow: inset 0 -4px 0 var(--cor-primaria); font-weight: 600; }
 .instalar { margin: 0.25rem 0; }
 .pdv__rede { color: #8a4b00; }
 .pdv__promo { display: block; color: #1b5e20; font-weight: 600; }
@@ -72,4 +90,99 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .contingencia__vendas li[data-estado='ENVIADA'] { border-color: #1b7f3b; }
 .contingencia__vendas li[data-estado='REJEITADA'], .contingencia__vendas li[data-estado='SEM_PERMISSAO'] { border-color: #b3261e; }
 .contingencia__acoes, .contingencia__descarte { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
-.contingencia button:focus-visible, .contingencia input:focus-visible { outline: 3px solid #1a56db; outline-offset: 2px; }
+.contingencia button:focus-visible, .contingencia input:focus-visible { outline: 3px solid var(--cor-foco); outline-offset: 2px; }
+
+/* ---------- UX-02: estrutura fixa (cabeçalho, navegação, rodapé de status) ---------- */
+.shell { min-height: 100vh; min-height: 100dvh; }
+.shell__pular { position: absolute; left: 0.5rem; top: -4rem; background: #fff; padding: 0.5rem 1rem; z-index: 30; border: 2px solid var(--cor-primaria); border-radius: 0.5rem; }
+.shell__pular:focus { top: 0.5rem; }
+.shell__cabecalho { position: fixed; inset: 0 0 auto 0; height: var(--cabecalho-h); box-sizing: border-box; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: env(safe-area-inset-top) calc(1rem + env(safe-area-inset-right)) 0 calc(1rem + env(safe-area-inset-left)); background: var(--cor-cabecalho); color: #fff; }
+.shell__cabecalho .operador { margin: 0; flex: 1 1 auto; justify-content: flex-end; min-width: 0; }
+.shell__cabecalho .operador span { flex: 1 1 8rem; text-align: right; font-size: 0.9rem; }
+.shell__cabecalho button { min-height: 2.25rem; background: transparent; color: #fff; border-color: #fff; }
+.shell__cabecalho button:hover:not(:disabled) { background: rgb(255 255 255 / 0.16); }
+.shell__cabecalho :focus-visible, .shell__nav :focus-visible { outline-color: #fff; }
+.marca { display: inline-flex; align-items: center; gap: 0.6rem; }
+.marca__nome { display: grid; line-height: 1.1; }
+.marca__nome small { font-size: 0.75rem; opacity: 0.85; }
+.shell__marca-compacta { display: none; align-items: center; gap: 0.5rem; }
+.shell__loja { font-size: 0.95rem; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell__nav { position: fixed; z-index: 10; margin: 0; }
+.shell__conteudo { outline: none; }
+.shell__rodape { position: fixed; z-index: 15; inset: auto 0 var(--nav-h) 0; height: var(--rodape-h); box-sizing: border-box; display: flex; flex-wrap: nowrap; gap: 1.5rem; align-items: center; padding: 0 calc(1rem + env(safe-area-inset-right)) 0 calc(1rem + env(safe-area-inset-left)); background: #e2e8f0; color: var(--cor-texto); border-top: 1px solid #94a3b8; font-size: 0.8rem; white-space: nowrap; overflow: hidden; }
+.shell__rodape[data-estado='erro'] { color: var(--sem-erro); font-weight: 600; }
+.shell__rodape[data-estado='alerta'], .shell__rodape[data-estado='offline'] { color: var(--sem-alerta); font-weight: 600; }
+.shell__rodape[data-estado='sincronizando'] { color: var(--sem-info); }
+
+/* Tela larga: menu lateral recolhível. O conteúdo ganha a margem do cabeçalho, do menu e do rodapé. */
+@media (min-width: 48rem) {
+  .shell { --nav-h: 0rem; }
+  .shell[data-menu='recolhido'] { --lateral-w: 3.75rem; }
+  .shell__nav { inset: var(--cabecalho-h) auto var(--rodape-h) 0; width: var(--lateral-w); box-sizing: border-box; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; overflow-y: auto; background: #fff; border-right: 1px solid #94a3b8; transition: width 0.18s ease; }
+  .shell__nav button { justify-content: flex-start; display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0 0.6rem; text-align: left; border-color: transparent; }
+  .shell__nav button[aria-pressed='true'] { border-color: var(--cor-primaria); }
+  .shell__nav .shell__alternar { justify-content: center; }
+  .shell[data-menu='recolhido'] .shell__rotulo { display: none; }
+  .shell__conteudo { margin: var(--cabecalho-h) 0 0 var(--lateral-w); padding-bottom: var(--rodape-h); transition: margin-left 0.18s ease; }
+  .shell__rodape { left: var(--lateral-w); transition: left 0.18s ease; }
+  .pdv__total { left: var(--lateral-w); transition: left 0.18s ease; }
+}
+
+/* Tela pequena (celular e PWA): cabeçalho compacto e navegação inferior fixa, com área segura e teclado respeitados. */
+@media (max-width: 47.99rem) {
+  .shell { --cabecalho-h: calc(3rem + env(safe-area-inset-top)); --nav-h: calc(3.5rem + env(safe-area-inset-bottom)); }
+  .shell__nav .shell__alternar, .shell__marca-completa { display: none; }
+  /* barra de total do PDV compacta: o carrinho continua visível acima dela */
+  .pdv__total { gap: 0.25rem 0.5rem; padding: 0.4rem 0.75rem; }
+  .pdv__total > div { flex: 0 0 auto; }
+  .pdv__total strong { font-size: 1.5rem; }
+  .pdv__total p { flex: 1 1 100%; order: 3; font-size: 0.8rem; }
+  .pdv__total button { flex: 1 1 0; min-height: 2.5rem; padding: 0 0.4rem; font-size: 0.8rem; }
+  .shell__marca-compacta { display: inline-flex; }
+  .shell__marca-compacta svg { width: 28px; height: 28px; }
+  .shell__cabecalho .operador span { display: none; }
+  .shell__cabecalho .operador { gap: 0.25rem; }
+  .shell__nav { inset: auto 0 0 0; height: var(--nav-h); box-sizing: border-box; display: flex; justify-content: space-around; gap: 0.25rem; padding: 0.25rem 0.5rem env(safe-area-inset-bottom); background: #fff; border-top: 2px solid var(--cor-primaria); }
+  .shell__nav button { flex: 1 1 0; min-width: 0; min-height: 3rem; display: grid; grid-template-rows: auto auto; place-items: center; gap: 0; padding: 0 0.25rem; font-size: 0.72rem; border-color: transparent; line-height: 1.1; }
+  .shell__nav button[aria-pressed='true'] { box-shadow: inset 0 3px 0 var(--cor-primaria); }
+  .shell__icone { font-size: 1.15rem; }
+  .shell__rotulo { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shell__conteudo { margin: var(--cabecalho-h) 0 0; padding-bottom: calc(var(--rodape-h) + var(--nav-h)); }
+  .shell__cabecalho { gap: 0.4rem; padding-left: calc(0.6rem + env(safe-area-inset-left)); padding-right: calc(0.6rem + env(safe-area-inset-right)); }
+  .shell__cabecalho .operador { flex-wrap: nowrap; flex: 0 0 auto; }
+  .shell__cabecalho button { min-height: 2.25rem; padding: 0 0.6rem; font-size: 0.8rem; white-space: nowrap; }
+  .shell__loja { max-width: 6.5rem; font-size: 0.85rem; }
+  /* com o teclado de tela aberto (detectado pelo visualViewport), a barra inferior sai do caminho e o campo em edição fica visível */
+  .shell[data-teclado='aberto'] { --nav-h: 0rem; }
+  .shell[data-teclado='aberto'] .shell__nav { display: none; }
+}
+
+/* Desktop (Electron): cabeçalho com operador, terminal e turno em destaque; barra inferior do PDV sempre visível. */
+.shell[data-canal='desktop'] .shell__cabecalho .operador span { font-size: 1rem; }
+.shell[data-canal='desktop'] { --rodape-h: 2rem; }
+
+/* ---------- Configurações · Aparência ---------- */
+.aparencia { display: grid; gap: 0.75rem; max-width: 40rem; }
+.aparencia__linha { display: flex; gap: 0.5rem; align-items: center; }
+.aparencia__linha input[type='color'] { width: 3.5rem; padding: 0.15rem; cursor: pointer; }
+.aparencia__linha input:not([type='color']) { width: 9rem; text-transform: uppercase; }
+.aparencia__ajuda { margin: 0.25rem 0 0; color: var(--sem-sucesso); }
+.aparencia__ajuda--erro { color: var(--sem-erro); font-weight: 600; }
+.aparencia__previa { border: 2px solid var(--borda); border-radius: 0.75rem; padding: 0.75rem 1rem; background: #fff; }
+.aparencia__previa h3 { margin: 0 0 0.5rem; }
+.aparencia__amostra, .aparencia__estados { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.aparencia__amostra li { padding: 0.5rem 0.75rem; border: 1px solid #94a3b8; border-radius: 0.5rem; }
+.aparencia__acoes { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.estado-sem { display: inline-flex; gap: 0.4rem; align-items: center; padding: 0.35rem 0.75rem; border: 2px solid; border-radius: 0.5rem; background: #fff; margin: 0; }
+.estado-sem--erro { color: var(--sem-erro); border-color: var(--sem-erro); }
+.estado-sem--sucesso { color: var(--sem-sucesso); border-color: var(--sem-sucesso); }
+.estado-sem--alerta, .estado-sem--offline { color: var(--sem-alerta); border-color: var(--sem-alerta); }
+.estado-sem--sincronizando { color: var(--sem-info); border-color: var(--sem-info); }
+
+/* ---------- Movimento breve (desligado por prefers-reduced-motion, regra global acima) ---------- */
+@keyframes realce-linha { from { background: var(--cor-selecionado); } to { background: transparent; } }
+@keyframes entrada-suave { from { opacity: 0; transform: translateY(-0.25rem); } to { opacity: 1; transform: none; } }
+.pdv__carrinho tbody tr { animation: realce-linha 0.45s ease-out; }
+.pdv__modal-caixa { animation: entrada-suave 0.15s ease-out; }
+.aparencia__previa, .estado-sem { transition: border-color 0.2s, color 0.2s; }
+.aparencia__amostra li.is-ativo { background: var(--cor-selecionado); border-color: var(--cor-primaria); box-shadow: inset 4px 0 0 var(--cor-primaria); font-weight: 600; }
