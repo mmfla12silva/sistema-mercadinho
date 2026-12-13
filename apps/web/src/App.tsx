@@ -1,5 +1,6 @@
 import {
   clienteCaixa,
+  clienteBalanca,
   clienteCatalogo,
   clienteVendas,
   consultarSaude,
@@ -112,6 +113,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
       ultimaDoTurno: async (turnoId) => (await c.vendas({ turnoId })).reduce<VendaRegistrada | null>((a, v) => (!a || v.numero > a.numero ? v : a), null),
     };
   }, [sessao.loja.id, token]);
+  const balanca = useMemo(() => clienteBalanca(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   // No Desktop, imprimir e ler a balança passam pelo IPC; na Web não há periféricos.
   const periferico = window.mercadinho?.perifericos;
   const impressao = useMemo<ImpressaoPdv | undefined>(
@@ -184,6 +186,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm }: {
       vendas={turno ? vendas : undefined}
       impressao={impressao}
       pesar={periferico?.lerPeso}
+      balanca={balanca}
       aoFecharTurno={turno && podeCaixa ? () => setFechando(true) : undefined}
       catalogo={catalogo}
       loja={sessao.loja.nome}
