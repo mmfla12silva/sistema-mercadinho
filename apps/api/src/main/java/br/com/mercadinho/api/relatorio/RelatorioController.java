@@ -132,13 +132,13 @@ public class RelatorioController {
         SessaoUsuario sessao = acesso.exigir(lojaId, Permissao.RELATORIO_CONSULTAR);
         RelatorioFechamentos r = relatorios.fechamentos(lojaId, de, ate);
         Csv csv = new Csv().linha("fechado_em", "terminal", "operador", "fundo_inicial", "vendas_dinheiro", "suprimentos",
-                "sangrias", "devolucoes", "esperado", "contado", "diferenca", "justificativa", "cartao_debito",
+                "sangrias", "devolucoes", "recebimentos", "esperado", "contado", "diferenca", "justificativa", "cartao_debito",
                 "cartao_credito", "pix");
         r.fechamentos().forEach(f -> csv.linha(f.fechadoEm(), f.terminal(), f.operador(), f.fundoInicial(),
-                f.vendasDinheiro(), f.suprimentos(), f.sangrias(), f.devolucoes(), f.esperado(), f.contado(),
+                f.vendasDinheiro(), f.suprimentos(), f.sangrias(), f.devolucoes(), f.recebimentos(), f.esperado(), f.contado(),
                 f.diferenca(), f.justificativa(), f.cartaoDebito(), f.cartaoCredito(), f.pix()));
         var t = r.totais();
-        csv.linha("TOTAL", "", "", "", t.vendasDinheiro(), "", "", "", t.esperado(), t.contado(), t.diferenca(), "",
+        csv.linha("TOTAL", "", "", "", t.vendasDinheiro(), "", "", "", "", t.esperado(), t.contado(), t.diferenca(), "",
                 t.cartaoDebito(), t.cartaoCredito(), t.pix());
         auditarExportacao(sessao, "FECHAMENTOS", "periodo=" + de + ".." + ate + " linhas=" + r.fechamentos().size());
         return arquivo(csv, "fechamentos-" + de + "_a_" + ate + ".csv");

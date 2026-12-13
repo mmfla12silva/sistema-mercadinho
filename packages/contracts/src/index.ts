@@ -1130,8 +1130,336 @@ export function clienteFinanceiro(
   };
 }
 
+export type OrigemContaReceber = 'CARTAO' | 'PIX' | 'FIADO';
+export type SituacaoContaReceber = 'ABERTA' | 'PARCIAL' | 'QUITADA';
+export type MeioRecebimento = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'CARTAO_DEBITO' | 'CARTAO_CREDITO' | 'OUTRO';
+
+/** Parcela da agenda de liquidação. O saldo é medido no líquido (bruto menos taxa). */
+export interface ParcelaContaReceber {
+  id: string;
+  numero: number;
+  vencimento: string;
+  valorBruto: number;
+  taxa: number;
+  valor: number;
+  valorRecebido: number;
+  saldo: number;
+  situacao: SituacaoContaReceber;
+  emAtraso: boolean;
+  diasAtraso: number;
+}
+
+export interface BaixaContaReceber {
+  id: string;
+  parcelaId: string;
+  tipo: 'RECEBIMENTO' | 'ESTORNO';
+  valor: number;
+  dataEfetiva: string;
+  meio: MeioRecebimento;
+  /** Comprovante sequencial por loja, do recebimento e do estorno. */
+  numeroComprovante: number;
+  referenciaExterna: string | null;
+  /** Turno cujo numerário recebeu (ou devolveu) o dinheiro; só em dinheiro. */
+  turnoId: string | null;
+  caixaMovimentoId: string | null;
+  conciliacaoTransacaoId: string | null;
+  observacao: string | null;
+  baixaOrigemId: string | null;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface DivergenciaContaReceber {
+  id: string;
+  parcelaId: string;
+  valorEsperado: number;
+  valorRecebido: number;
+  diferenca: number;
+  motivo: string;
+  conciliacaoTransacaoId: string | null;
+  situacao: 'ABERTA' | 'RESOLVIDA';
+  resolucao: string | null;
+  resolvidaPor: string | null;
+  resolvidaEm: string | null;
+  registradaPor: string;
+  criadoEm: string;
+}
+
+export interface ContaReceber {
+  id: string;
+  numero: number;
+  origem: OrigemContaReceber;
+  vendaId: string;
+  vendaNumero: number;
+  vendaPagamentoId: string | null;
+  /** Fiado: o cliente devedor (cadastro em CLI-01). */
+  clienteId: string | null;
+  /** Cartão e Pix: o adquirente ou PSP que paga a loja. */
+  intermediario: string | null;
+  /** Fiado: 15 ou 30 dias. */
+  prazoDias: number | null;
+  descricao: string;
+  valorBruto: number;
+  taxaTotal: number;
+  valorLiquido: number;
+  valorRecebido: number;
+  saldo: number;
+  situacao: SituacaoContaReceber;
+  criadoPor: string;
+  criadoEm: string;
+  parcelas: ParcelaContaReceber[];
+  baixas: BaixaContaReceber[];
+  divergencias: DivergenciaContaReceber[];
+}
+
+export interface ResumoContaReceber {
+  id: string;
+  numero: number;
+  origem: OrigemContaReceber;
+  vendaId: string;
+  clienteId: string | null;
+  intermediario: string | null;
+  descricao: string;
+  valorBruto: number;
+  taxaTotal: number;
+  valorLiquido: number;
+  valorRecebido: number;
+  saldo: number;
+  situacao: SituacaoContaReceber;
+  proximoVencimento: string | null;
+  parcelasEmAtraso: number;
+  criadoEm: string;
+}
+
+export interface NovaParcelaContaReceber {
+  vencimento: string;
+  valorBruto: number;
+  /** Padrão 0. Deve ser menor que o valor bruto. */
+  taxa?: number;
+}
+
+/** Título de um pagamento de cartão ou Pix da venda. A soma do bruto deve ser igual ao pagamento. */
+export interface NovoTituloDePagamento {
+  pagamentoId: string;
+  /** Gere uma vez por título e reutilize no reenvio. */
+  chaveOperacao: string;
+  intermediario: string;
+  /** Venda à vista já liquidada: o título nasce quitado, sem saldo em aberto. */
+  liquidado?: boolean;
+  dataLiquidacao?: string;
+  parcelas: NovaParcelaContaReceber[];
+}
+
+export interface NovoFiado {
+  vendaId: string;
+  clienteId: string;
+  chaveOperacao: string;
+  valor: number;
+  /** 15 ou 30. Padrão: o prazo da política da loja. */
+  prazoDias?: 15 | 30;
+}
+
+export interface NovoRecebimentoContaReceber {
+  chaveOperacao: string;
+  valor: number;
+  /** Padrão: hoje. Em dinheiro, só hoje (o dinheiro entra no caixa na data da baixa). */
+  dataRecebimento?: string;
+  meio: MeioRecebimento;
+  /** NSU, autorização ou txid: obrigatória em Pix e cartão; única por loja e meio. */
+  referenciaExterna?: string;
+  /** Obrigatório em dinheiro: o turno aberto do operador da sessão, onde o valor entra. */
+  turnoId?: string;
+  /** Transação já conciliada (FIN-02) que confirma este recebimento. */
+  conciliacaoTransacaoId?: string;
+  observacao?: string;
+}
+
+export interface ResultadoBaixaContaReceber {
+  baixa: BaixaContaReceber;
+  conta: ContaReceber;
+  repetido: boolean;
+}
+
+export interface ResultadoDivergenciaContaReceber {
+  divergencia: DivergenciaContaReceber;
+  conta: ContaReceber;
+  repetido: boolean;
+}
+
+export interface ComprovanteRecebimento {
+  numero: number;
+  tipo: 'RECEBIMENTO' | 'ESTORNO';
+  baixaId: string;
+  numeroTitulo: number;
+  origem: OrigemContaReceber;
+  vendaId: string;
+  vendaNumero: number;
+  clienteId: string | null;
+  intermediario: string | null;
+  numeroParcela: number;
+  valor: number;
+  meio: MeioRecebimento;
+  referenciaExterna: string | null;
+  dataEfetiva: string;
+  operadorId: string;
+  operadorNome: string | null;
+  turnoId: string | null;
+  observacao: string | null;
+  saldoAtualDaParcela: number;
+  saldoAtualDoTitulo: number;
+  emitidoEm: string;
+}
+
+export interface FaixaAtrasoReceber {
+  faixa: 'A_VENCER' | 'ATRASO_1_30' | 'ATRASO_31_60' | 'ATRASO_61_90' | 'ATRASO_ACIMA_90';
+  descricao: string;
+  parcelas: number;
+  saldo: number;
+}
+
+export interface FaixasAtrasoReceber {
+  hoje: string;
+  faixas: FaixaAtrasoReceber[];
+  saldoTotal: number;
+  saldoVencido: number;
+}
+
+/** Saldo de fiado em aberto bloqueia nova venda a prazo ao cliente identificado. */
+export interface SituacaoFiadoCliente {
+  clienteId: string;
+  saldoEmAberto: number;
+  saldoVencido: number;
+  titulosEmAberto: number;
+  proximoVencimento: string | null;
+  bloqueado: boolean;
+}
+
+export interface DiaProjecaoCaixa {
+  data: string;
+  entradaRealizada: number;
+  entradaPrevista: number;
+  saidaRealizada: number;
+  saidaPrevista: number;
+  saldoRealizado: number;
+  saldoPrevisto: number;
+}
+
+export interface ProjecaoCaixa {
+  de: string;
+  ate: string;
+  hoje: string;
+  dias: DiaProjecaoCaixa[];
+  totais: {
+    entradaRealizada: number;
+    entradaPrevista: number;
+    saidaRealizada: number;
+    saidaPrevista: number;
+    saldoRealizado: number;
+    saldoProjetado: number;
+    recebiveisVencidosAntesDoPeriodo: number;
+    obrigacoesVencidasAntesDoPeriodo: number;
+  };
+}
+
+/**
+ * Cliente HTTP de contas a receber e agenda de liquidação (FIN-03). Gerar título de cartão ou Pix e registrar
+ * divergência exigem FINANCEIRO_GERENCIAR; o fiado, PDV_OPERAR ou FINANCEIRO_GERENCIAR; receber,
+ * RECEBIVEL_RECEBER ou FINANCEIRO_GERENCIAR; estornar, ESTORNO_APROVAR. Erros: TITULO_JA_GERADO,
+ * TOTAL_DIVERGENTE_DO_PAGAMENTO, PAGAMENTO_EM_DINHEIRO, FIADO_JA_GERADO, CLIENTE_BLOQUEADO_FIADO,
+ * VALOR_ACIMA_DO_SALDO, TURNO_OBRIGATORIO, REFERENCIA_OBRIGATORIA, REFERENCIA_JA_UTILIZADA, BAIXA_JA_ESTORNADA,
+ * TRANSACAO_NAO_CONCILIADA, CHAVE_OPERACAO_REUTILIZADA. Reenviar com a mesma `chaveOperacao` devolve o lançamento
+ * original (repetido) sem duplicar título nem baixa.
+ */
+export function clienteContasReceber(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/financeiro`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const contas = '/contas-receber';
+  const consulta = (params: Record<string, string | number | undefined>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  return {
+    contas(
+      filtro: {
+        situacao?: SituacaoContaReceber;
+        origem?: OrigemContaReceber;
+        clienteId?: string;
+        vendaId?: string;
+        vencimentoDe?: string;
+        vencimentoAte?: string;
+        limite?: number;
+        deslocamento?: number;
+      } = {},
+    ) {
+      return chamar<ResumoContaReceber[]>(`${contas}${consulta(filtro)}`);
+    },
+    conta: (contaId: string) => chamar<ContaReceber>(`${contas}/${id(contaId)}`),
+    comprovante: (contaId: string, baixaId: string) =>
+      chamar<ComprovanteRecebimento>(`${contas}/${id(contaId)}/baixas/${id(baixaId)}/comprovante`),
+    /** Um pagamento de cartão ou Pix gera um único título, com a agenda de parcelas. */
+    gerarDePagamento: (titulo: NovoTituloDePagamento) => chamar<ContaReceber>(`${contas}/pagamentos`, 'POST', titulo),
+    /** Um título de fiado por venda; cliente com saldo em aberto é bloqueado. */
+    gerarFiado: (fiado: NovoFiado) => chamar<ContaReceber>(`${contas}/fiado`, 'POST', fiado),
+    receber: (contaId: string, parcelaId: string, recebimento: NovoRecebimentoContaReceber) =>
+      chamar<ResultadoBaixaContaReceber>(`${contas}/${id(contaId)}/parcelas/${id(parcelaId)}/baixas`, 'POST', recebimento),
+    /** Em dinheiro, informe o turno aberto de onde o valor sai do caixa. */
+    estornar: (contaId: string, baixaId: string, estorno: { chaveOperacao: string; motivo: string; turnoId?: string }) =>
+      chamar<ResultadoBaixaContaReceber>(`${contas}/${id(contaId)}/baixas/${id(baixaId)}/estornos`, 'POST', estorno),
+    registrarDivergencia: (
+      contaId: string,
+      parcelaId: string,
+      divergencia: { chaveOperacao: string; valorRecebido: number; motivo: string; conciliacaoTransacaoId?: string },
+    ) =>
+      chamar<ResultadoDivergenciaContaReceber>(
+        `${contas}/${id(contaId)}/parcelas/${id(parcelaId)}/divergencias`,
+        'POST',
+        divergencia,
+      ),
+    resolverDivergencia: (contaId: string, divergenciaId: string, resolucao: string) =>
+      chamar<ResultadoDivergenciaContaReceber>(
+        `${contas}/${id(contaId)}/divergencias/${id(divergenciaId)}/resolucao`,
+        'POST',
+        { resolucao },
+      ),
+    /** Saldo a receber por faixa de atraso. */
+    faixasDeAtraso: (filtro: { origem?: OrigemContaReceber; clienteId?: string } = {}) =>
+      chamar<FaixasAtrasoReceber>(`${contas}/faixas-atraso${consulta(filtro)}`),
+    /** Saldo em aberto e bloqueio de fiado do cliente. */
+    fiadoDoCliente: (clienteId: string) => chamar<SituacaoFiadoCliente>(`/fiado/clientes/${id(clienteId)}`),
+    /** Entradas (títulos) contra saídas (contas a pagar), por dia. */
+    projecaoCaixa: (periodo: { de?: string; ate?: string } = {}) =>
+      chamar<ProjecaoCaixa>(`/projecao-caixa${consulta(periodo)}`),
+  };
+}
+
 export type StatusTurnoCaixa = 'ABERTO' | 'FECHADO';
-export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA' | 'VENDA' | 'DEVOLUCAO';
+export type TipoMovimentoCaixa =
+  | 'FUNDO_INICIAL'
+  | 'SUPRIMENTO'
+  | 'SANGRIA'
+  | 'VENDA'
+  | 'DEVOLUCAO'
+  | 'RECEBIMENTO'
+  | 'ESTORNO_RECEB';
 export type StatusMovimentoCaixa = 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO';
 
 /** Turno de caixa. Saldo e totais consideram só movimentos confirmados. */
@@ -1190,7 +1518,9 @@ export interface ConciliacaoTurno {
   totalSuprimentos: number;
   totalSangrias: number;
   totalDevolucoes: number;
-  /** Fundo + vendas em dinheiro + suprimentos - sangrias - devoluções. */
+  /** Dinheiro recebido de contas a receber no turno, líquido de estornos (FIN-03). */
+  totalRecebimentos: number;
+  /** Fundo + vendas em dinheiro + suprimentos - sangrias - devoluções + recebimentos. */
   esperado: number;
   /** Sangria pendente impede o fechamento (SANGRIAS_PENDENTES). */
   sangriasPendentes: number;
@@ -1210,6 +1540,7 @@ export interface FechamentoTurno {
   totalSuprimentos: number;
   totalSangrias: number;
   totalDevolucoes: number;
+  totalRecebimentos: number;
   esperado: number;
   contado: number;
   /** Contado - esperado: negativo é falta, positivo é sobra. */
@@ -1687,6 +2018,8 @@ export interface RelatorioFechamentos {
     suprimentos: number;
     sangrias: number;
     devolucoes: number;
+    /** Dinheiro recebido de contas a receber (fiado e outros títulos) no turno, líquido de estornos (FIN-03). */
+    recebimentos: number;
     esperado: number;
     contado: number;
     diferenca: number;

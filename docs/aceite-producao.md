@@ -16,11 +16,13 @@ o resultado escritos por quem executou. **Enquanto houver linha pendente impedit
 | #30 PDV-04 | Contingência do caixa offline | Integrado na `main` (PR #68); homologação na loja pendente |
 | #31 OPS-02 | Implantação, atualização e retorno | Integrado na `main` (PR #69); ensaio em homologação pendente |
 | #29 FIN-02 | Conciliação de cartão e Pix | Integrado na `main` (PR #67); validação com extrato real pendente |
-| #33, #34, #35, #36, #37, #38, #39 | Contas a receber e fiado, clientes, fechamento financeiro, documentos de compra, promoções, segurança, migração de saldos | **Não entregues** |
+| #33 FIN-03 | Contas a receber e agenda de liquidação (cartão, Pix e fiado) | API entregue (`ContaReceberIntegracaoTest`); homologação na loja, decisão de vencimento (#24) e política de devolução de fiado pendentes; PDV a prazo depende de #34 |
+| #34, #35, #36, #37, #38, #39 | Clientes, fechamento financeiro, documentos de compra, promoções, segurança, migração de saldos | **Não entregues** |
 
-Consequência: os cenários de fiado, cartão parcelado, migração de saldos e privacidade (seções 3 e 4) **não podem ser
-testados ainda** e ficam como bloqueio de entrada, não como "não se aplica". Cada um só muda de situação quando o
-card correspondente for integrado e o teste correspondente existir.
+Consequência: os cenários de migração de saldos e privacidade e o fiado de ponta a ponta no PDV (seções 3 e 4) **não podem
+ser testados ainda** e ficam como bloqueio de entrada, não como "não se aplica". Cartão parcelado e as regras do fiado
+na API (#33) têm teste automatizado, mas a venda a prazo no PDV depende do cadastro de clientes (#34). Cada cenário só muda
+de situação quando o card correspondente for integrado e o teste correspondente existir.
 
 ## 2. Cenário automatizado: do pedido de compra ao fechamento
 
@@ -65,13 +67,15 @@ Preencha só depois de executar. "Bloqueio" indica o card que precisa existir an
 | Critério da issue | Situação | Responsável | Data | Resultado |
 |---|---|---|---|---|
 | Demonstrar privacidade e segurança (#38) antes da produção | **Bloqueio: #38 não entregue** | _pendente_ | _pendente_ | _pendente_ |
-| Se financeiro e crédito entrarem na virada: #28, #29, #33, #34, #35, #39 com compra a prazo, cartão parcelado, baixa parcial, estorno, migração e fechamento | #28 testado (seção 2); #29 integrado, sem validação real; #33, #34, #35 e #39 **bloqueados** | _pendente_ | _pendente_ | _pendente_ |
+| Se financeiro e crédito entrarem na virada: #28, #29, #33, #34, #35, #39 com compra a prazo, cartão parcelado, baixa parcial, estorno, migração e fechamento | #28 testado (seção 2); #29 integrado, sem validação real; #33 com API testada, sem homologação; #34, #35 e #39 **bloqueados** | _pendente_ | _pendente_ | _pendente_ |
 | Validar #36 e #37 se os fluxos forem adotados | A loja decide a aplicabilidade | _pendente_ | _pendente_ | _pendente_ |
 
 ### Fiado obrigatório no piloto
 
-A política exige fiado e recebíveis. Roteiro a executar quando #33 e #34 forem entregues, cada item com teste
-automatizado e conferência da loja:
+A política exige fiado e recebíveis. Roteiro a executar com #33 e #34, cada item com teste automatizado e conferência da
+loja. Cobertura atual da API (#33, `ContaReceberIntegracaoTest`): itens 2 a 6 (saldo, bloqueio, baixa parcial, quitação,
+estorno, tentativas simultâneas); o item 1 cobre prazo de 15 e 30 dias, mas a referência do vencimento segue pendente da
+loja (#24); queda de conexão e o bloqueio da venda à vista a cliente identificado dependem do PDV e do cadastro (#34):
 
 1. Compra com vencimento de 15 e de 30 dias; mudança de fuso ou data da loja quando aplicável.
 2. Saldo em aberto antes e depois do vencimento.
@@ -91,8 +95,8 @@ automatizado e conferência da loja:
 |---|---|---|
 | Decisão da loja sobre identificação do cliente (#34) | Loja | _pendente_ |
 | Decisão da loja sobre referência de vencimento do fiado (#24) | Loja | _pendente_ |
-| Devolução de fiado parcialmente pago (#12, #33) | #12 e #33 não integrados | bloqueado |
-| Recebimento em outro turno (#13, #33) | #33 | bloqueado |
+| Devolução de fiado parcialmente pago (#12, #33) | Abatimento do saldo e tratamento dos R$ 20 excedentes **não implementados**: dependem da política aprovada pela loja | bloqueado |
+| Recebimento em outro turno (#13, #33) | API entregue (dinheiro no numerário do turno receptor, Pix no meio correto); falta homologar na loja | pendente |
 | Pagamento confirmado com retorno incerto (#11, #29) | #29 integrado; falta validar com extrato real | pendente |
 | Fechamento com pendências, se houver venda offline (#13, #23, #30) | #23 não entregue; #30 integrado | bloqueado |
 | Saldo antigo, se houver migração (#39) | #39 | bloqueado |

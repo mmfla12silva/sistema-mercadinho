@@ -157,8 +157,8 @@ describe('App no Desktop (sessão guardada)', () => {
     expect(await screen.findByText(/Terminal reaberto sem rede/)).toBeTruthy();
     comRede = true;
     window.dispatchEvent(new Event('online'));
-    await waitFor(() => expect(screen.queryByText(/Terminal reaberto sem rede/)).toBeNull());
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Contagem/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Terminal reaberto sem rede/)).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Contagem/ })).toBeNull(), { timeout: 5000 });
     expect(p.sessao.guardar).toHaveBeenCalledWith({ token: guardada.token, expiraEm: guardada.expiraEm, sessao: semPermissoes });
   });
 

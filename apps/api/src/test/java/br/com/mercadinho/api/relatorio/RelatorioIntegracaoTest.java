@@ -305,7 +305,7 @@ class RelatorioIntegracaoTest {
         String fech = mvc.perform(relatorio(gerente, "fechamentos/csv", hoje, hoje))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(fech).contains("fechado_em;terminal;operador;").contains(";-2,00;Troco errado na manhã;")
-                .contains("TOTAL;;;;40,00;;;;230,00;228,00;-2,00;;50,00;48,00;30,00\r\n");
+                .contains("TOTAL;;;;40,00;;;;;230,00;228,00;-2,00;;50,00;48,00;30,00\r\n");
         assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'RELATORIO_EXPORTADO'", Integer.class, loja1))
                 .isEqualTo(2);
     }

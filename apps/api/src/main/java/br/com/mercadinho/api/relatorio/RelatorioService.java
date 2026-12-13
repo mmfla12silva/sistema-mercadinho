@@ -76,8 +76,8 @@ public class RelatorioService {
     public record LinhaFechamento(UUID fechamentoId, UUID turnoId, String terminal, UUID operadorId, String operador,
                                   OffsetDateTime abertoEm, OffsetDateTime fechadoEm, BigDecimal fundoInicial,
                                   BigDecimal vendasDinheiro, BigDecimal suprimentos, BigDecimal sangrias,
-                                  BigDecimal devolucoes, BigDecimal esperado, BigDecimal contado, BigDecimal diferenca,
-                                  String justificativa, BigDecimal cartaoDebito, BigDecimal cartaoCredito,
+                                  BigDecimal devolucoes, BigDecimal recebimentos, BigDecimal esperado,
+                                  BigDecimal contado, BigDecimal diferenca, String justificativa, BigDecimal cartaoDebito, BigDecimal cartaoCredito,
                                   BigDecimal pix) {
     }
 
@@ -251,7 +251,7 @@ public class RelatorioService {
                 select f.id as fechamento_id, f.turno_id, t.terminal, f.operador_id, u.nome as operador,
                        t.aberto_em, f.fechado_em, f.fundo_inicial, f.total_vendas as vendas_dinheiro,
                        f.total_suprimentos as suprimentos, f.total_sangrias as sangrias,
-                       f.total_devolucoes as devolucoes, f.esperado, f.contado, f.diferenca, f.justificativa,
+                       f.total_devolucoes as devolucoes, f.total_recebimentos as recebimentos, f.esperado, f.contado, f.diferenca, f.justificativa,
                        f.total_cartao_debito as cartao_debito, f.total_cartao_credito as cartao_credito,
                        f.total_pix as pix
                 from fechamento_turno f

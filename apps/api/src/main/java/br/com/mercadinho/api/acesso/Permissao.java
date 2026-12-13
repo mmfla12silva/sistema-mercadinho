@@ -21,7 +21,8 @@ public enum Permissao {
     COMPRA_APROVAR("Aprovar pedidos de compra"),
     CONCILIACAO_GERENCIAR("Importar extratos de cartão e Pix, reprocessar e resolver divergências de conciliação"),
     FINANCEIRO_GERENCIAR("Gerar contas a pagar e registrar pagamentos"),
-    FINANCEIRO_CONSULTAR("Consultar contas a pagar e o fluxo de caixa");
+    FINANCEIRO_CONSULTAR("Consultar contas a pagar e o fluxo de caixa"),
+    RECEBIVEL_RECEBER("Registrar recebimentos (baixas) de contas a receber, inclusive fiado");
 
     private final String descricao;
 

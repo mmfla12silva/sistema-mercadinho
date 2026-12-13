@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -618,6 +618,70 @@ describe('clienteFinanceiro', () => {
   it('propaga o erro de valor acima do saldo', async () => {
     const c = clienteFinanceiro('l', 'tok', '', f({ codigo: 'VALOR_ACIMA_DO_SALDO', mensagem: 'Acima do saldo' }, 422));
     await expect(c.pagar('c', 'p', { chaveOperacao: 'k', valor: 999, meio: 'PIX' })).rejects.toMatchObject({
+      codigo: 'VALOR_ACIMA_DO_SALDO',
+      status: 422,
+    });
+  });
+});
+
+describe('clienteContasReceber', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobre títulos, fiado, recebimento, estorno, divergência, agenda e projeção com ids codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteContasReceber('l', 'tok', '', f({ id: 'x' }));
+    await c.contas({ situacao: 'ABERTA', origem: 'FIADO', clienteId: 'cli 1', limite: 10 });
+    await c.conta('c/1');
+    await c.comprovante('c/1', 'b/1');
+    await c.gerarDePagamento({
+      pagamentoId: 'pg',
+      chaveOperacao: 'k1',
+      intermediario: 'Adq X',
+      parcelas: [{ vencimento: '2026-12-30', valorBruto: 100, taxa: 3 }],
+    });
+    await c.gerarFiado({ vendaId: 'v', clienteId: 'cli', chaveOperacao: 'k2', valor: 50, prazoDias: 15 });
+    await c.receber('c/1', 'p 1', { chaveOperacao: 'k3', valor: 40, meio: 'DINHEIRO', turnoId: 't1' });
+    await c.estornar('c/1', 'b/1', { chaveOperacao: 'k4', motivo: 'engano', turnoId: 't1' });
+    await c.registrarDivergencia('c/1', 'p 1', { chaveOperacao: 'k5', valorRecebido: 90, motivo: 'chargeback' });
+    await c.resolverDivergencia('c/1', 'd/1', 'contestado');
+    await c.faixasDeAtraso({ origem: 'CARTAO' });
+    await c.fiadoDoCliente('cli 1');
+    await c.projecaoCaixa({ de: '2026-12-01', ate: '2026-12-31' });
+    expect(chamadas.map((x) => `${x.init?.method} ${x.url}`)).toEqual([
+      'GET /api/v1/lojas/l/financeiro/contas-receber?situacao=ABERTA&origem=FIADO&clienteId=cli+1&limite=10',
+      'GET /api/v1/lojas/l/financeiro/contas-receber/c%2F1',
+      'GET /api/v1/lojas/l/financeiro/contas-receber/c%2F1/baixas/b%2F1/comprovante',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/pagamentos',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/fiado',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/c%2F1/parcelas/p%201/baixas',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/c%2F1/baixas/b%2F1/estornos',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/c%2F1/parcelas/p%201/divergencias',
+      'POST /api/v1/lojas/l/financeiro/contas-receber/c%2F1/divergencias/d%2F1/resolucao',
+      'GET /api/v1/lojas/l/financeiro/contas-receber/faixas-atraso?origem=CARTAO',
+      'GET /api/v1/lojas/l/financeiro/fiado/clientes/cli%201',
+      'GET /api/v1/lojas/l/financeiro/projecao-caixa?de=2026-12-01&ate=2026-12-31',
+    ]);
+    expect(JSON.parse(String(chamadas[5]?.init?.body))).toEqual({
+      chaveOperacao: 'k3',
+      valor: 40,
+      meio: 'DINHEIRO',
+      turnoId: 't1',
+    });
+    expect(JSON.parse(String(chamadas[8]?.init?.body))).toEqual({ resolucao: 'contestado' });
+  });
+
+  it('propaga o bloqueio do fiado e o excesso sobre o saldo', async () => {
+    const bloqueado = clienteContasReceber('l', 'tok', '', f({ codigo: 'CLIENTE_BLOQUEADO_FIADO', mensagem: 'Em aberto' }, 409));
+    await expect(
+      bloqueado.gerarFiado({ vendaId: 'v', clienteId: 'c', chaveOperacao: 'k', valor: 10 }),
+    ).rejects.toMatchObject({ codigo: 'CLIENTE_BLOQUEADO_FIADO', status: 409 });
+    const acima = clienteContasReceber('l', 'tok', '', f({ codigo: 'VALOR_ACIMA_DO_SALDO', mensagem: 'Acima' }, 422));
+    await expect(acima.receber('c', 'p', { chaveOperacao: 'k', valor: 999, meio: 'TRANSFERENCIA' })).rejects.toMatchObject({
       codigo: 'VALOR_ACIMA_DO_SALDO',
       status: 422,
     });
