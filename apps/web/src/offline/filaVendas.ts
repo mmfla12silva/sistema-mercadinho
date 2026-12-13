@@ -104,6 +104,7 @@ export function classeDoErro(codigo?: string): ClasseConflito {
     case 'PRODUTO_INATIVO':
       return 'ESTOQUE';
     case 'PRECO_ALTERADO':
+    case 'PROMOCAO_ALTERADA':
       return 'PRECO';
     case 'TURNO_FECHADO':
     case 'TURNO_NAO_ENCONTRADO':
@@ -124,7 +125,7 @@ export function classeDoErro(codigo?: string): ClasseConflito {
 /** O que o operador deve fazer em cada tipo de ocorrência. */
 export const ORIENTACAO: Record<ClasseConflito, string> = {
   ESTOQUE: 'Conferir o estoque físico e o recebimento do produto; depois tentar de novo. A venda já aconteceu na loja.',
-  PRECO: 'O preço mudou desde a venda. O gerente decide: registrar com o preço atual não é possível; descarte com motivo e ajuste no caixa.',
+  PRECO: 'O preço ou a promoção mudou desde a venda. O gerente decide: registrar com o preço atual não é possível; descarte com motivo e ajuste no caixa.',
   TURNO: 'O turno já está fechado na API. Procure o gerente: a venda segue guardada aqui e aparece como diferença do turno original.',
   PAGAMENTO: 'A transação de cartão ou Pix já consta em uma venda. Consulte a venda original antes de qualquer nova tentativa (conciliação).',
   POLITICA: 'A regra da loja não aceita esta venda em contingência. O gerente decide o tratamento; a venda não foi registrada.',

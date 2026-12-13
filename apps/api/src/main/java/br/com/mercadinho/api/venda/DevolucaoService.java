@@ -4,6 +4,8 @@ import br.com.mercadinho.api.acesso.Permissao;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
+import br.com.mercadinho.api.catalogo.PromocaoService;
+import br.com.mercadinho.api.catalogo.PromocaoService.AplicacaoRegistrada;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
@@ -58,8 +60,18 @@ public class DevolucaoService {
     public record Restituicao(Meio meio, BigDecimal valor, String referenciaExterna) {
     }
 
+    /**
+     * valor é o devolvido, proporcional ao total já com desconto da linha original. precoUnitario, descontoPromocional
+     * e promocoes são os da venda: a devolução mantém o preço aplicado e sua origem.
+     */
     public record ItemDevolvido(UUID id, UUID vendaItemId, UUID produtoId, String sku, String descricao,
-                                BigDecimal quantidade, BigDecimal valor, Destino destino) {
+                                BigDecimal quantidade, BigDecimal valor, Destino destino, BigDecimal precoUnitario,
+                                BigDecimal descontoPromocional, List<AplicacaoRegistrada> promocoes) {
+    }
+
+    private record ItemDevolvidoLinha(UUID id, UUID vendaItemId, UUID produtoId, String sku, String descricao,
+                                      BigDecimal quantidade, BigDecimal valor, Destino destino, BigDecimal precoUnitario,
+                                      BigDecimal descontoPromocional) {
     }
 
     public record RestituicaoRegistrada(UUID id, Meio meio, BigDecimal valor, String referenciaExterna) {
@@ -77,7 +89,8 @@ public class DevolucaoService {
     public record ElegibilidadeItem(UUID vendaItemId, UUID produtoId, String sku, String descricao, Unidade unidade,
                                     BigDecimal quantidade, BigDecimal quantidadeDevolvida,
                                     BigDecimal quantidadeElegivel, BigDecimal total, BigDecimal valorDevolvido,
-                                    BigDecimal valorElegivel) {
+                                    BigDecimal valorElegivel, BigDecimal precoUnitario, BigDecimal descontoPromocional,
+                                    List<AplicacaoRegistrada> promocoes) {
     }
 
     public record ElegibilidadeMeio(Meio meio, BigDecimal pago, BigDecimal restituido, BigDecimal elegivel) {
@@ -92,7 +105,8 @@ public class DevolucaoService {
     }
 
     private record ItemOriginal(UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
-                                BigDecimal quantidade, BigDecimal total, BigDecimal devolvida, BigDecimal valorDevolvido) {
+                                BigDecimal quantidade, BigDecimal total, BigDecimal devolvida, BigDecimal valorDevolvido,
+                                BigDecimal precoUnitario, BigDecimal descontoPromocional) {
     }
 
     private record ExistenteLinha(UUID id, String impressao) {
@@ -111,7 +125,8 @@ public class DevolucaoService {
     private static final int MAX_RESTITUICOES = 10;
 
     private static final String SELECT_ITENS_ORIGINAIS = """
-            select i.id, i.produto_id, i.sku, i.descricao, i.unidade, i.quantidade, i.total,
+            select i.id, i.produto_id, i.sku, i.descricao, i.unidade, i.quantidade, i.total, i.preco_unitario,
+                   i.desconto_promocional,
                    coalesce((select sum(d.quantidade) from venda_devolucao_item d where d.venda_item_id = i.id), 0) as devolvida,
                    coalesce((select sum(d.valor) from venda_devolucao_item d where d.venda_item_id = i.id), 0) as valor_devolvido
             from venda_item i where i.venda_id = :v and i.loja_id = :l order by i.sku, i.id
@@ -122,9 +137,11 @@ public class DevolucaoService {
     private final CaixaService caixa;
     private final ConfiguracaoService configuracao;
     private final LoteService lotes;
+    private final PromocaoService promocoes;
 
     public DevolucaoService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
-                            ConfiguracaoService configuracao, LoteService lotes) {
+                            ConfiguracaoService configuracao, LoteService lotes, PromocaoService promocoes) {
+        this.promocoes = promocoes;
         this.configuracao = configuracao;
         this.lotes = lotes;
         this.jdbc = jdbc;
@@ -443,9 +460,12 @@ public class DevolucaoService {
         VendaTrava venda = conferirVenda(lojaId, vendaId);
         List<ItemOriginal> originais = jdbc.sql(SELECT_ITENS_ORIGINAIS).param("v", vendaId).param("l", lojaId)
                 .query(ItemOriginal.class).list();
+        Map<UUID, List<AplicacaoRegistrada>> aplicacoes = promocoes.aplicacoesDosItens(lojaId,
+                originais.stream().map(ItemOriginal::id).toList());
         List<ElegibilidadeItem> itens = originais.stream().map(o -> new ElegibilidadeItem(o.id(), o.produtoId(), o.sku(),
                 o.descricao(), o.unidade(), o.quantidade(), o.devolvida(), o.quantidade().subtract(o.devolvida()),
-                o.total(), o.valorDevolvido(), o.total().subtract(o.valorDevolvido()))).toList();
+                o.total(), o.valorDevolvido(), o.total().subtract(o.valorDevolvido()), o.precoUnitario(),
+                o.descontoPromocional(), aplicacoes.getOrDefault(o.id(), List.of()))).toList();
         Map<Meio, BigDecimal> elegivel = elegivelPorMeio(lojaId, venda);
         List<ElegibilidadeMeio> meios = new ArrayList<>();
         elegivel.forEach((meio, valor) -> {
@@ -467,11 +487,17 @@ public class DevolucaoService {
     }
 
     private Devolucao montar(UUID lojaId, DevolucaoLinha l) {
-        List<ItemDevolvido> itens = jdbc.sql("""
-                select d.id, d.venda_item_id, d.produto_id, i.sku, i.descricao, d.quantidade, d.valor, d.destino
+        List<ItemDevolvidoLinha> linhas = jdbc.sql("""
+                select d.id, d.venda_item_id, d.produto_id, i.sku, i.descricao, d.quantidade, d.valor, d.destino,
+                       i.preco_unitario, i.desconto_promocional
                 from venda_devolucao_item d join venda_item i on i.id = d.venda_item_id
                 where d.devolucao_id = :d and d.loja_id = :l order by i.sku, d.id
-                """).param("d", l.id()).param("l", lojaId).query(ItemDevolvido.class).list();
+                """).param("d", l.id()).param("l", lojaId).query(ItemDevolvidoLinha.class).list();
+        Map<UUID, List<AplicacaoRegistrada>> aplicacoes = promocoes.aplicacoesDosItens(lojaId,
+                linhas.stream().map(ItemDevolvidoLinha::vendaItemId).toList());
+        List<ItemDevolvido> itens = linhas.stream().map(i -> new ItemDevolvido(i.id(), i.vendaItemId(), i.produtoId(),
+                i.sku(), i.descricao(), i.quantidade(), i.valor(), i.destino(), i.precoUnitario(), i.descontoPromocional(),
+                aplicacoes.getOrDefault(i.vendaItemId(), List.of()))).toList();
         List<RestituicaoRegistrada> restituicoes = jdbc.sql("""
                 select id, meio, valor, referencia_externa from venda_devolucao_restituicao
                 where devolucao_id = :d and loja_id = :l order by meio, id

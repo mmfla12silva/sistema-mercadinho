@@ -235,6 +235,7 @@ describe('classe do erro', () => {
   it('agrupa os códigos da API pelo tratamento que pedem', () => {
     expect(classeDoErro('ITEM_VENCIDO')).toBe('ESTOQUE');
     expect(classeDoErro('PRECO_ALTERADO')).toBe('PRECO');
+    expect(classeDoErro('PROMOCAO_ALTERADA')).toBe('PRECO');
     expect(classeDoErro('TURNO_FECHADO')).toBe('TURNO');
     expect(classeDoErro('CONTINGENCIA_MEIO_NAO_PERMITIDO')).toBe('POLITICA');
     expect(classeDoErro('QUALQUER')).toBe('OUTRO');

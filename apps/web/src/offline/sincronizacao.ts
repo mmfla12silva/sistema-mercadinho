@@ -2,6 +2,7 @@ import {
   ErroApi,
   clienteCatalogo,
   clienteEstoque,
+  clientePromocoes,
   consultarSessao,
   type NovoAjusteEstoque,
   type SessaoResposta,
@@ -10,6 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Armazenamento, Escopo } from './armazenamento';
 import { lerCatalogo, sincronizarCatalogo, type ApiCatalogo } from './catalogo';
+import { sincronizarPromocoes } from './promocoes';
 import { FilaOperacoes, type Enviar, type OperacaoFila } from './fila';
 
 const brl = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
@@ -66,7 +68,13 @@ interface Entrada {
   /** Chamada com o perfil e as permissões atuais sempre que a API confirma a sessão (revalidação ao reconectar). */
   aoRevalidar?: (sessao: SessaoResposta) => void;
   /** Injeção para teste. */
-  clientes?: { catalogo: ApiCatalogo; estoque: Pick<ReturnType<typeof clienteEstoque>, 'registrarAjuste'>; sessao: () => Promise<unknown> };
+  clientes?: {
+    catalogo: ApiCatalogo;
+    estoque: Pick<ReturnType<typeof clienteEstoque>, 'registrarAjuste'>;
+    sessao: () => Promise<unknown>;
+    /** Promoções do PDV (CAT-03). Sem ela, a sincronização injetada não as baixa. */
+    promocoes?: Parameters<typeof sincronizarPromocoes>[0];
+  };
 }
 
 /**
@@ -138,6 +146,15 @@ export function useSincronizacao({ arm, escopo, token, apiUrl, online, aoFalharR
         catalogoAtualizadoEm = (await sincronizarCatalogo(catalogoApi, arm, { lojaId, usuarioId })).atualizadoEm;
       } catch (e) {
         aviso = e instanceof ErroApi ? `Catálogo não atualizado: ${e.message}` : 'Catálogo não atualizado: sem conexão.';
+      }
+      // Promoções vão junto do catálogo, para o PDV aplicar o preço também sem rede. Falha aqui não apaga a lista salva.
+      const promocoesApi = clientes ? clientes.promocoes : clientePromocoes(lojaId, token, apiUrl);
+      if (promocoesApi) {
+        try {
+          await sincronizarPromocoes(promocoesApi, arm, { lojaId, usuarioId });
+        } catch {
+          aviso ??= 'Promoções não atualizadas: o PDV usa a lista salva neste aparelho.';
+        }
       }
       setEstado((s) => ({ ...s, sessaoInvalida: false, aviso, catalogoAtualizadoEm: catalogoAtualizadoEm ?? s.catalogoAtualizadoEm }));
     } finally {

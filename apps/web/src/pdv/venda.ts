@@ -1,5 +1,6 @@
 import type { MeioPagamento, NovaVenda, NovoPagamentoVenda } from '@mercadinho/contracts';
 import { totalCarrinho, type Carrinho } from './carrinho';
+import type { CarrinhoPrecificado } from './precificacao';
 import { MILESIMOS, lerValorEmCentavos } from './dinheiro';
 
 /** Chave de idempotência: gerada uma vez por tentativa de venda e reutilizada em todo reenvio dela. */
@@ -36,6 +37,8 @@ export function validarPagamento(
 /**
  * Corpo da venda a partir do carrinho: preço exibido vai em `precoEsperado` para a API recusar preço defasado.
  * `pagamento` é nulo na venda toda a prazo; `cliente` identifica o cliente cadastrado (e o fiado, quando houver).
+ * Com `precificado` (o PDV conhece as promoções), cada item leva o desconto promocional exibido em
+ * `descontoPromocionalEsperado`: se a API calcular outro valor, recusa com PROMOCAO_ALTERADA em vez de cobrar diferente.
  */
 export function montarVenda(
   carrinho: Carrinho,
@@ -43,15 +46,20 @@ export function montarVenda(
   pagamento: NovoPagamentoVenda | null,
   chaveOperacao: string,
   cliente?: { clienteId: string; fiado?: { valor: number; prazoDias: 15 | 30 } },
+  precificado?: CarrinhoPrecificado,
 ): NovaVenda {
   return {
     chaveOperacao,
     turnoId,
-    itens: carrinho.itens.map((i) => ({
-      produtoId: i.produtoId,
-      quantidade: i.quantidadeMilesimos / MILESIMOS,
-      precoEsperado: i.precoCentavos / 100,
-    })),
+    itens: carrinho.itens.map((i) => {
+      const linha = precificado?.linhas.find((l) => l.item.produtoId === i.produtoId);
+      return {
+        produtoId: i.produtoId,
+        quantidade: i.quantidadeMilesimos / MILESIMOS,
+        precoEsperado: i.precoCentavos / 100,
+        ...(linha ? { descontoPromocionalEsperado: linha.descontoPromocionalCentavos / 100 } : {}),
+      };
+    }),
     pagamentos: pagamento ? [pagamento] : [],
     ...(cliente ? { clienteId: cliente.clienteId } : {}),
     ...(cliente?.fiado ? { fiado: cliente.fiado } : {}),

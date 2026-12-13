@@ -5,6 +5,7 @@ import {
   type NovaVenda,
   type NovoPagamentoVenda,
   type Produto,
+  type Promocao,
   type ResultadoPeriferico,
   type SituacaoFiadoCliente,
   type TurnoCaixa,
@@ -21,10 +22,10 @@ import {
   reduzirCarrinho,
   resumoCarrinho,
   separarEntrada,
-  totalCarrinho,
   totalItem,
 } from './carrinho';
 import { comprovanteDaVenda, pedeGaveta } from './comprovante';
+import { indexarPromocoes, precificarCarrinho } from './precificacao';
 import { montarVenda, novaChaveOperacao, validarPagamento } from './venda';
 import {
   MILESIMOS,
@@ -101,6 +102,12 @@ export interface PdvProps {
   rascunho?: { inicial: Carrinho; aoMudar: (carrinho: Carrinho) => void };
   /** Data do catálogo salvo, quando a leitura de produtos veio do aparelho por falta de rede. */
   catalogoLocalEm?: string;
+  /**
+   * Promoções da loja (CAT-03). Com a lista carregada, o PDV mostra o preço promocional e envia o desconto exibido como
+   * esperado; a API reconfere. Sem ela, a API aplica as vigentes ao receber a venda. `aoDesatualizar` é chamado quando a
+   * API recusa a venda por PROMOCAO_ALTERADA, para recarregar a lista. `atualizadoEm` só aparece quando a lista veio do aparelho.
+   */
+  promocoes?: { lista: Promocao[]; aoDesatualizar?: () => void; atualizadoEmLocal?: string };
 }
 
 type Aviso = { nivel: 'info' | 'erro'; texto: string };
@@ -150,7 +157,7 @@ type FormaEscolhida = FormaId | 'FIADO';
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
+export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, promocoes, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -188,7 +195,19 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   // Leituras em sequência (leitor rápido) são atendidas na ordem, sem travar a digitação.
   const fila = useRef<Promise<void>>(Promise.resolve());
 
-  const total = totalCarrinho(carrinho);
+  // Promoções: o preço mostrado é o de tabela menos as regras vigentes no instante; o instante avança a cada 30 s
+  // para uma promoção que começa ou termina com o carrinho aberto. A API reconfere ao receber a venda.
+  const [instante, setInstante] = useState(() => new Date());
+  useEffect(() => {
+    if (!promocoes) return;
+    const id = setInterval(() => setInstante(new Date()), 30_000);
+    return () => clearInterval(id);
+  }, [promocoes]);
+  const indicePromocoes = useMemo(() => (promocoes ? indexarPromocoes(promocoes.lista) : undefined), [promocoes]);
+  const precificado = useMemo(() => precificarCarrinho(carrinho, indicePromocoes, instante), [carrinho, indicePromocoes, instante]);
+  const precificadoAtual = useRef(precificado);
+  precificadoAtual.current = precificado;
+  const total = precificado.totalCentavos;
   const resumo = resumoCarrinho(carrinho);
   const indiceValido = Math.min(selecionado, Math.max(carrinho.itens.length - 1, 0));
   const itemSelecionado = carrinho.itens[indiceValido];
@@ -457,6 +476,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   function mensagemDeErro(e: unknown): string {
     if (e instanceof ErroApi) {
       if (e.codigo === 'PRECO_ALTERADO') return 'O preço de um item mudou no catálogo. Volte, remova e leia o item de novo para usar o preço atual.';
+      if (e.codigo === 'PROMOCAO_ALTERADA') return 'As promoções mudaram desde que o preço foi mostrado. As promoções foram atualizadas: confira o novo total e confirme de novo.';
       return e.message;
     }
     return e instanceof Error ? e.message : 'falha desconhecida';
@@ -512,7 +532,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       if (t.incerta && t.pagamento?.referenciaExterna) {
         venda = await vendas.localizarPorReferencia(t.pagamento.referenciaExterna).catch(() => null);
       }
-      venda ??= await vendas.finalizar(montarVenda(carrinhoAtual.current, turno.id, t.pagamento, t.chave, t.cliente));
+      venda ??= await vendas.finalizar(montarVenda(carrinhoAtual.current, turno.id, t.pagamento, t.chave, t.cliente, promocoes ? precificadoAtual.current : undefined));
       clienteDaVenda.current = t.cliente?.nome;
       concluir(venda);
     } catch (e) {
@@ -523,6 +543,11 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         // Cliente bloqueado ou inválido: a situação mudou no servidor; o PDV mostra o aviso e relê o saldo ao reabrir.
         if (e instanceof ErroApi && ['CLIENTE_BLOQUEADO_FIADO', 'CLIENTE_INVALIDO', 'CLIENTE_INATIVO'].includes(e.codigo)) {
           removerCliente();
+        }
+        // Promoção diferente da que o operador viu: recarrega a lista; o painel segue aberto com a explicação e o total novo.
+        if (e instanceof ErroApi && e.codigo === 'PROMOCAO_ALTERADA') {
+          promocoes?.aoDesatualizar?.();
+          setInstante(new Date());
         }
       } else {
         t.incerta = true;
@@ -542,8 +567,13 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       return;
     }
     const carrinhoVenda = carrinhoAtual.current;
-    const venda: NovaVenda = { ...montarVenda(carrinhoVenda, turno.id, t.pagamento, t.chave), contingencia: { realizadaEm: new Date().toISOString() } };
-    const totalCentavos = totalCarrinho(carrinhoVenda);
+    // O horário da venda é o instante em que o preço foi calculado: a API avalia as promoções nele (PDV-04, #30).
+    const precificadoVenda = precificarCarrinho(carrinhoVenda, indicePromocoes, instante);
+    const venda: NovaVenda = {
+      ...montarVenda(carrinhoVenda, turno.id, t.pagamento, t.chave, undefined, promocoes ? precificadoVenda : undefined),
+      contingencia: { realizadaEm: instante.toISOString() },
+    };
+    const totalCentavos = precificadoVenda.totalCentavos;
     const resumoVenda = resumoCarrinho(carrinhoVenda);
     setEnviando(true);
     setErroVenda(null);
@@ -809,6 +839,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         {!online && (
           <p className="pdv__turno--alerta" role="status">
             ⚠ Sem conexão com o servidor: {contingencia && !contingencia.motivoBloqueio ? 'vendas avulsas seguem em contingência; pagamento, caixa e fiscal só são confirmados com a rede.' : 'venda, pagamento, caixa e fiscal só são confirmados com a rede.'}
+            {promocoes?.atualizadoEmLocal && ` Promoções do aparelho, salvas em ${new Date(promocoes.atualizadoEmLocal).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}: a API confere ao enviar a venda.`}
             {catalogoLocalEm && ` Produtos lidos do catálogo salvo em ${new Date(catalogoLocalEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (preços podem estar desatualizados).`}
           </p>
         )}
@@ -902,7 +933,19 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   )}
                 </td>
                 <td className="num">{formatarMoeda(item.precoCentavos)}</td>
-                <td className="num">{formatarMoeda(totalItem(item))}</td>
+                <td className="num">
+                  {precificado.linhas[i] && precificado.linhas[i].descontoPromocionalCentavos > 0 ? (
+                    <>
+                      <s aria-label={`Sem promoção: ${formatarMoeda(precificado.linhas[i].brutoCentavos)}`}>{formatarMoeda(precificado.linhas[i].brutoCentavos)}</s>{' '}
+                      {formatarMoeda(precificado.linhas[i].totalCentavos)}
+                      <small className="pdv__promo" data-testid={`promocao-${item.sku}`}>
+                        {precificado.linhas[i].aplicadas.map((a) => a.nome).join(' + ')}: −{formatarMoeda(precificado.linhas[i].descontoPromocionalCentavos)}
+                      </small>
+                    </>
+                  ) : (
+                    formatarMoeda(totalItem(item))
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -914,6 +957,9 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           <span>Total</span>
           <strong data-testid="total">{formatarMoeda(total)}</strong>
         </div>
+        {precificado.descontoPromocionalCentavos > 0 && (
+          <p data-testid="desconto-promocional">Promoções aplicadas: −{formatarMoeda(precificado.descontoPromocionalCentavos)} (já descontado do total)</p>
+        )}
         <p>
           {pagamentoPronto
             ? `Pagamento: ${pagamentoNome}. Este canal ainda não conclui a venda: use o PDV com o caixa aberto.`

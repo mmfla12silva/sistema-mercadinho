@@ -262,6 +262,205 @@ export function clienteCatalogo(
   };
 }
 
+// ---------- Promoções (CAT-03) ----------
+
+export type TipoPromocao = 'PERCENTUAL' | 'PRECO_FIXO';
+export type SituacaoPromocao = 'AGENDADA' | 'VIGENTE' | 'ENCERRADA' | 'CANCELADA';
+
+/**
+ * Promoção da loja. PERCENTUAL: `valor` é o % sobre o valor da linha. PRECO_FIXO: `valor` é o preço unitário
+ * promocional. Vale em `inicio <= instante < fim` (fim exclusivo) e, se encerrada antes, só para instantes anteriores
+ * a `encerradaEm`. Prioridade 1 vence; regra acumulável só soma com outras acumuláveis.
+ */
+export interface Promocao {
+  id: string;
+  nome: string;
+  tipo: TipoPromocao;
+  valor: number;
+  quantidadeMinima: number;
+  prioridade: number;
+  acumulavel: boolean;
+  inicio: string;
+  fim: string;
+  encerradaEm?: string | null;
+  motivoEncerramento?: string | null;
+  situacao: SituacaoPromocao;
+  produtoIds: string[];
+  criadaPor: string;
+  criadaEm: string;
+}
+
+export interface NovaPromocao {
+  nome: string;
+  tipo: TipoPromocao;
+  valor: number;
+  /** Padrão 1. */
+  quantidadeMinima?: number;
+  /** De 1 (maior) a 999. Padrão 100. */
+  prioridade?: number;
+  /** Padrão falso. */
+  acumulavel?: boolean;
+  /** Não pode ser anterior a agora: promoção não vale retroativamente. */
+  inicio: string;
+  fim: string;
+  produtoIds: string[];
+}
+
+/** Regra aplicada a uma linha de venda, como ficou gravada na hora da venda (preço aplicado e origem). */
+export interface AplicacaoPromocaoRegistrada {
+  promocaoId: string;
+  ordem: number;
+  nome: string;
+  tipo: TipoPromocao;
+  valorRegra: number;
+  quantidadeMinima: number;
+  prioridade: number;
+  acumulavel: boolean;
+  desconto: number;
+}
+
+export interface FiltroPromocoes {
+  situacao?: SituacaoPromocao;
+  produtoId?: string;
+  limite?: number;
+  deslocamento?: number;
+}
+
+/**
+ * Cliente HTTP das promoções. Cadastrar, editar e encerrar exige CATALOGO_GERENCIAR; consultar e `paraPdv` aceitam
+ * as permissões de leitura do catálogo e do PDV. Erros: PROMOCAO_INICIO_NO_PASSADO, PROMOCAO_FIM_NO_PASSADO,
+ * PROMOCAO_JA_INICIADA, PROMOCAO_JA_ENCERRADA, PROMOCAO_NAO_ENCONTRADA, PRODUTO_NAO_ENCONTRADO.
+ */
+export function clientePromocoes(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/promocoes`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+
+  return {
+    listar(filtro: FiltroPromocoes = {}): Promise<Promocao[]> {
+      const p = new URLSearchParams();
+      if (filtro.situacao) p.set('situacao', filtro.situacao);
+      if (filtro.produtoId) p.set('produtoId', filtro.produtoId);
+      if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
+      if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
+      const qs = p.toString();
+      return chamar<Promocao[]>(qs ? `?${qs}` : '');
+    },
+    /** Vigentes e agendadas ainda não encerradas: o PDV guarda a lista e avalia pelo relógio quando está sem rede. */
+    paraPdv: () => chamar<Promocao[]>('/pdv'),
+    obter: (promocaoId: string) => chamar<Promocao>(`/${id(promocaoId)}`),
+    criar: (dados: NovaPromocao) => chamar<Promocao>('', 'POST', dados),
+    /** Só antes do início; depois, encerre e cadastre outra. */
+    atualizar: (promocaoId: string, dados: NovaPromocao) => chamar<Promocao>(`/${id(promocaoId)}`, 'PUT', dados),
+    /** Encerra a vigente agora ou cancela a agendada. Vendas e devoluções já feitas não mudam. */
+    encerrar: (promocaoId: string, motivo: string) =>
+      chamar<Promocao>(`/${id(promocaoId)}/encerramento`, 'POST', { motivo }),
+  };
+}
+
+/** Regra mínima que o cálculo precisa (subconjunto de `Promocao`). */
+export type RegraPromocao = Pick<
+  Promocao,
+  'id' | 'nome' | 'tipo' | 'valor' | 'quantidadeMinima' | 'prioridade' | 'acumulavel' | 'inicio' | 'fim' | 'criadaEm'
+> & { encerradaEm?: string | null };
+
+export interface PromocaoAplicadaCalculo {
+  promocaoId: string;
+  nome: string;
+  ordem: number;
+  descontoCentavos: number;
+}
+
+export interface ResultadoPromocoes {
+  brutoCentavos: number;
+  descontoCentavos: number;
+  totalCentavos: number;
+  aplicadas: PromocaoAplicadaCalculo[];
+}
+
+export function promocaoVigente(r: Pick<RegraPromocao, 'inicio' | 'fim' | 'encerradaEm'>, instante: Date | number): boolean {
+  const t = typeof instante === 'number' ? instante : instante.getTime();
+  return (
+    t >= Date.parse(r.inicio) && t < Date.parse(r.fim) && (r.encerradaEm == null || t < Date.parse(r.encerradaEm))
+  );
+}
+
+/** Meio para cima, só para valores não negativos (a mesma regra do arredondamento da API). */
+function dividirArredondando(numerador: number, divisor: number): number {
+  return Math.floor((numerador + divisor / 2) / divisor);
+}
+
+/** Valor da linha sem promoção: quantidade (em milésimos) x preço (em centavos), em centavos. */
+export function brutoDaLinhaCentavos(precoCentavos: number, quantidadeMilesimos: number): number {
+  return dividirArredondando(precoCentavos * quantidadeMilesimos, 1000);
+}
+
+function descontoDaRegra(r: RegraPromocao, valorLinhaCentavos: number, quantidadeMilesimos: number): number {
+  let d: number;
+  if (r.tipo === 'PERCENTUAL') {
+    d = dividirArredondando(valorLinhaCentavos * Math.round(r.valor * 100), 10000);
+  } else {
+    d = valorLinhaCentavos - dividirArredondando(Math.round(r.valor * 100) * quantidadeMilesimos, 1000);
+  }
+  return d <= 0 ? 0 : Math.min(d, valorLinhaCentavos);
+}
+
+/**
+ * Mesma regra de preço da API (a API é quem decide e reconfere na venda): vigência, quantidade mínima, prioridade
+ * (menor número vence; empate vai ao maior desconto, depois à regra mais antiga e ao id), acúmulo em sequência sobre o
+ * valor já reduzido e arredondamento de 2 casas, meio para cima. Em centavos e milésimos, sem ponto flutuante.
+ */
+export function avaliarPromocoes(
+  precoCentavos: number,
+  quantidadeMilesimos: number,
+  regras: readonly RegraPromocao[],
+  instante: Date | number,
+): ResultadoPromocoes {
+  const bruto = brutoDaLinhaCentavos(precoCentavos, quantidadeMilesimos);
+  const candidatas = regras
+    .filter(
+      (r) =>
+        promocaoVigente(r, instante) &&
+        quantidadeMilesimos >= Math.round(r.quantidadeMinima * 1000) &&
+        descontoDaRegra(r, bruto, quantidadeMilesimos) > 0,
+    )
+    .map((r) => ({ r, sobreBruto: descontoDaRegra(r, bruto, quantidadeMilesimos) }))
+    .sort(
+      (a, b) =>
+        a.r.prioridade - b.r.prioridade ||
+        b.sobreBruto - a.sobreBruto ||
+        Date.parse(a.r.criadaEm) - Date.parse(b.r.criadaEm) ||
+        (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0),
+    );
+  let corrente = bruto;
+  let todasAcumulaveis = true;
+  const aplicadas: PromocaoAplicadaCalculo[] = [];
+  for (const { r } of candidatas) {
+    if (aplicadas.length > 0 && !(todasAcumulaveis && r.acumulavel)) continue;
+    const d = descontoDaRegra(r, corrente, quantidadeMilesimos);
+    if (d <= 0) continue;
+    corrente -= d;
+    todasAcumulaveis = todasAcumulaveis && r.acumulavel;
+    aplicadas.push({ promocaoId: r.id, nome: r.nome, ordem: aplicadas.length + 1, descontoCentavos: d });
+  }
+  return { brutoCentavos: bruto, descontoCentavos: bruto - corrente, totalCentavos: corrente, aplicadas };
+}
+
 // ---------- Balança: perfis de etiqueta e leitura (CAT-02) ----------
 
 export interface PerfilBalanca {
@@ -1880,6 +2079,11 @@ export interface NovoItemVenda {
   desconto?: number;
   /** Preço que o PDV exibiu; se o catálogo mudou, a API recusa com `PRECO_ALTERADO`. */
   precoEsperado?: number;
+  /**
+   * Desconto de promoção (R$) que o PDV aplicou ao item. Se a API calcular outro valor (promoção encerrada, nova ou
+   * lista desatualizada), recusa com `PROMOCAO_ALTERADA` em vez de cobrar diferente do que o cliente viu.
+   */
+  descontoPromocionalEsperado?: number;
 }
 
 export interface NovoPagamentoVenda {
@@ -1928,8 +2132,13 @@ export interface ItemVendaRegistrado {
   unidade: Unidade;
   quantidade: number;
   precoUnitario: number;
+  /** Desconto total da linha: promocional mais manual. O preço de tabela segue em `precoUnitario`. */
   desconto: number;
   total: number;
+  /** Parte do desconto vinda de promoções. Ausente em vendas guardadas antes da CAT-03. */
+  descontoPromocional?: number;
+  /** Regras aplicadas, na ordem, como estavam na hora da venda. */
+  promocoes?: AplicacaoPromocaoRegistrada[];
 }
 
 export interface PagamentoVendaRegistrado {
@@ -1948,7 +2157,9 @@ export interface VendaRegistrada {
   status: 'CONCLUIDA';
   subtotal: number;
   descontoTotal: number;
-  /** Quem aprovou o desconto (o operador ou o gerente presente); nulo sem desconto. */
+  /** Parte de `descontoTotal` vinda de promoções (não exige aprovação). */
+  descontoPromocional?: number;
+  /** Quem aprovou o desconto manual (o operador ou o gerente presente); nulo sem desconto manual. */
   descontoAprovadorId: string | null;
   total: number;
   totalPago: number;
@@ -2221,6 +2432,10 @@ export interface ItemDevolvido {
   quantidade: number;
   valor: number;
   destino: DestinoDevolucao;
+  /** Preço de tabela, desconto promocional e regras da linha original: a devolução mantém o preço aplicado e sua origem. */
+  precoUnitario?: number;
+  descontoPromocional?: number;
+  promocoes?: AplicacaoPromocaoRegistrada[];
 }
 
 export interface RestituicaoRegistrada {
@@ -2258,6 +2473,9 @@ export interface ElegibilidadeItem {
   total: number;
   valorDevolvido: number;
   valorElegivel: number;
+  precoUnitario?: number;
+  descontoPromocional?: number;
+  promocoes?: AplicacaoPromocaoRegistrada[];
 }
 
 export interface ElegibilidadeMeio {
