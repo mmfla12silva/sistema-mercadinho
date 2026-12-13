@@ -2,7 +2,7 @@ import { ErroApi } from '@mercadinho/contracts';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, Text, TextInput } from 'react-native';
 import { fazerLogin, type SessaoLocal } from '../dominio/sessao';
-import { API_URL, armazenamentoSeguro } from '../plataforma';
+import { API_URL, armazenamentoLocal, armazenamentoSeguro } from '../plataforma';
 import { estilos } from '../tema';
 
 function mensagem(e: unknown): string {
@@ -24,7 +24,7 @@ export function Login({ aviso, aoEntrar }: { aviso?: string; aoEntrar: (s: Sessa
     setErro(null);
     setCarregando(true);
     try {
-      aoEntrar(await fazerLogin({ email: email.trim(), senha, ...(lojaId.trim() ? { lojaId: lojaId.trim() } : {}) }, API_URL, armazenamentoSeguro));
+      aoEntrar(await fazerLogin({ email: email.trim(), senha, ...(lojaId.trim() ? { lojaId: lojaId.trim() } : {}) }, API_URL, armazenamentoSeguro, fetch, armazenamentoLocal));
     } catch (e) {
       setErro(mensagem(e));
     } finally {

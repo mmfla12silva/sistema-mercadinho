@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Contagem } from './estoque/Contagem';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
+import { limparDadosLocais, limparEscoposAlheios } from './offline/privacidade';
 import { catalogoComReserva } from './offline/catalogo';
 import { useConexao } from './offline/conexao';
 import { PainelContingencia } from './offline/PainelContingencia';
@@ -478,6 +479,8 @@ export function App() {
     setAviso(null);
     setSemRevalidar(false);
     setLogin(novo);
+    // Aparelho compartilhado: o que ficou de outro usuário ou loja sai daqui (as pendências dele continuam só dele).
+    void limparEscoposAlheios(armazenamento, { lojaId: novo.sessao.loja.id, usuarioId: novo.sessao.usuario.id }).catch(() => undefined);
     void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
   }, []);
 
@@ -501,6 +504,18 @@ export function App() {
       setLogin(null);
       setAviso(AVISO[motivo]);
       await window.mercadinho?.sessao.limpar().catch(() => undefined);
+      // O aparelho esquece o que é do usuário que saiu; só ficam as pendências de envio, isoladas por loja e usuário.
+      if (anterior) {
+        const limpeza = await limparDadosLocais(armazenamento, {
+          lojaId: anterior.sessao.loja.id,
+          usuarioId: anterior.sessao.usuario.id,
+        }).catch(() => null);
+        if (limpeza && limpeza.pendencias > 0) {
+          setAviso(
+            `${AVISO[motivo]} Ficaram ${limpeza.pendencias} pendência(s) de envio guardada(s) neste aparelho, só para este operador; ela(s) segue(m) quando ele entrar de novo.`,
+          );
+        }
+      }
       // Revoga no servidor; sem rede, a sessão só deixa de valer ao expirar.
       if (anterior) await sair(anterior.token, API_URL).catch(() => undefined);
     },

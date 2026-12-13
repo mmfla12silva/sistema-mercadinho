@@ -27,6 +27,7 @@ public class PerfisPadrao {
         gerente.remove(Permissao.PERFIL_GERENCIAR);
         gerente.remove(Permissao.ALCADA_SUPERIOR);
         gerente.remove(Permissao.FECHAMENTO_REABRIR);
+        gerente.remove(Permissao.PRIVACIDADE_GERENCIAR);
         DEFINICAO.put(GERENTE, gerente);
         DEFINICAO.put(OPERADOR_CAIXA, EnumSet.of(Permissao.PDV_OPERAR, Permissao.CAIXA_OPERAR,
                 Permissao.RECEBIVEL_RECEBER, Permissao.CLIENTE_CADASTRAR));

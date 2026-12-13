@@ -46,3 +46,29 @@ describe('sessão do app', () => {
     expect(seguro.dados.size).toBe(0);
   });
 });
+
+describe('privacidade do aparelho', () => {
+  const outra: SessaoResposta = { ...sessao, usuario: { id: 'u2', nome: 'Beto', email: 'beto@x.test' } };
+
+  it('logout apaga o catálogo do usuário e mantém só a fila com pendências', async () => {
+    const seguro = armazenamentoMemoria();
+    const local = armazenamentoMemoria({
+      'mercadinho:v1:l1:u1:catalogo': '{"produtos":[]}',
+      'mercadinho:v1:l1:u1:fila': JSON.stringify({ operacoes: [{ estado: 'PENDENTE' }] }),
+    });
+    const l = await fazerLogin({ email: 'a', senha: 'b' }, '', seguro, vi.fn().mockResolvedValue(json(200, { token: 't', expiraEm: futuro, sessao })));
+    await encerrarSessao(l, '', seguro, vi.fn().mockRejectedValue(new TypeError('offline')), local);
+    expect([...local.dados.keys()]).toEqual(['mercadinho:v1:l1:u1:fila']);
+  });
+
+  it('o login de outro usuário apaga o que ficou do anterior, sem tocar nas pendências dele nem em quem entrou', async () => {
+    const seguro = armazenamentoMemoria();
+    const local = armazenamentoMemoria({
+      'mercadinho:v1:l1:u1:catalogo': '{"produtos":[]}',
+      'mercadinho:v1:l1:u1:fila': JSON.stringify({ operacoes: [{ estado: 'REJEITADA' }] }),
+      'mercadinho:v1:l1:u2:catalogo': '{"produtos":[]}',
+    });
+    await fazerLogin({ email: 'b', senha: 'b' }, '', seguro, vi.fn().mockResolvedValue(json(200, { token: 't2', expiraEm: futuro, sessao: outra })), local);
+    expect([...local.dados.keys()].sort()).toEqual(['mercadinho:v1:l1:u1:fila', 'mercadinho:v1:l1:u2:catalogo']);
+  });
+});
