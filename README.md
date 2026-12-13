@@ -290,6 +290,10 @@ Importa a planilha de produtos e o inventário inicial em `/api/v1/lojas/{lojaId
 
 [docs/homologacao-piloto.md](docs/homologacao-piloto.md) traz a matriz de fluxos críticos, o roteiro nos equipamentos, o registro de aceite por área, as pendências impeditivas e os passos de entrada e retorno de operação. Com a API no ar, `.\ops\smoke-piloto.ps1` percorre pela API permissões, isolamento por loja, recebimento, venda, caixa, reenvio idempotente, revogação e auditoria com dados sintéticos (só em ambiente local ou de homologação). Aceite, equipamentos reais e decisões da loja ficam **pendentes** até os responsáveis registrarem.
 
+### Aceite de cenários críticos e entrada em produção (QA-02)
+
+[docs/aceite-producao.md](docs/aceite-producao.md) consolida o aceite sobre o QA-01: o estado das dependências, o cenário automatizado do pedido de compra ao fechamento (`PilotoPontaAPontaIntegracaoTest`, com recebimento parcial, contas a pagar, vendas e reenvios simultâneos, devolução, fechamento e acesso), os cenários que a loja executa, o aceite financeiro, o roteiro do fiado e a autorização de entrada. Fiado, cartão parcelado, migração de saldos e privacidade (#33, #34, #35, #38, #39 e correlatos) **ainda não foram entregues** e bloqueiam a entrada; nenhum aceite está registrado.
+
 ### API fora do Docker (desenvolvimento)
 
 Suba só o banco (`docker compose up -d db`) e rode:
