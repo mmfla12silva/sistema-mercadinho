@@ -165,7 +165,7 @@ describe('App: sessão nos canais Web/PWA', () => {
   it('login válido abre a área protegida com loja e perfil da API', async () => {
     await entrarNoApp({ 'GET /api/v1/lojas/l1/caixa/turnos?status=ABERTO&operadorId=u1': () => json([]) });
     expect(await screen.findByText('Ana Operadora')).toBeTruthy();
-    expect(screen.getByText(/Loja Piloto/)).toBeTruthy();
+    expect(screen.getAllByText(/Loja Piloto/).length).toBeGreaterThan(0);
     expect(screen.getByRole('navigation', { name: 'Áreas' })).toBeTruthy();
   });
 

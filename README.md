@@ -89,6 +89,10 @@ O estoque de cada produto continua numa **única unidade (a de venda)**; a embal
 - **Fora desta entrega:** vender por caixa ou pacote no PDV, embalagem em pedido de compra (COM-01 recebe na unidade do pedido), impressão de etiqueta, telas de cadastro de perfil e embalagem e etiqueta com preço unitário embutido. `packages/contracts` traz `clienteBalanca` e as chamadas de embalagem em `clienteCatalogo`; o PDV Web passa a interpretar leituras de 13 dígitos quando online.
 - **Pendências da homologação:** o layout real de cada modelo de balança (prefixo, tamanhos, casas, unidade e dígito) e o conteúdo da etiqueta (peso ou total) precisam ser confirmados com uma etiqueta impressa pelo equipamento da loja antes do piloto; os testes usam um layout sintético.
 
+### Identidade visual, layout e tema por loja (UX-02)
+
+Especificação, regras de contraste e pendência de validação com a loja em [docs/identidade-visual.md](docs/identidade-visual.md). `GET/PUT /api/v1/lojas/{lojaId}/tema` guarda a cor primária da loja (padrão verde petróleo `#0F766E`, contraste mínimo 4,5:1 validado na API; gravar exige `LOJA_CONFIGURAR`, versão velha dá `409`). Web, PWA e Desktop trazem a tela Configurações → Aparência (prévia, cancelar, restaurar padrão e confirmar); os quatro canais carregam o tema salvo e guardam a última versão válida para uso sem rede. `packages/contracts` traz `clienteTema` e as regras de cor.
+
 ### Promoções e preço aplicado (CAT-03)
 
 Promoções ficam em `/api/v1/lojas/{lojaId}/promocoes`, sempre filtradas pela loja da sessão e auditadas (`PROMOCAO_CRIADA`, `PROMOCAO_ALTERADA`, `PROMOCAO_ENCERRADA`). Cadastrar, editar e encerrar exige `CATALOGO_GERENCIAR` (a mesma permissão de preços; não há permissão nova nem migração de perfis); consultar e baixar a lista do PDV aceita também `PDV_OPERAR` e `RELATORIO_CONSULTAR`.

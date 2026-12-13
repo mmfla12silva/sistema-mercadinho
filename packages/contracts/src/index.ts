@@ -3553,3 +3553,29 @@ export function clienteFechamento(
       chamar<{ ajuste: AjusteFechamento; repetido: boolean }>(`/fechamentos/${id(fechamentoId)}/ajustes`, 'POST', ajuste),
   };
 }
+
+// ---------- Tema da loja (UX-02) ----------
+
+export * from './tema';
+import type { Tema as TemaDaLoja } from './tema';
+
+/** Cliente HTTP do tema. Qualquer usuário da loja consulta; gravar exige LOJA_CONFIGURAR (a API decide). */
+export function clienteTema(lojaId: string, token: string, baseUrl = '', fetchImpl: typeof fetch = fetch) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/tema`;
+  const cabecalho = { Authorization: `Bearer ${token}` };
+  return {
+    async obter(): Promise<TemaDaLoja> {
+      return lerJson<TemaDaLoja>(await fetchImpl(raiz, { headers: cabecalho }));
+    },
+    /** `versao` é a que o cliente leu; versão velha dá ErroApi 409 VERSAO_DESATUALIZADA. Restaurar o padrão grava a cor padrão. */
+    async salvar(versao: number, corPrimaria: string): Promise<TemaDaLoja> {
+      return lerJson<TemaDaLoja>(
+        await fetchImpl(raiz, {
+          method: 'PUT',
+          headers: { ...cabecalho, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ versao, corPrimaria }),
+        }),
+      );
+    },
+  };
+}

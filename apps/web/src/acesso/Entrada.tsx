@@ -1,5 +1,6 @@
 import { classificarFalhaDeAcesso, ehFalhaDeRedeDeAcesso, entrar, type FalhaDeAcesso, type LoginResposta, type LojaOpcao } from '@mercadinho/contracts';
 import { useState, type FormEvent } from 'react';
+import { Marca } from '../layout/Marca';
 
 interface Props {
   apiUrl: string;
@@ -53,6 +54,7 @@ export function Entrada({ apiUrl, aviso, online, aoEntrar }: Props) {
 
   return (
     <form onSubmit={enviar} className="entrada" aria-busy={enviando}>
+      <Marca variante="completa" />
       <h2>Entrar</h2>
       {aviso && (
         <p role="status" className="estado estado--alerta">
@@ -91,7 +93,7 @@ export function Entrada({ apiUrl, aviso, online, aoEntrar }: Props) {
           <input name="lojaId" autoComplete="off" autoCapitalize="none" spellCheck={false} required value={lojaId} onChange={(e) => setLojaId(e.target.value)} />
         </label>
       )}
-      <button type="submit" disabled={enviando}>
+      <button type="submit" className="botao-primario" disabled={enviando}>
         {enviando ? 'Entrando…' : falha?.podeTentarDeNovo ? 'Tentar novamente' : 'Entrar'}
       </button>
       {falha && (
