@@ -18,7 +18,8 @@ public enum Permissao {
     LOJA_CONFIGURAR("Configurar loja, terminais, meios de pagamento e alçadas"),
     ALCADA_SUPERIOR("Aprovar estornos e ajustes acima da alçada configurada da loja"),
     COMPRA_GERENCIAR("Gerenciar fornecedores e pedidos de compra"),
-    COMPRA_APROVAR("Aprovar pedidos de compra");
+    COMPRA_APROVAR("Aprovar pedidos de compra"),
+    CONCILIACAO_GERENCIAR("Importar extratos de cartão e Pix, reprocessar e resolver divergências de conciliação");
 
     private final String descricao;
 

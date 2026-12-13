@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -546,5 +546,39 @@ describe('clienteCompras', () => {
     ).rejects.toMatchObject({ codigo: 'JUSTIFICATIVA_OBRIGATORIA' });
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/compras/pedidos/p%201/recebimentos');
     expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('e-1');
+  });
+});
+
+describe('clienteConciliacao', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('importa, consulta, reprocessa e resolve pelas rotas da loja, com o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteConciliacao('loja 1', 'tok', 'http://api', f({ repetido: true }));
+    expect((await c.importar('Adq X', 'tipo;meio', 'extrato.csv')).repetido).toBe(true);
+    await c.transacoes({ status: 'PENDENTE', meio: 'PIX', de: '2026-12-01' });
+    await c.resumo('2026-12-01', '2026-12-31');
+    await c.reprocessar();
+    await c.resolver('t 1', 'ACEITAR_DIVERGENCIA', 'Gorjeta');
+    expect(chamadas.map((x) => x.url)).toEqual([
+      'http://api/api/v1/lojas/loja%201/conciliacao/arquivos',
+      'http://api/api/v1/lojas/loja%201/conciliacao/transacoes?de=2026-12-01&status=PENDENTE&meio=PIX',
+      'http://api/api/v1/lojas/loja%201/conciliacao/resumo?de=2026-12-01&ate=2026-12-31',
+      'http://api/api/v1/lojas/loja%201/conciliacao/reprocessamento',
+      'http://api/api/v1/lojas/loja%201/conciliacao/transacoes/t%201/resolucao',
+    ]);
+    expect(chamadas[0]?.init?.body).toBe(JSON.stringify({ adquirente: 'Adq X', csv: 'tipo;meio', nomeArquivo: 'extrato.csv' }));
+    expect(chamadas[4]?.init?.body).toBe(JSON.stringify({ acao: 'ACEITAR_DIVERGENCIA', motivo: 'Gorjeta' }));
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('expõe o código de erro da API', async () => {
+    const c = clienteConciliacao('l', 'tok', '', f({ codigo: 'ARQUIVO_INVALIDO', mensagem: 'linha 2' }, 400));
+    await expect(c.importar('Adq X', 'x')).rejects.toMatchObject({ codigo: 'ARQUIVO_INVALIDO' });
   });
 });

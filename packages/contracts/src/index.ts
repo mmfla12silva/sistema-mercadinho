@@ -44,7 +44,8 @@ export type Permissao =
   | 'LOJA_CONFIGURAR'
   | 'ALCADA_SUPERIOR'
   | 'COMPRA_GERENCIAR'
-  | 'COMPRA_APROVAR';
+  | 'COMPRA_APROVAR'
+  | 'CONCILIACAO_GERENCIAR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
@@ -1668,4 +1669,126 @@ export interface StatusPerifericos {
   balanca: SituacaoPeriferico;
   /** Largura do cupom em colunas (impressoras de 58 mm usam 32; de 80 mm, 42 ou 48). */
   colunas: number;
+}
+
+// ---------- Conciliação de cartão e Pix (FIN-02) ----------
+
+export type MeioConciliacao = 'CARTAO_DEBITO' | 'CARTAO_CREDITO' | 'PIX';
+export type StatusConciliacao = 'CONCILIADA' | 'PENDENTE' | 'RESOLVIDA';
+export type DivergenciaConciliacao = 'SEM_REGISTRO' | 'VALOR_DIFERENTE';
+export type AcaoResolucao = 'ACEITAR_DIVERGENCIA' | 'ESTORNADA_EXTERNAMENTE';
+
+export interface ArquivoConciliacao {
+  id: string;
+  adquirente: string;
+  nomeArquivo: string | null;
+  linhas: number;
+  conciliadas: number;
+  pendentes: number;
+  /** Transações do arquivo que já existiam (arquivos que se sobrepõem): nada foi duplicado. */
+  ignoradas: number;
+  /** Referências já importadas com valor bruto diferente; a existente foi mantida. */
+  referenciasConflitantes: string[];
+  /** `true` quando o mesmo conteúdo já tinha sido importado: nada novo foi gravado. */
+  repetido: boolean;
+}
+
+export interface TransacaoConciliacao {
+  id: string;
+  arquivoId: string;
+  linha: number;
+  tipo: 'VENDA' | 'ESTORNO';
+  meio: MeioConciliacao;
+  referenciaExterna: string;
+  dataTransacao: string;
+  dataCredito: string | null;
+  valorBruto: number;
+  taxa: number;
+  valorLiquido: number;
+  status: StatusConciliacao;
+  divergencia: DivergenciaConciliacao | null;
+  /** Valor do pagamento ou da restituição encontrado no PDV, quando há. */
+  valorSistema: number | null;
+  vendaId: string | null;
+  resolucaoAcao: AcaoResolucao | null;
+  resolucaoMotivo: string | null;
+}
+
+export interface ResumoConciliacao {
+  de: string | null;
+  ate: string | null;
+  bruto: number;
+  taxas: number;
+  estornos: number;
+  /** Vendas líquidas menos estornos líquidos, por data da transação. */
+  recebimentoLiquido: number;
+  conciliadas: number;
+  pendentes: number;
+  resolvidas: number;
+  porMeio: { meio: MeioConciliacao; bruto: number; taxas: number; liquido: number }[];
+  /** Pagamentos de cartão ou Pix do PDV sem transação no extrato importado. */
+  pagamentosSemRetorno: {
+    vendaId: string;
+    numeroVenda: number;
+    meio: MeioConciliacao;
+    referenciaExterna: string;
+    valor: number;
+  }[];
+}
+
+/**
+ * Cliente HTTP da conciliação. Importar, reprocessar e resolver exigem CONCILIACAO_GERENCIAR; consultar aceita
+ * também RELATORIO_CONSULTAR. A conciliação só lê o PDV: nunca cobra, baixa estoque nem cria venda.
+ */
+export function clienteConciliacao(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/conciliacao`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const periodo = (de?: string, ate?: string) => {
+    const p = new URLSearchParams();
+    if (de) p.set('de', de);
+    if (ate) p.set('ate', ate);
+    return p;
+  };
+
+  return {
+    /**
+     * Importa o extrato (CSV `tipo;meio;referencia;data;data_credito;bruto;taxa;liquido`). Importar o mesmo conteúdo
+     * de novo devolve o arquivo original com `repetido: true`. Erros: ARQUIVO_INVALIDO, CABECALHO_INVALIDO.
+     */
+    importar: (adquirente: string, csv: string, nomeArquivo?: string) =>
+      chamar<ArquivoConciliacao>('/arquivos', 'POST', { adquirente, csv, ...(nomeArquivo ? { nomeArquivo } : {}) }),
+    arquivo: (arquivoId: string) => chamar<ArquivoConciliacao>(`/arquivos/${encodeURIComponent(arquivoId)}`),
+    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string } = {}) {
+      const p = periodo(filtro.de, filtro.ate);
+      if (filtro.status) p.set('status', filtro.status);
+      if (filtro.meio) p.set('meio', filtro.meio);
+      return chamar<TransacaoConciliacao[]>(`/transacoes${p.size > 0 ? `?${p.toString()}` : ''}`);
+    },
+    transacao: (transacaoId: string) => chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}`),
+    resumo(de?: string, ate?: string) {
+      const p = periodo(de, ate);
+      return chamar<ResumoConciliacao>(`/resumo${p.size > 0 ? `?${p.toString()}` : ''}`);
+    },
+    /** Reavalia as pendências contra o PDV atual (idempotente). */
+    reprocessar: () =>
+      chamar<{ avaliadas: number; conciliadas: number; pendentes: number }>('/reprocessamento', 'POST'),
+    /** Encerra uma pendência com motivo. Erros: TRANSACAO_NAO_PENDENTE, ACAO_INCOMPATIVEL. */
+    resolver: (transacaoId: string, acao: AcaoResolucao, motivo: string) =>
+      chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}/resolucao`, 'POST', { acao, motivo }),
+  };
 }
