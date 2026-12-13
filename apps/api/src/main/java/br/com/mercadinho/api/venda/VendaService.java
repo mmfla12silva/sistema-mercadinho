@@ -8,6 +8,7 @@ import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
+import br.com.mercadinho.api.estoque.LoteService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -108,16 +109,18 @@ public class VendaService {
     private final CaixaService caixa;
     private final LoginService login;
     private final ConfiguracaoService configuracao;
+    private final LoteService lotes;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
-                        ConfiguracaoService configuracao,
+                        ConfiguracaoService configuracao, LoteService lotes,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
         this.login = login;
         this.configuracao = configuracao;
+        this.lotes = lotes;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -323,7 +326,22 @@ public class VendaService {
      */
     private void baixarEstoque(SessaoUsuario ator, UUID lojaId, Map<UUID, ProdutoLinha> produtos, List<ItemRegistrado> linhas) {
         Map<UUID, BigDecimal> totais = new TreeMap<>();
-        linhas.forEach(i -> totais.merge(i.produtoId(), i.quantidade(), BigDecimal::add));
+        Map<UUID, List<ItemRegistrado>> porProduto = new TreeMap<>();
+        linhas.forEach(i -> {
+            totais.merge(i.produtoId(), i.quantidade(), BigDecimal::add);
+            porProduto.computeIfAbsent(i.produtoId(), k -> new ArrayList<>()).add(i);
+        });
+        // Lotes: a saída sai pelo primeiro vencimento e, se a política da loja bloquear, não leva lote vencido
+        // (409 ITEM_VENCIDO). Trava o saldo do produto antes de qualquer alteração, na mesma ordem fixa.
+        boolean bloquearVencidos = lotes.politica(lojaId).bloquearVencido();
+        Map<UUID, List<LoteService.Alocacao>> alocacoes = new java.util.HashMap<>();
+        porProduto.forEach((produtoId, itens) -> {
+            List<List<LoteService.Alocacao>> porLinha = lotes.alocarSaida(lojaId, produtoId,
+                    itens.stream().map(ItemRegistrado::quantidade).toList(), bloquearVencidos);
+            for (int k = 0; k < itens.size(); k++) {
+                alocacoes.put(itens.get(k).id(), porLinha.get(k));
+            }
+        });
         totais.forEach((produtoId, qtd) -> {
             int baixou = permitirSaldoNegativo
                     ? jdbc.sql("""
@@ -344,12 +362,14 @@ public class VendaService {
             }
         });
         for (ItemRegistrado i : linhas) {
+            UUID movimentoId = UUID.randomUUID();
             jdbc.sql("""
                     insert into estoque_movimento (id, loja_id, produto_id, tipo, quantidade, origem_tipo, origem_id, operador_id)
                     values (:id, :l, :p, 'VENDA', :q, 'VENDA_ITEM', :o, :op)
                     """)
-                    .param("id", UUID.randomUUID()).param("l", lojaId).param("p", i.produtoId())
+                    .param("id", movimentoId).param("l", lojaId).param("p", i.produtoId())
                     .param("q", i.quantidade().negate()).param("o", i.id()).param("op", ator.usuarioId()).update();
+            lotes.gravarRazao(lojaId, movimentoId, alocacoes.get(i.id()), -1);
         }
     }
 

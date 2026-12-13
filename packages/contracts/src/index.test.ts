@@ -187,6 +187,41 @@ describe('clienteEstoque', () => {
     expect(chamadas[3]?.init?.body).toBeUndefined();
   });
 
+  it('usa as rotas de lotes, perdas, política, alertas e simulação com token e parâmetros codificados', async () => {
+    chamadas.length = 0;
+    const c = clienteEstoque('l', 'tok', '', f({}));
+    await c.lotes({ produtoId: 'p 1', incluirZerados: true, limite: 10 });
+    await c.saidaSugerida('p 1', 2.5);
+    await c.registrarPerda({ chaveOperacao: 'k1', produtoId: 'p1', quantidade: 1, motivo: 'AVARIA' });
+    await c.definirPoliticaProduto('p1', { estoqueMinimo: 5, controlaValidade: true });
+    await c.definirPoliticaValidade({ bloquearVencido: false, diasAlerta: 10 });
+    await c.alertas(15);
+    await c.simulacao({ horizonteDias: 14, janelaConsumoDias: 60 });
+    await c.simulacao();
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/estoque/lotes?produtoId=p+1&incluirZerados=true&limite=10',
+      '/api/v1/lojas/l/estoque/produtos/p%201/saida-sugerida?quantidade=2.5',
+      '/api/v1/lojas/l/estoque/perdas',
+      '/api/v1/lojas/l/estoque/produtos/p1/politica',
+      '/api/v1/lojas/l/estoque/politica-validade',
+      '/api/v1/lojas/l/estoque/alertas?dias=15',
+      '/api/v1/lojas/l/estoque/simulacao?horizonteDias=14&janelaConsumoDias=60',
+      '/api/v1/lojas/l/estoque/simulacao',
+    ]);
+    expect(chamadas.map((x) => x.init?.method)).toEqual(['GET', 'GET', 'POST', 'PUT', 'PUT', 'GET', 'GET', 'GET']);
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[2]?.init?.body)).chaveOperacao).toBe('k1');
+    expect(JSON.parse(String(chamadas[4]?.init?.body))).toEqual({ bloquearVencido: false, diasAlerta: 10 });
+  });
+
+  it('propaga a perda acima do saldo com o código da API', async () => {
+    const c = clienteEstoque('l', 'tok', '', f({ codigo: 'SALDO_INSUFICIENTE', mensagem: 'x' }, 409));
+    await expect(c.registrarPerda({ chaveOperacao: 'k', produtoId: 'p', quantidade: 9, motivo: 'AVARIA' })).rejects.toMatchObject({
+      status: 409,
+      codigo: 'SALDO_INSUFICIENTE',
+    });
+  });
+
   it('traduz erro da API em ErroApi com código', async () => {
     const c = clienteEstoque('l', 'tok', '', f({ codigo: 'CHAVE_OPERACAO_REUTILIZADA', mensagem: 'x' }, 409));
     await expect(c.receber({ chaveOperacao: 'a', itens: [] })).rejects.toMatchObject({

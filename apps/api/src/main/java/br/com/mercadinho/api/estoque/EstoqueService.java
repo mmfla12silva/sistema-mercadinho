@@ -98,10 +98,12 @@ public class EstoqueService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
+    private final LoteService lotes;
 
-    public EstoqueService(JdbcClient jdbc, AuditoriaService auditoria) {
+    public EstoqueService(JdbcClient jdbc, AuditoriaService auditoria, LoteService lotes) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
+        this.lotes = lotes;
     }
 
     // ---------- recebimento ----------
@@ -174,7 +176,9 @@ public class EstoqueService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
                     "Produtos em " + p.unidade() + " aceitam apenas quantidade inteira.");
         }
+        lotes.validarEntrada(lojaId, item.produtoId(), item.validade());
         UUID itemId = UUID.randomUUID();
+        UUID movimentoId = UUID.randomUUID();
         jdbc.sql("""
                 insert into recebimento_item (id, loja_id, recebimento_id, produto_id, quantidade, custo_unitario,
                                               lote, validade, pedido_item_id, divergencia, justificativa)
@@ -189,7 +193,7 @@ public class EstoqueService {
                                                operador_id)
                 values (:id, :l, :p, 'ENTRADA_RECEBIMENTO', :q, 'RECEBIMENTO_ITEM', :o, :op)
                 """)
-                .param("id", UUID.randomUUID()).param("l", lojaId).param("p", item.produtoId())
+                .param("id", movimentoId).param("l", lojaId).param("p", item.produtoId())
                 .param("q", item.quantidade()).param("o", itemId).param("op", ator.usuarioId()).update();
         ConversaoEmbalagem c = item.conversao();
         if (c != null) {
@@ -201,6 +205,9 @@ public class EstoqueService {
                     .param("t", c.tipo()).param("qe", c.quantidadeEmbalagens()).param("f", c.fator())
                     .param("c", c.custoEmbalagem()).update();
         }
+        // Lote e validade (quando informados) viram um lote rastreável com o saldo e o razão próprios.
+        lotes.registrarEntrada(lojaId, item.produtoId(), itemId, movimentoId, item.lote(), item.validade(),
+                item.quantidade());
     }
 
     /**

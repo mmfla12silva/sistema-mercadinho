@@ -76,10 +76,13 @@ public class AjusteEstoqueService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final ConfiguracaoService configuracao;
+    private final LoteService lotes;
     private final boolean permitirSaldoNegativo;
 
     public AjusteEstoqueService(JdbcClient jdbc, AuditoriaService auditoria, ConfiguracaoService configuracao,
+                                LoteService lotes,
                                 @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
+        this.lotes = lotes;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
         this.jdbc = jdbc;
         this.auditoria = auditoria;
@@ -206,6 +209,12 @@ public class AjusteEstoqueService {
                 .param("id", movimentoId).param("l", lojaId).param("p", a.produtoId())
                 .param("tipo", a.tipo().equals("PERDA") ? "PERDA" : "AJUSTE").param("q", a.variacao())
                 .param("o", a.id()).param("op", ator.usuarioId()).update();
+        if (a.variacao().signum() < 0) {
+            // A baixa (perda ou ajuste negativo) também sai pelo primeiro vencimento. O ajuste é regularização do
+            // que já está no estoque, então não é barrado por lote vencido (a perda de vencidos precisa passar).
+            lotes.gravarRazao(lojaId, movimentoId,
+                    lotes.alocarSaida(lojaId, a.produtoId(), List.of(a.variacao().negate()), false).get(0), -1);
+        }
         jdbc.sql("update estoque_saldo set quantidade = :q, atualizado_em = now() where produto_id = :p")
                 .param("q", depois).param("p", a.produtoId()).update();
         jdbc.sql("""
