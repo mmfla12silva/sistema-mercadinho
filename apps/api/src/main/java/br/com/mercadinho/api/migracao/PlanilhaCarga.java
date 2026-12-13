@@ -119,13 +119,13 @@ final class PlanilhaCarga {
         return colunas;
     }
 
-    private static String chave(String nome) {
+    static String chave(String nome) {
         String s = Normalizer.normalize(nome == null ? "" : nome.replace("﻿", ""), Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase();
         return s.replaceAll("[^a-z0-9]", "");
     }
 
-    private static List<List<String>> tabela(String texto) {
+    static List<List<String>> tabela(String texto) {
         String t = texto.startsWith("﻿") ? texto.substring(1) : texto;
         char sep = separador(t);
         List<List<String>> linhas = new ArrayList<>();

@@ -2824,6 +2824,164 @@ export function clienteMigracao(
   };
 }
 
+// ---------- Saldos financeiros de abertura (MIG-02) ----------
+
+export type TipoSaldoAbertura = 'RECEBER_FIADO' | 'PAGAR' | 'CREDITO_FORNECEDOR';
+/** IMPORTADO virou título; REGISTRADO é só histórico (quitado ou crédito); EXISTENTE já estava importado; SEGREGADO aguarda revisão. */
+export type SituacaoSaldoAbertura = 'IMPORTADO' | 'REGISTRADO' | 'EXISTENTE' | 'SEGREGADO' | 'ERRO';
+
+export interface PlanilhaSaldosAbertura {
+  /** Último dia do sistema ou da caderneta anterior; não pode ser futura (aaaa-mm-dd). */
+  dataCorte: string;
+  csv: string;
+  /** Campos: tipo, documento, pessoa, referencia, vencimento, original, baixado, saldo. */
+  mapeamento?: Record<string, string>;
+  /** Total do relatório de origem, para conferir contra a soma das linhas. */
+  totalControleReceber?: number;
+  totalControlePagar?: number;
+  totalControleCredito?: number;
+}
+
+export interface NovaCargaSaldosAbertura extends PlanilhaSaldosAbertura {
+  /** Gerada uma vez por planilha e reutilizada no reenvio. */
+  chaveCarga: string;
+  /** Sistema ou caderneta de onde vieram os dados (3 a 120 caracteres). */
+  origemDados: string;
+  arquivoNome?: string;
+}
+
+export interface ProblemaSaldoAbertura {
+  gravidade: 'ERRO' | 'SEGREGAR' | 'AVISO';
+  codigo: string;
+  mensagem: string;
+}
+
+export interface LinhaSaldoAbertura {
+  linha: number;
+  tipo: TipoSaldoAbertura | null;
+  pessoa: string;
+  documento: string;
+  referencia: string;
+  vencimento: string | null;
+  valorOriginal: number | null;
+  valorBaixado: number | null;
+  saldo: number | null;
+  situacao: SituacaoSaldoAbertura;
+  problemas: ProblemaSaldoAbertura[];
+}
+
+export interface TotalTipoSaldoAbertura {
+  tipo: TipoSaldoAbertura;
+  linhas: number;
+  saldoOrigem: number;
+  saldoImportado: number;
+  saldoExistente: number;
+  saldoRegistrado: number;
+  saldoSegregado: number;
+  controle: number | null;
+  diferencaControle: number | null;
+  /** Só depois da importação: o que de fato entrou nas contas. */
+  saldoNoFinanceiro: number | null;
+  diferencaFinanceiro: number | null;
+}
+
+export interface ConciliacaoSaldosAbertura {
+  conciliado: boolean;
+  totais: TotalTipoSaldoAbertura[];
+  porPessoa: { tipo: TipoSaldoAbertura; pessoa: string; documento: string; linhas: number; saldoOrigem: number; saldoImportado: number; saldoSegregado: number }[];
+  porVencimento: { tipo: TipoSaldoAbertura; vencimento: string | null; linhas: number; saldoOrigem: number; saldoImportado: number; saldoSegregado: number }[];
+  /** Totais que não fecham. */
+  divergencias: string[];
+  /** Itens a resolver: segregados, erros e tipos sem total de controle. */
+  pendencias: string[];
+}
+
+export interface AnaliseSaldosAbertura {
+  dataCorte: string;
+  totalLinhas: number;
+  importaveis: number;
+  registrados: number;
+  existentes: number;
+  segregados: number;
+  comErro: number;
+  linhas: LinhaSaldoAbertura[];
+  conciliacao: ConciliacaoSaldosAbertura;
+}
+
+export interface ItemSaldoAbertura {
+  id: string;
+  linha: number;
+  tipo: TipoSaldoAbertura | null;
+  pessoaDocumento: string | null;
+  pessoaNome: string | null;
+  clienteId: string | null;
+  fornecedorId: string | null;
+  documentoRef: string | null;
+  vencimento: string | null;
+  valorOriginal: number | null;
+  valorBaixado: number | null;
+  saldo: number | null;
+  situacao: SituacaoSaldoAbertura;
+  codigo: string | null;
+  mensagem: string | null;
+  /** Conta a receber ou a pagar criada para o item importado. */
+  contaId: string | null;
+}
+
+export interface CargaSaldosAbertura {
+  id: string;
+  chaveCarga: string;
+  arquivoNome: string | null;
+  origemDados: string;
+  dataCorte: string;
+  operadorId: string;
+  totalLinhas: number;
+  importados: number;
+  registrados: number;
+  existentes: number;
+  segregados: number;
+  linhasComErro: number;
+  criadoEm: string;
+  /** Vazio na listagem; a consulta de uma carga traz cada linha e a conciliação contra o financeiro. */
+  itens: ItemSaldoAbertura[];
+  conciliacao: ConciliacaoSaldosAbertura | null;
+}
+
+/**
+ * Cliente HTTP da migração de saldos de abertura. Simular e importar exigem `FINANCEIRO_GERENCIAR`; consultar aceita
+ * também `FINANCEIRO_CONSULTAR`. O título importado não é receita nem despesa do período.
+ */
+export function clienteSaldosAbertura(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/migracao/saldos-abertura`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    /** Não grava nada: classifica cada linha e concilia o total por tipo, pessoa e vencimento. */
+    simular: (planilha: PlanilhaSaldosAbertura) => chamar<AnaliseSaldosAbertura>('/simulacao', 'POST', planilha),
+    /** Reenviar com a mesma `chaveCarga` (ou o mesmo conteúdo) devolve a carga original, sem criar título de novo. 422 se o total de controle não fecha. */
+    importar: (carga: NovaCargaSaldosAbertura) => chamar<CargaSaldosAbertura>('', 'POST', carga),
+    cargas: () => chamar<CargaSaldosAbertura[]>(''),
+    carga: (cargaId: string) => chamar<CargaSaldosAbertura>(`/${encodeURIComponent(cargaId)}`),
+    /** Linhas que ainda aguardam revisão (sem cliente ou fornecedor, valor divergente). */
+    segregados: () => chamar<ItemSaldoAbertura[]>('/segregados'),
+  };
+}
+
 // ---------- Configuração da loja (CFG-01) ----------
 
 /** Alçadas e fiado da loja. Limites de estorno e ajuste nulos significam sem alçada superior. */
