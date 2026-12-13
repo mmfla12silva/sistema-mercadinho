@@ -159,6 +159,28 @@ export interface Produto {
   preco: number;
   ativo: boolean;
   codigos: CodigoProduto[];
+  /** Vendido por peso e identificado na etiqueta da balança (CAT-02). */
+  pesavel?: boolean;
+  /** Código de balança (PLU) sem zeros à esquerda; só em produto pesável. */
+  codigoBalanca?: string | null;
+  /** Opcionais: catálogos guardados offline antes da CAT-02 não os trazem. */
+  embalagens?: EmbalagemProduto[];
+}
+
+/** Caixa ou pacote: `fator` é quanto da unidade de venda do produto cabe nela. */
+export interface EmbalagemProduto {
+  id: string;
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  fator: number;
+  ativo: boolean;
+}
+
+export interface DadosEmbalagem {
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  fator: number;
+  ativo?: boolean;
 }
 
 export interface PrecoHistorico {
@@ -177,6 +199,8 @@ export interface NovoProduto {
   unidade: Unidade;
   preco: number;
   codigos?: string[];
+  pesavel?: boolean;
+  codigoBalanca?: string;
 }
 
 export interface BuscaProdutos {
@@ -221,7 +245,7 @@ export function clienteCatalogo(
     porCodigo: (codigo: string) => chamar<Produto>(`/codigo/${id(codigo)}`),
     obter: (produtoId: string) => chamar<Produto>(`/${id(produtoId)}`),
     criar: (produto: NovoProduto) => chamar<Produto>('', 'POST', produto),
-    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean }) =>
+    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) =>
       chamar<Produto>(`/${id(produtoId)}`, 'PUT', dados),
     alterarPreco: (produtoId: string, preco: number, motivo?: string) =>
       chamar<Produto>(`/${id(produtoId)}/preco`, 'PUT', { preco, motivo }),
@@ -230,6 +254,80 @@ export function clienteCatalogo(
       chamar<Produto>(`/${id(produtoId)}/codigos`, 'POST', { codigo }),
     removerCodigo: (produtoId: string, codigoId: string) =>
       chamar<Produto>(`/${id(produtoId)}/codigos/${id(codigoId)}`, 'DELETE'),
+    adicionarEmbalagem: (produtoId: string, dados: DadosEmbalagem) =>
+      chamar<Produto>(`/${id(produtoId)}/embalagens`, 'POST', dados),
+    alterarEmbalagem: (produtoId: string, embalagemId: string, dados: DadosEmbalagem) =>
+      chamar<Produto>(`/${id(produtoId)}/embalagens/${id(embalagemId)}`, 'PUT', dados),
+  };
+}
+
+// ---------- Balança: perfis de etiqueta e leitura (CAT-02) ----------
+
+export interface PerfilBalanca {
+  id: string;
+  nome: string;
+  equipamento: string;
+  prefixo: string;
+  tamanhoCodigo: number;
+  tamanhoValor: number;
+  tipoValor: 'PESO' | 'TOTAL';
+  unidadePeso?: 'KG' | 'G' | null;
+  casasValor: number;
+  digitoEan: boolean;
+  ativo: boolean;
+}
+
+export type NovoPerfilBalanca = Omit<PerfilBalanca, 'id' | 'digitoEan' | 'ativo'> & {
+  digitoEan?: boolean;
+  ativo?: boolean;
+};
+
+/** Etiqueta interpretada. Venda `quantidade` pelo PDV: o total é quantidade x preço, arredondado a 2 casas. */
+export interface LeituraEtiqueta {
+  perfilId: string;
+  equipamento: string;
+  produto: Produto;
+  quantidade: number;
+  precoUnitario: number;
+  total: number;
+  /** Só quando a etiqueta traz o total impresso. */
+  totalEtiqueta?: number | null;
+  /** Total impresso menos total calculado, em centavos (etiqueta com total). */
+  diferencaCentavos?: number | null;
+  saldo: number;
+  saldoSuficiente: boolean;
+}
+
+/**
+ * Cliente da balança. `interpretarEtiqueta` rejeita com ErroApi 404 `ETIQUETA_NAO_RECONHECIDA` quando o código não
+ * é de etiqueta: o PDV deve então buscá-lo como código de barras comum.
+ */
+export function clienteBalanca(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/balanca`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    perfis: () => chamar<PerfilBalanca[]>('/perfis'),
+    criarPerfil: (perfil: NovoPerfilBalanca) => chamar<PerfilBalanca>('/perfis', 'POST', perfil),
+    alterarPerfil: (perfilId: string, perfil: NovoPerfilBalanca) =>
+      chamar<PerfilBalanca>(`/perfis/${encodeURIComponent(perfilId)}`, 'PUT', perfil),
+    interpretarEtiqueta: (codigo: string) =>
+      chamar<LeituraEtiqueta>('/etiquetas/interpretar', 'POST', { codigo }),
   };
 }
 
@@ -266,6 +364,11 @@ export interface ItemRecebimentoEntrada {
   lote?: string;
   /** Data ISO (AAAA-MM-DD). */
   validade?: string;
+  /**
+   * Recebimento por caixa ou pacote: `quantidade` passa a ser o número de embalagens e `custoUnitario` o custo de
+   * uma embalagem. A API converte pelo fator para a unidade de venda e guarda o fator usado.
+   */
+  embalagemId?: string;
 }
 
 export interface NovoRecebimento {
@@ -294,6 +397,19 @@ export interface ItemRecebimento {
   /** QUANTIDADE, CUSTO ou ambos separados por vírgula. */
   divergencia?: string | null;
   justificativa?: string | null;
+  /** Presente quando o item foi recebido por embalagem; `quantidade` e `custoUnitario` já estão na unidade de venda. */
+  embalagem?: ConversaoEmbalagem | null;
+}
+
+export interface ConversaoEmbalagem {
+  embalagemId: string;
+  nome: string;
+  tipo: 'CX' | 'PCT';
+  quantidadeEmbalagens: number;
+  /** Fator vigente no recebimento; mudanças posteriores não o alteram. */
+  fator: number;
+  custoEmbalagem: number;
+  quantidadeBase: number;
 }
 
 export interface Recebimento {

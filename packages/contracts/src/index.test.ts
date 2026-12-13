@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -59,6 +59,40 @@ describe('acesso', () => {
   it('temPermissao reflete as permissões da sessão', () => {
     expect(temPermissao(sessao as never, 'PDV_OPERAR')).toBe(true);
     expect(temPermissao(sessao as never, 'AJUSTE_APROVAR')).toBe(false);
+  });
+});
+
+describe('clienteBalanca e embalagens (CAT-02)', () => {
+  it('interpreta a etiqueta com POST e devolve quantidade e total', async () => {
+    const chamadas: { url: string; init?: RequestInit }[] = [];
+    const leitura = { quantidade: 0.35, total: 14, saldoSuficiente: true };
+    const f = (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(leitura));
+    }) as unknown as typeof fetch;
+    const r = await clienteBalanca('l 1', 'tok', 'http://api', f).interpretarEtiqueta('2000123003506');
+    expect(r.total).toBe(14);
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/l%201/balanca/etiquetas/interpretar');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toEqual({ codigo: '2000123003506' });
+  });
+
+  it('etiqueta não reconhecida rejeita com ErroApi 404 para o PDV tentar como código comum', async () => {
+    const f = (async () =>
+      new Response(JSON.stringify({ codigo: 'ETIQUETA_NAO_RECONHECIDA', mensagem: 'x' }), { status: 404 })) as unknown as typeof fetch;
+    await expect(clienteBalanca('l', 't', '', f).interpretarEtiqueta('7891000100103')).rejects.toBeInstanceOf(ErroApi);
+  });
+
+  it('cadastra embalagem com POST em produtos/{id}/embalagens', async () => {
+    let url = '';
+    let corpo = '';
+    const f = (async (u: string, init?: RequestInit) => {
+      url = u;
+      corpo = String(init?.body);
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    await clienteCatalogo('l', 't', '', f).adicionarEmbalagem('p', { nome: 'Caixa com 12', tipo: 'CX', fator: 12 });
+    expect(url).toBe('/api/v1/lojas/l/produtos/p/embalagens');
+    expect(JSON.parse(corpo)).toEqual({ nome: 'Caixa com 12', tipo: 'CX', fator: 12 });
   });
 });
 

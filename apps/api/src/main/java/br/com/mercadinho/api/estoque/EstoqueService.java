@@ -29,13 +29,40 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class EstoqueService {
 
+    /**
+     * Item recebido. Sem `embalagemId`, `quantidade` e `custoUnitario` já estão na unidade de venda. Com ele,
+     * `quantidade` é o número de embalagens e `custoUnitario` o custo de uma embalagem; o serviço converte pelo
+     * fator da embalagem e guarda em `conversao` o que foi aplicado.
+     */
     public record ItemRecebido(UUID produtoId, BigDecimal quantidade, BigDecimal custoUnitario, String lote,
-                               LocalDate validade) {
+                               LocalDate validade, UUID embalagemId, ConversaoEmbalagem conversao) {
+        public ItemRecebido(UUID produtoId, BigDecimal quantidade, BigDecimal custoUnitario, String lote,
+                            LocalDate validade) {
+            this(produtoId, quantidade, custoUnitario, lote, validade, null, null);
+        }
+    }
+
+    /** Conversão aplicada a um item recebido por embalagem; o fator é o da época do recebimento. */
+    public record ConversaoEmbalagem(UUID embalagemId, String nome, String tipo, BigDecimal quantidadeEmbalagens,
+                                     BigDecimal fator, BigDecimal custoEmbalagem, BigDecimal quantidadeBase) {
     }
 
     public record ItemRecebimento(UUID id, UUID produtoId, String sku, String descricao, BigDecimal quantidade,
                                   BigDecimal custoUnitario, String lote, LocalDate validade, UUID pedidoItemId,
-                                  String divergencia, String justificativa) {
+                                  String divergencia, String justificativa, ConversaoEmbalagem embalagem) {
+    }
+
+    private record ItemLinha(UUID id, UUID produtoId, String sku, String descricao, BigDecimal quantidade,
+                             BigDecimal custoUnitario, String lote, LocalDate validade, UUID pedidoItemId,
+                             String divergencia, String justificativa) {
+    }
+
+    private record EmbalagemLinha(UUID recebimentoItemId, UUID embalagemId, String nome, String tipo,
+                                  BigDecimal quantidadeEmbalagens, BigDecimal fator, BigDecimal custoEmbalagem,
+                                  BigDecimal quantidadeBase) {
+    }
+
+    private record EmbalagemAtiva(String nome, String tipo, BigDecimal fator) {
     }
 
     public record Recebimento(UUID id, String chaveOperacao, UUID fornecedorId, String fornecedorNome,
@@ -117,7 +144,7 @@ public class EstoqueService {
         }
 
         Map<UUID, BigDecimal> totais = new TreeMap<>(); // ordem fixa de produtos evita impasse entre recebimentos
-        for (ItemRecebido item : itens) {
+        for (ItemRecebido item : converterEmbalagens(lojaId, itens)) {
             lancarItem(ator, id, item, null, null, null);
             totais.merge(item.produtoId(), item.quantidade(), BigDecimal::add);
         }
@@ -164,6 +191,47 @@ public class EstoqueService {
                 """)
                 .param("id", UUID.randomUUID()).param("l", lojaId).param("p", item.produtoId())
                 .param("q", item.quantidade()).param("o", itemId).param("op", ator.usuarioId()).update();
+        ConversaoEmbalagem c = item.conversao();
+        if (c != null) {
+            jdbc.sql("""
+                    insert into recebimento_item_embalagem (recebimento_item_id, loja_id, embalagem_id, embalagem_nome,
+                                                            tipo, quantidade_embalagens, fator, custo_embalagem)
+                    values (:i, :l, :e, :n, :t, :qe, :f, :c)
+                    """).param("i", itemId).param("l", lojaId).param("e", c.embalagemId()).param("n", c.nome())
+                    .param("t", c.tipo()).param("qe", c.quantidadeEmbalagens()).param("f", c.fator())
+                    .param("c", c.custoEmbalagem()).update();
+        }
+    }
+
+    /**
+     * Converte os itens recebidos por embalagem para a unidade de venda: quantidade = embalagens x fator e custo
+     * unitário = custo da embalagem / fator (4 casas, HALF_UP). Itens sem embalagem passam como vieram.
+     */
+    private List<ItemRecebido> converterEmbalagens(UUID lojaId, List<ItemRecebido> itens) {
+        List<ItemRecebido> convertidos = new ArrayList<>();
+        for (ItemRecebido i : itens) {
+            if (i.embalagemId() == null) {
+                convertidos.add(i);
+                continue;
+            }
+            EmbalagemAtiva e = jdbc.sql("""
+                    select nome, tipo, fator from produto_embalagem
+                    where id = :e and produto_id = :p and loja_id = :l and ativo
+                    """).param("e", i.embalagemId()).param("p", i.produtoId()).param("l", lojaId)
+                    .query(EmbalagemAtiva.class).optional()
+                    .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "EMBALAGEM_NAO_ENCONTRADA",
+                            "Embalagem não encontrada, inativa ou de outro produto."));
+            BigDecimal base = i.quantidade().multiply(e.fator());
+            if (base.stripTrailingZeros().scale() > 3 || base.compareTo(MAX_QUANTIDADE) > 0) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "QUANTIDADE_INVALIDA",
+                        "A quantidade convertida deve ter no máximo 3 casas decimais.");
+            }
+            BigDecimal custoBase = i.custoUnitario().divide(e.fator(), 4, java.math.RoundingMode.HALF_UP);
+            convertidos.add(new ItemRecebido(i.produtoId(), base.setScale(3), custoBase, i.lote(), i.validade(),
+                    i.embalagemId(), new ConversaoEmbalagem(i.embalagemId(), e.nome(), e.tipo(), i.quantidade(),
+                    e.fator(), i.custoUnitario(), base.setScale(3))));
+        }
+        return convertidos;
     }
 
     /** Soma atômica no banco: recebimentos simultâneos do mesmo produto não perdem atualização. */
@@ -223,12 +291,26 @@ public class EstoqueService {
     }
 
     private Recebimento montar(UUID lojaId, RecebimentoLinha r) {
-        List<ItemRecebimento> itens = jdbc.sql("""
+        List<ItemLinha> linhas = jdbc.sql("""
                 select i.id, i.produto_id, p.sku, p.descricao, i.quantidade, i.custo_unitario, i.lote, i.validade,
                        i.pedido_item_id, i.divergencia, i.justificativa
                 from recebimento_item i join produto p on p.id = i.produto_id
                 where i.recebimento_id = :r and i.loja_id = :l order by p.sku, i.lote nulls first, i.id
-                """).param("r", r.id()).param("l", lojaId).query(ItemRecebimento.class).list();
+                """).param("r", r.id()).param("l", lojaId).query(ItemLinha.class).list();
+        Map<UUID, ConversaoEmbalagem> conversoes = new java.util.HashMap<>();
+        jdbc.sql("""
+                select e.recebimento_item_id, e.embalagem_id, e.embalagem_nome as nome, e.tipo,
+                       e.quantidade_embalagens, e.fator, e.custo_embalagem, i.quantidade as quantidade_base
+                from recebimento_item_embalagem e join recebimento_item i on i.id = e.recebimento_item_id
+                where i.recebimento_id = :r and i.loja_id = :l
+                """).param("r", r.id()).param("l", lojaId).query(EmbalagemLinha.class).list()
+                .forEach(e -> conversoes.put(e.recebimentoItemId(), new ConversaoEmbalagem(e.embalagemId(), e.nome(),
+                        e.tipo(), e.quantidadeEmbalagens(), e.fator(), e.custoEmbalagem(), e.quantidadeBase())));
+        List<ItemRecebimento> itens = linhas.stream()
+                .map(l -> new ItemRecebimento(l.id(), l.produtoId(), l.sku(), l.descricao(), l.quantidade(),
+                        l.custoUnitario(), l.lote(), l.validade(), l.pedidoItemId(), l.divergencia(), l.justificativa(),
+                        conversoes.get(l.id())))
+                .toList();
         return new Recebimento(r.id(), r.chaveOperacao(), r.fornecedorId(), r.fornecedorNome(), r.documentoRef(),
                 r.observacao(), r.operadorId(), r.confirmadoEm(), r.pedidoCompraId(), itens);
     }
@@ -291,7 +373,7 @@ public class EstoqueService {
                     "O custo unitário não pode ser negativo e aceita no máximo 4 casas decimais.");
         }
         return new ItemRecebido(i.produtoId(), q.setScale(3), c.setScale(4),
-                vazioParaNulo(i.lote(), 40, "LOTE_INVALIDO"), i.validade());
+                vazioParaNulo(i.lote(), 40, "LOTE_INVALIDO"), i.validade(), i.embalagemId(), null);
     }
 
     public static String vazioParaNulo(String valor, int max, String codigo) {
@@ -310,7 +392,8 @@ public class EstoqueService {
         List<String> linhas = new ArrayList<>();
         for (ItemRecebido i : itens) {
             linhas.add(i.produtoId() + "|" + i.quantidade().toPlainString() + "|" + i.custoUnitario().toPlainString()
-                    + "|" + (i.lote() == null ? "" : i.lote()) + "|" + (i.validade() == null ? "" : i.validade()));
+                    + "|" + (i.lote() == null ? "" : i.lote()) + "|" + (i.validade() == null ? "" : i.validade())
+                    + "|" + (i.embalagemId() == null ? "" : i.embalagemId()));
         }
         linhas.sort(Comparator.naturalOrder());
         String base = (fornecedorId == null ? "" : fornecedorId) + "\n" + (doc == null ? "" : doc) + "\n"
