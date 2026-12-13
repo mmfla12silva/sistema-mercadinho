@@ -42,6 +42,20 @@ export interface ServicoVendasPdv {
   ultimaDoTurno: (turnoId: string) => Promise<VendaRegistrada | null>;
 }
 
+/**
+ * Contingência do caixa (PDV-04). `motivoBloqueio` nulo significa que a política da loja, o terminal e o turno
+ * permitem concluir venda avulsa sem rede: ela é guardada no aparelho e enviada ao reconectar, com a mesma chave.
+ */
+export interface ContingenciaPdv {
+  motivoBloqueio: string | null;
+  /** Cartão e Pix só com a referência já confirmada, e só se a política da loja permitir. */
+  aceitaCartaoPix: boolean;
+  versaoPolitica: number;
+  /** Texto curto de situação (pendências, conflitos) para o cabeçalho; vazio quando não há nada a mostrar. */
+  situacao: string;
+  guardar: (venda: NovaVenda, info: { totalCentavos: number; resumo: string; meios: string[]; terminal: string; versaoPolitica: number }) => Promise<{ numeroLocal: number }>;
+}
+
 /** Impressora do caixa (Desktop). Imprimir nunca chama a API de venda. */
 export interface ImpressaoPdv {
   imprimir: (dados: ComprovanteDados, opcoes: { reimpressao: boolean; abrirGaveta: boolean }) => Promise<ResultadoPeriferico>;
@@ -54,6 +68,9 @@ export interface PdvProps {
   /** Lê o peso da balança do terminal (Desktop), em kg. */
   pesar?: () => Promise<ResultadoPeriferico<number>>;
   aoFecharTurno?: () => void;
+  /** Motivo para não fechar o turno agora (ex.: vendas de contingência por enviar); mostrado no lugar de fechar. */
+  bloqueioFechamento?: string | null;
+  contingencia?: ContingenciaPdv;
   catalogo: CatalogoPdv;
   loja: string;
   operador: string;
@@ -84,6 +101,12 @@ interface Concluida {
   impressao: 'imprimindo' | 'ok' | 'indisponivel' | { falha: string };
 }
 
+interface Guardada {
+  numeroLocal: number;
+  totalCentavos: number;
+  trocoCentavos: number;
+}
+
 interface Opcoes {
   produtos: Produto[];
   quantidade: string | null;
@@ -104,7 +127,7 @@ type FormaId = (typeof FORMAS_PAGAMENTO)[number]['id'];
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno }: PdvProps) {
+export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -120,6 +143,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
   const [enviando, setEnviando] = useState(false);
   const [erroVenda, setErroVenda] = useState<string | null>(null);
   const [concluida, setConcluida] = useState<Concluida | null>(null);
+  const [guardada, setGuardada] = useState<Guardada | null>(null);
   const tentativa = useRef<Tentativa | null>(null);
   const ultimaVenda = useRef<VendaRegistrada | null>(null);
   const campoRecebimento = useRef<HTMLInputElement>(null);
@@ -331,8 +355,12 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
 
   async function confirmarVenda() {
     if (!vendas || !turno || enviando) return;
-    if (!online) {
+    if (!online && !contingencia) {
       setErroVenda('Sem conexão com o servidor: a venda só é registrada com a rede. O carrinho foi mantido.');
+      return;
+    }
+    if (!online && contingencia?.motivoBloqueio) {
+      setErroVenda(`Sem conexão e sem contingência: ${contingencia.motivoBloqueio} O carrinho foi mantido.`);
       return;
     }
     let t = tentativa.current;
@@ -344,6 +372,10 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
       }
       t = { chave: novaChaveOperacao(), forma, pagamento: v.pagamento, incerta: false };
       tentativa.current = t;
+    }
+    if (!online && contingencia) {
+      await guardarEmContingencia(t, contingencia);
+      return;
     }
     setEnviando(true);
     setErroVenda(null);
@@ -369,9 +401,46 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
     }
   }
 
+  /** Sem rede: guarda a venda no aparelho com a chave já gerada. Enviar de novo nunca duplica cobrança nem baixa. */
+  async function guardarEmContingencia(t: Tentativa, c: ContingenciaPdv) {
+    if (!turno) return;
+    if (t.forma !== 'DINHEIRO' && !c.aceitaCartaoPix) {
+      tentativa.current = null;
+      setErroVenda('Sem rede a loja só aceita dinheiro: cartão e Pix exigem a confirmação do servidor. Escolha dinheiro ou aguarde a rede. O carrinho foi mantido.');
+      return;
+    }
+    const carrinhoVenda = carrinhoAtual.current;
+    const venda: NovaVenda = { ...montarVenda(carrinhoVenda, turno.id, t.pagamento, t.chave), contingencia: { realizadaEm: new Date().toISOString() } };
+    const totalCentavos = totalCarrinho(carrinhoVenda);
+    const resumoVenda = resumoCarrinho(carrinhoVenda);
+    setEnviando(true);
+    setErroVenda(null);
+    try {
+      const { numeroLocal } = await c.guardar(venda, {
+        totalCentavos,
+        resumo: `${resumoVenda.linhas} linha(s)`,
+        meios: [t.forma],
+        terminal: turno.terminal,
+        versaoPolitica: c.versaoPolitica,
+      });
+      tentativa.current = null;
+      despachar({ tipo: 'limpar' });
+      setPagamentoPronto(null);
+      setSelecionado(0);
+      setConcluida(null);
+      setGuardada({ numeroLocal, totalCentavos, trocoCentavos: Math.max(0, Math.round(t.pagamento.valor * 100) - totalCentavos) });
+      setPainel('comprovante');
+    } catch (e) {
+      setErroVenda(`Não foi possível guardar a venda neste aparelho: ${e instanceof Error ? e.message : 'falha desconhecida'}. A venda NÃO foi registrada; o carrinho foi mantido.`);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
   function concluir(venda: VendaRegistrada) {
     tentativa.current = null;
     ultimaVenda.current = venda;
+    setGuardada(null);
     despachar({ tipo: 'limpar' });
     setPagamentoPronto(null);
     setSelecionado(0);
@@ -507,8 +576,16 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
       void lerPeso();
     } else if (e.key === 'F10' && aoFecharTurno) {
       e.preventDefault();
-      aoFecharTurno();
+      tentarFecharTurno();
     }
+  }
+
+  function tentarFecharTurno() {
+    if (bloqueioFechamento) {
+      setAviso({ nivel: 'erro', texto: bloqueioFechamento });
+      return;
+    }
+    aoFecharTurno?.();
   }
 
   function limparCarrinho() {
@@ -574,9 +651,14 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
               ? `✔ Caixa aberto · terminal ${turno.terminal}`
               : '⚠ Nenhum turno aberto: abra o caixa para concluir vendas'}
         </p>
+        {contingencia?.situacao && (
+          <p className="pdv__turno--alerta" role="status" data-testid="situacao-contingencia">
+            {contingencia.situacao}
+          </p>
+        )}
         {!online && (
           <p className="pdv__turno--alerta" role="status">
-            ⚠ Sem conexão com o servidor: venda, pagamento, caixa e fiscal só são confirmados com a rede.
+            ⚠ Sem conexão com o servidor: {contingencia && !contingencia.motivoBloqueio ? 'vendas avulsas seguem em contingência; pagamento, caixa e fiscal só são confirmados com a rede.' : 'venda, pagamento, caixa e fiscal só são confirmados com a rede.'}
             {catalogoLocalEm && ` Produtos lidos do catálogo salvo em ${new Date(catalogoLocalEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (preços podem estar desatualizados).`}
           </p>
         )}
@@ -689,7 +771,9 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
           {!online && (
             <strong className="pdv__rede" role="status">
               {' '}
-              ⚠ Sem conexão: a venda só é confirmada pelo servidor. O carrinho fica salvo neste aparelho.
+              {contingencia && !contingencia.motivoBloqueio
+                ? ' ⚠ Sem conexão: contingência ativa. A venda é guardada neste aparelho e enviada depois.'
+                : ' ⚠ Sem conexão: a venda só é confirmada pelo servidor. O carrinho fica salvo neste aparelho.'}
             </strong>
           )}
         </p>
@@ -707,7 +791,7 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
           </button>
         )}
         {aoFecharTurno && turno && (
-          <button type="button" onClick={aoFecharTurno}>
+          <button type="button" onClick={tentarFecharTurno}>
             Fechar turno (F10)
           </button>
         )}
@@ -721,7 +805,9 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
                 <h2>Forma de pagamento · {formatarMoeda(total)}</h2>
                 {!online && (
                   <p role="status" className="pdv__aviso pdv__aviso--erro">
-                    Sem conexão: a confirmação do pagamento e da venda depende da rede.
+                    {contingencia && !contingencia.motivoBloqueio
+                      ? `Sem conexão: contingência. A venda fica guardada neste aparelho e é enviada ao voltar a rede. ${contingencia.aceitaCartaoPix ? 'Cartão e Pix só com a transação já confirmada.' : 'Só dinheiro.'}`
+                      : `Sem conexão: a confirmação do pagamento e da venda depende da rede.${contingencia?.motivoBloqueio ? ` ${contingencia.motivoBloqueio}` : ''}`}
                   </p>
                 )}
                 <fieldset>
@@ -797,6 +883,27 @@ export function Pdv({ catalogo, loja, operador, turno, online = true, rascunho, 
                   </button>
                   <button type="button" onClick={() => setPainel('venda')} disabled={enviando}>
                     Voltar (Esc)
+                  </button>
+                </div>
+              </>
+            ) : painel === 'comprovante' && guardada ? (
+              <>
+                <h2>Venda guardada · contingência nº {guardada.numeroLocal}</h2>
+                <p>
+                  Total {formatarMoeda(guardada.totalCentavos)}
+                  {guardada.trocoCentavos > 0 && (
+                    <>
+                      {' '}· Troco: <strong data-testid="troco-final">{formatarMoeda(guardada.trocoCentavos)}</strong>
+                    </>
+                  )}
+                </p>
+                <p role="status" aria-live="polite" className="pdv__aviso pdv__aviso--erro">
+                  ⚠ Venda feita sem rede. Ela só vale depois de enviada: o número oficial, o comprovante e o documento fiscal saem ao reconectar.
+                  O estoque e o caixa ainda não foram atualizados no servidor.
+                </p>
+                <div className="pdv__acoes">
+                  <button type="button" onClick={() => { setGuardada(null); setPainel('venda'); }}>
+                    Nova venda (Enter)
                   </button>
                 </div>
               </>

@@ -1019,6 +1019,12 @@ export interface NovaVenda {
   pagamentos: NovoPagamentoVenda[];
   /** Obrigatória se houver desconto e o operador não puder aprová-lo; a API valida e audita o aprovador. */
   aprovacaoDesconto?: AprovacaoDescontoVenda;
+  /**
+   * Presente só na venda concluída sem rede (PDV-04): `realizadaEm` é o horário do terminal (ISO-8601), informativo.
+   * A API reconfere política, terminal e meio de pagamento ao receber. Não existe contingência de fiado nem de
+   * cliente identificado: essas vendas exigem o saldo confirmado online.
+   */
+  contingencia?: { realizadaEm: string };
 }
 
 export interface ItemVendaRegistrado {
@@ -1055,6 +1061,9 @@ export interface VendaRegistrada {
   totalPago: number;
   troco: number;
   criadoEm: string;
+  /** `CONTINGENCIA` quando concluída sem rede e enviada depois; `realizadaEm` guarda o horário do terminal. */
+  origem: 'ONLINE' | 'CONTINGENCIA';
+  realizadaEm: string | null;
   itens: ItemVendaRegistrado[];
   pagamentos: PagamentoVendaRegistrado[];
 }
@@ -1098,6 +1107,65 @@ export function clienteVendas(
       const achadas = await this.vendas({ referenciaPagamento });
       return achadas[0] ?? null;
     },
+  };
+}
+
+// ---------- Contingência do caixa offline (PDV-04) ----------
+
+/**
+ * O que um terminal pode fazer sem rede, na política vigente da loja. Sem política gravada (`versao` 0) nada é
+ * permitido. `fechamento` é sempre `MANTER_TURNO_ABERTO`: o fechamento provisório com pendências depende de decisão
+ * da loja (#30, #34) e o PDV não deixa fechar o turno com venda de contingência por enviar.
+ */
+export interface SituacaoContingencia {
+  versao: number;
+  terminal: string;
+  /** Venda avulsa permitida neste terminal (política ligada e terminal autorizado). */
+  permitida: boolean;
+  terminalPermitido: boolean;
+  vendaAvulsa: boolean;
+  /** Cartão e Pix só entram em contingência com a referência já confirmada na maquininha ou no PSP. */
+  cartaoPix: boolean;
+  fechamento: 'MANTER_TURNO_ABERTO';
+}
+
+export interface PoliticaContingencia {
+  versao: number;
+  vendaAvulsa: boolean;
+  cartaoPix: boolean;
+  terminais: string[];
+  atualizadaEm: string | null;
+}
+
+export type NovaPoliticaContingencia = Omit<PoliticaContingencia, 'atualizadaEm'>;
+
+/**
+ * Cliente HTTP da contingência. Consultar a situação vale para quem opera PDV ou caixa; ler e gravar a política
+ * exige LOJA_CONFIGURAR. Erros: VERSAO_DESATUALIZADA, TERMINAIS_OBRIGATORIOS, POLITICA_INCOERENTE, TERMINAL_INVALIDO.
+ */
+export function clienteContingencia(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/contingencia`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+
+  return {
+    situacao: (terminal?: string) => chamar<SituacaoContingencia>(terminal ? `?terminal=${encodeURIComponent(terminal)}` : ''),
+    politica: () => chamar<PoliticaContingencia>('/politica'),
+    gravarPolitica: (politica: NovaPoliticaContingencia) => chamar<PoliticaContingencia>('/politica', 'PUT', politica),
   };
 }
 

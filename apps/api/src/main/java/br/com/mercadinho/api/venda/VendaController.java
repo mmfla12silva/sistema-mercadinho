@@ -51,7 +51,12 @@ public class VendaController {
             @NotNull UUID turnoId,
             @NotEmpty @Size(max = VendaService.MAX_ITENS) List<@Valid @NotNull ItemRequisicao> itens,
             @NotEmpty @Size(max = VendaService.MAX_PAGAMENTOS) List<@Valid @NotNull PagamentoRequisicao> pagamentos,
-            @Valid AprovacaoRequisicao aprovacaoDesconto) {
+            @Valid AprovacaoRequisicao aprovacaoDesconto,
+            @Valid ContingenciaRequisicao contingencia) {
+    }
+
+    /** Venda concluída sem rede (PDV-04): `realizadaEm` é o horário do terminal, só informativo. */
+    public record ContingenciaRequisicao(@NotNull java.time.OffsetDateTime realizadaEm) {
     }
 
     /** Gerente ou supervisor presente: informa as próprias credenciais para aprovar o desconto deste operador. */
@@ -79,6 +84,9 @@ public class VendaController {
             + "Cartão e Pix informam a referência da transação já confirmada (única por loja e meio). "
             + "Desconto: o operador com DESCONTO_APROVAR aprova sozinho; os demais enviam aprovacaoDesconto com as credenciais "
             + "do gerente ou supervisor presente (403 DESCONTO_NAO_AUTORIZADO ou APROVACAO_INVALIDA). "
+            + "Com `contingencia` (venda concluída sem rede, PDV-04) a API reconfere a política da loja: 409 "
+            + "CONTINGENCIA_NAO_PERMITIDA, CONTINGENCIA_TERMINAL_NAO_PERMITIDO, CONTINGENCIA_MEIO_NAO_PERMITIDO ou "
+            + "CONTINGENCIA_DESCONTO_NAO_PERMITIDO; a venda guarda origem, horário e versão da política. "
             + "409: ESTOQUE_INSUFICIENTE (só com saldo negativo desligado), PRECO_ALTERADO, TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, "
             + "CHAVE_OPERACAO_REUTILIZADA")
     public ResponseEntity<Venda> finalizar(@PathVariable UUID lojaId, @Valid @RequestBody VendaRequisicao r) {
@@ -89,7 +97,8 @@ public class VendaController {
                 .map(p -> new PagamentoVenda(p.meio(), p.valor(), p.referenciaExterna())).toList();
         var aprovacao = r.aprovacaoDesconto() == null ? null
                 : new VendaService.AprovacaoDesconto(r.aprovacaoDesconto().email(), r.aprovacaoDesconto().senha());
-        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos, aprovacao);
+        var origem = r.contingencia() == null ? null : new VendaService.Contingencia(r.contingencia().realizadaEm());
+        var res = vendas.finalizar(sessao, r.chaveOperacao(), r.turnoId(), itens, pagamentos, aprovacao, origem);
         return ResponseEntity.status(res.repetido() ? HttpStatus.OK : HttpStatus.CREATED).body(res.venda());
     }
 

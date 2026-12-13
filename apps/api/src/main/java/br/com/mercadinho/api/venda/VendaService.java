@@ -8,6 +8,7 @@ import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
+import br.com.mercadinho.api.contingencia.ContingenciaService;
 import br.com.mercadinho.api.estoque.LoteService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -56,6 +57,13 @@ public class VendaService {
         }
     }
 
+    /**
+     * Venda concluída sem rede no PDV e enviada na reconexão (PDV-04). `realizadaEm` é o horário do terminal,
+     * só informativo. A API reconfere a política vigente, o terminal e o meio de pagamento ao receber.
+     */
+    public record Contingencia(OffsetDateTime realizadaEm) {
+    }
+
     public record ItemVenda(UUID produtoId, BigDecimal quantidade, BigDecimal desconto, BigDecimal precoEsperado) {
     }
 
@@ -72,7 +80,8 @@ public class VendaService {
 
     public record Venda(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                         BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
-                        OffsetDateTime criadoEm, List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos) {
+                        OffsetDateTime criadoEm, String origem, OffsetDateTime realizadaEm,
+                        List<ItemRegistrado> itens, List<PagamentoRegistrado> pagamentos) {
     }
 
     /** `repetido` é verdadeiro quando a chave já tinha uma venda concluída (reenvio): nada novo foi gravado. */
@@ -81,7 +90,7 @@ public class VendaService {
 
     private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
                               BigDecimal descontoTotal, UUID descontoAprovadorId, BigDecimal total, BigDecimal totalPago, BigDecimal troco,
-                              OffsetDateTime criadoEm, String impressao) {
+                              OffsetDateTime criadoEm, String impressao, String origem, OffsetDateTime realizadaEm) {
     }
 
     private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal precoAtual,
@@ -100,7 +109,7 @@ public class VendaService {
 
     private static final String SELECT_VENDA = """
             select id, numero, turno_id, operador_id, status, subtotal, desconto_total, desconto_aprovador_id, total, total_pago, troco,
-                   criado_em, impressao
+                   criado_em, impressao, origem, realizada_em
             from venda
             """;
 
@@ -110,10 +119,11 @@ public class VendaService {
     private final LoginService login;
     private final ConfiguracaoService configuracao;
     private final LoteService lotes;
+    private final ContingenciaService contingencia;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
-                        ConfiguracaoService configuracao, LoteService lotes,
+                        ConfiguracaoService configuracao, LoteService lotes, ContingenciaService contingencia,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
@@ -121,6 +131,7 @@ public class VendaService {
         this.login = login;
         this.configuracao = configuracao;
         this.lotes = lotes;
+        this.contingencia = contingencia;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -133,6 +144,13 @@ public class VendaService {
     @Transactional
     public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
                                     List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao) {
+        return finalizar(ator, chave, turnoId, pedidos, pagamentosPedidos, aprovacao, null);
+    }
+
+    @Transactional
+    public ResultadoVenda finalizar(SessaoUsuario ator, String chave, UUID turnoId, List<ItemVenda> pedidos,
+                                    List<PagamentoVenda> pagamentosPedidos, AprovacaoDesconto aprovacao,
+                                    Contingencia origemContingencia) {
         UUID lojaId = ator.lojaId();
         String chaveNorm = chave == null ? "" : chave.trim();
         if (chaveNorm.isEmpty() || chaveNorm.length() > 80) {
@@ -166,6 +184,8 @@ public class VendaService {
         if (existente != null) {
             return reenvio(lojaId, existente, impressao);
         }
+        Integer versaoContingencia = origemContingencia == null ? null
+                : conferirContingencia(lojaId, turnoId, origemContingencia, itens, pagamentos);
         conferirReferencias(lojaId, pagamentos);
         for (PagamentoVenda pg : pagamentos) {
             if (!configuracao.meioAtivo(lojaId, pg.meio().name())) {
@@ -248,14 +268,18 @@ public class VendaService {
         long numero = proximoNumero(lojaId);
         int criado = jdbc.sql("""
                 insert into venda (id, loja_id, numero, chave_operacao, impressao, turno_id, operador_id, subtotal,
-                                   desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id)
-                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov)
+                                   desconto_total, total, total_pago, troco, caixa_movimento_id, desconto_aprovador_id,
+                                   origem, realizada_em, politica_contingencia_versao)
+                values (:id, :l, :n, :chave, :imp, :t, :op, :sub, :desc, :tot, :pago, :troco, :mov, :aprov,
+                        :origem, :realizada, :versaoCont)
                 on conflict (loja_id, chave_operacao) do nothing
                 """)
                 .param("id", vendaId).param("l", lojaId).param("n", numero).param("chave", chaveNorm).param("imp", impressao)
                 .param("t", turnoId).param("op", ator.usuarioId()).param("sub", subtotal).param("desc", descontoTotal)
                 .param("tot", total).param("pago", totalPago).param("troco", troco).param("mov", movimentoId)
-                .param("aprov", aprovadorId).update();
+                .param("aprov", aprovadorId).param("origem", origemContingencia == null ? "ONLINE" : "CONTINGENCIA")
+                .param("realizada", origemContingencia == null ? null : origemContingencia.realizadaEm())
+                .param("versaoCont", versaoContingencia).update();
         if (criado == 0) {
             return reenvio(lojaId, porChave(lojaId, chaveNorm), impressao);
         }
@@ -291,12 +315,42 @@ public class VendaService {
         auditoria.registrar(lojaId, ator.usuarioId(), "VENDA_CONCLUIDA", "VENDA", vendaId.toString(),
                 "numero=" + numero + " turno=" + turnoId + " itens=" + linhas.size() + " total=" + total.toPlainString()
                         + " desconto=" + descontoTotal.toPlainString() + " troco=" + troco.toPlainString()
-                        + (aprovadorId == null ? "" : " aprovador=" + aprovadorId));
+                        + (aprovadorId == null ? "" : " aprovador=" + aprovadorId)
+                        + (origemContingencia == null ? "" : " contingencia=v" + versaoContingencia
+                                + " realizadaEm=" + origemContingencia.realizadaEm()));
         if (aprovadorId != null) {
             auditoria.registrar(lojaId, aprovadorId, "DESCONTO_APROVADO", "VENDA", vendaId.toString(),
                     "desconto=" + descontoTotal.toPlainString() + " operador=" + ator.usuarioId());
         }
         return new ResultadoVenda(obter(lojaId, vendaId), false);
+    }
+
+    /**
+     * Venda de contingência (PDV-04): só vale com a política vigente da loja, no terminal do turno e no meio
+     * permitido. Fiado e cliente identificado não existem aqui por construção (o contrato não os aceita), e
+     * desconto exige o gerente presente, que não está disponível sem rede. Devolve a versão da política aplicada.
+     */
+    private int conferirContingencia(UUID lojaId, UUID turnoId, Contingencia c, List<ItemVenda> itens,
+                                     List<PagamentoVenda> pagamentos) {
+        if (c.realizadaEm() == null) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CONTINGENCIA_DATA_INVALIDA",
+                    "Informe quando a venda foi concluída sem rede.");
+        }
+        if (itens.stream().anyMatch(i -> i.desconto().signum() > 0)) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CONTINGENCIA_DESCONTO_NAO_PERMITIDO",
+                    "Desconto exige a aprovação presencial do gerente e não vale em contingência.");
+        }
+        record TurnoRef(String terminal, OffsetDateTime abertoEm) {
+        }
+        TurnoRef turno = jdbc.sql("select terminal, aberto_em from turno_caixa where id = :id and loja_id = :l")
+                .param("id", turnoId).param("l", lojaId).query(TurnoRef.class).single();
+        OffsetDateTime agora = OffsetDateTime.now();
+        if (c.realizadaEm().isAfter(agora.plusMinutes(10)) || c.realizadaEm().isBefore(turno.abertoEm().minusMinutes(10))) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CONTINGENCIA_DATA_INVALIDA",
+                    "O horário informado da venda está fora do período do turno. Confira o relógio do terminal.");
+        }
+        boolean cartaoOuPix = pagamentos.stream().anyMatch(p -> p.meio() != Meio.DINHEIRO);
+        return contingencia.exigirVendaPermitida(lojaId, turno.terminal(), cartaoOuPix);
     }
 
     /**
@@ -454,7 +508,7 @@ public class VendaService {
                 where venda_id = :v and loja_id = :l order by meio, id
                 """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
         return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
-                l.total(), l.totalPago(), l.troco(), l.criadoEm(), itens, pagamentos);
+                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos);
     }
 
     // ---------- apoio ----------

@@ -63,7 +63,7 @@ describe('montarVenda', () => {
 
 const venda: VendaRegistrada = {
   id: 'v1', numero: 7, turnoId: 't1', operadorId: 'u1', status: 'CONCLUIDA', subtotal: 50, descontoTotal: 0, descontoAprovadorId: null,
-  total: 50, totalPago: 60, troco: 10, criadoEm: '2026-12-12T15:00:00Z',
+  total: 50, totalPago: 60, troco: 10, criadoEm: '2026-12-12T15:00:00Z', origem: 'ONLINE', realizadaEm: null,
   itens: [{ id: 'i1', produtoId: 'p1', sku: 'A', descricao: 'Arroz', unidade: 'UN', quantidade: 2, precoUnitario: 25, desconto: 0, total: 50 }],
   pagamentos: [{ id: 'g1', meio: 'DINHEIRO', valor: 60, referenciaExterna: null }],
 };

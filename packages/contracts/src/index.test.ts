@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteCaixa, clienteCatalogo, clienteCompras, clienteConfiguracao, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -546,5 +546,46 @@ describe('clienteCompras', () => {
     ).rejects.toMatchObject({ codigo: 'JUSTIFICATIVA_OBRIGATORIA' });
     expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/compras/pedidos/p%201/recebimentos');
     expect(JSON.parse(String(chamadas[0]?.init?.body)).chaveOperacao).toBe('e-1');
+  });
+});
+
+describe('clienteContingencia (PDV-04)', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('consulta a situação do terminal com o token Bearer e o terminal codificado', async () => {
+    chamadas.length = 0;
+    const situacao = { versao: 2, terminal: 'PDV 1', permitida: true };
+    const r = await clienteContingencia('loja 1', 'tok', 'http://api', f(situacao)).situacao('PDV 1');
+    expect(r).toEqual(situacao);
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/contingencia?terminal=PDV%201');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('grava a política com a versão que o cliente viu e propaga VERSAO_DESATUALIZADA', async () => {
+    chamadas.length = 0;
+    const c = clienteContingencia('l', 'tok', '', f({ versao: 3 }));
+    await c.gravarPolitica({ versao: 2, vendaAvulsa: true, cartaoPix: false, terminais: ['PDV-1'] });
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/contingencia/politica');
+    expect(chamadas[0]?.init?.method).toBe('PUT');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toEqual({ versao: 2, vendaAvulsa: true, cartaoPix: false, terminais: ['PDV-1'] });
+    const conflito = clienteContingencia('l', 'tok', '', f({ codigo: 'VERSAO_DESATUALIZADA', mensagem: 'x' }, 409));
+    await expect(conflito.gravarPolitica({ versao: 1, vendaAvulsa: false, cartaoPix: false, terminais: [] })).rejects.toMatchObject({ status: 409, codigo: 'VERSAO_DESATUALIZADA' });
+  });
+
+  it('a venda de contingência leva o horário do terminal no corpo', async () => {
+    chamadas.length = 0;
+    await clienteVendas('l', 'tok', '', f({ id: 'v1' })).finalizar({
+      chaveOperacao: 'k',
+      turnoId: 't',
+      itens: [{ produtoId: 'p', quantidade: 1 }],
+      pagamentos: [{ meio: 'DINHEIRO', valor: 10 }],
+      contingencia: { realizadaEm: '2026-12-12T10:00:00.000Z' },
+    });
+    expect(JSON.parse(String(chamadas[0]?.init?.body)).contingencia).toEqual({ realizadaEm: '2026-12-12T10:00:00.000Z' });
   });
 });
