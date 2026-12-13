@@ -937,6 +937,198 @@ export function clienteCompras(
   };
 }
 
+export type OrigemContaPagar = 'COMPRA' | 'DESPESA';
+export type SituacaoContaPagar = 'ABERTA' | 'PARCIAL' | 'QUITADA';
+export type MeioPagamentoContaPagar = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'CHEQUE' | 'OUTRO';
+
+export interface ParcelaContaPagar {
+  id: string;
+  numero: number;
+  vencimento: string;
+  valor: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  emAtraso: boolean;
+}
+
+/** Pagamento ou estorno. O estorno aponta para a baixa original, que nunca é alterada. */
+export interface BaixaContaPagar {
+  id: string;
+  parcelaId: string;
+  tipo: 'PAGAMENTO' | 'ESTORNO';
+  valor: number;
+  dataEfetiva: string;
+  meio?: string | null;
+  observacao?: string | null;
+  baixaOrigemId?: string | null;
+  operadorId: string;
+  criadoEm: string;
+}
+
+export interface ContaPagar {
+  id: string;
+  numero: number;
+  origem: OrigemContaPagar;
+  pedidoCompraId?: string | null;
+  fornecedorId?: string | null;
+  fornecedorNome?: string | null;
+  descricao: string;
+  categoria?: string | null;
+  documentoRef?: string | null;
+  valorTotal: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  criadoPor: string;
+  criadoEm: string;
+  parcelas: ParcelaContaPagar[];
+  baixas: BaixaContaPagar[];
+}
+
+export interface ResumoContaPagar {
+  id: string;
+  numero: number;
+  origem: OrigemContaPagar;
+  pedidoCompraId?: string | null;
+  fornecedorId?: string | null;
+  fornecedorNome?: string | null;
+  descricao: string;
+  documentoRef?: string | null;
+  valorTotal: number;
+  valorPago: number;
+  saldo: number;
+  situacao: SituacaoContaPagar;
+  proximoVencimento?: string | null;
+  criadoEm: string;
+}
+
+export interface ParcelaNova {
+  vencimento: string;
+  valor: number;
+}
+
+export interface NovaObrigacaoCompra {
+  pedidoId: string;
+  /** Gere uma vez por lançamento e reutilize no reenvio: a mesma chave nunca cria uma segunda obrigação. */
+  chaveOperacao: string;
+  descricao?: string;
+  categoria?: string;
+  documentoRef?: string;
+  parcelas: ParcelaNova[];
+}
+
+export interface NovaDespesa {
+  fornecedorId?: string;
+  chaveOperacao: string;
+  descricao: string;
+  categoria?: string;
+  documentoRef?: string;
+  parcelas: ParcelaNova[];
+}
+
+export interface NovoPagamentoContaPagar {
+  chaveOperacao: string;
+  valor: number;
+  /** Padrão: hoje. Não pode ser futura. */
+  dataPagamento?: string;
+  meio: MeioPagamentoContaPagar;
+  observacao?: string;
+}
+
+export interface ResultadoBaixaContaPagar {
+  baixa: BaixaContaPagar;
+  conta: ContaPagar;
+  repetido: boolean;
+}
+
+export interface DiaFluxoCaixa {
+  data: string;
+  pago: number;
+  estornado: number;
+  /** Realizado líquido: pago menos estornado na data efetiva. */
+  saidaRealizada: number;
+  /** Previsto: saldo em aberto das parcelas que vencem no dia. */
+  saidaPrevista: number;
+}
+
+export interface FluxoCaixa {
+  de: string;
+  ate: string;
+  hoje: string;
+  dias: DiaFluxoCaixa[];
+  totais: {
+    pago: number;
+    estornado: number;
+    saidaRealizada: number;
+    saidaPrevista: number;
+    saidaProjetada: number;
+    /** Saldo em aberto com vencimento anterior ao período. */
+    vencidoAntesDoPeriodo: number;
+  };
+}
+
+/**
+ * Cliente HTTP de contas a pagar e fluxo de caixa (FIN-01). Gerar obrigação e pagar exigem FINANCEIRO_GERENCIAR;
+ * estornar, ESTORNO_APROVAR; consultar, FINANCEIRO_CONSULTAR ou RELATORIO_CONSULTAR. Erros: OBRIGACAO_JA_GERADA,
+ * PEDIDO_NAO_FATURAVEL, VALOR_ACIMA_DO_SALDO, DATA_FUTURA, BAIXA_JA_ESTORNADA, BAIXA_NAO_ESTORNAVEL,
+ * CHAVE_OPERACAO_REUTILIZADA. Reenviar com a mesma `chaveOperacao` devolve o lançamento original (repetido).
+ */
+export function clienteFinanceiro(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/financeiro`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+  const contas = '/contas-pagar';
+  const consulta = (params: Record<string, string | number | undefined>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  return {
+    contas(
+      filtro: {
+        situacao?: SituacaoContaPagar;
+        origem?: OrigemContaPagar;
+        fornecedorId?: string;
+        vencimentoDe?: string;
+        vencimentoAte?: string;
+        limite?: number;
+        deslocamento?: number;
+      } = {},
+    ) {
+      return chamar<ResumoContaPagar[]>(`${contas}${consulta(filtro)}`);
+    },
+    conta: (contaId: string) => chamar<ContaPagar>(`${contas}/${id(contaId)}`),
+    /** Um pedido de compra gera uma única obrigação. */
+    gerarDeCompra: (obrigacao: NovaObrigacaoCompra) => chamar<ContaPagar>(`${contas}/compras`, 'POST', obrigacao),
+    gerarDespesa: (despesa: NovaDespesa) => chamar<ContaPagar>(`${contas}/despesas`, 'POST', despesa),
+    pagar: (contaId: string, parcelaId: string, pagamento: NovoPagamentoContaPagar) =>
+      chamar<ResultadoBaixaContaPagar>(`${contas}/${id(contaId)}/parcelas/${id(parcelaId)}/baixas`, 'POST', pagamento),
+    estornar: (contaId: string, baixaId: string, estorno: { chaveOperacao: string; motivo: string }) =>
+      chamar<ResultadoBaixaContaPagar>(`${contas}/${id(contaId)}/baixas/${id(baixaId)}/estornos`, 'POST', estorno),
+    /** Saídas por dia: realizado (pagamentos menos estornos) separado do previsto (saldo por vencimento). */
+    fluxoCaixa: (periodo: { de?: string; ate?: string } = {}) =>
+      chamar<FluxoCaixa>(`/fluxo-caixa${consulta(periodo)}`),
+  };
+}
+
 export type StatusTurnoCaixa = 'ABERTO' | 'FECHADO';
 export type TipoMovimentoCaixa = 'FUNDO_INICIAL' | 'SUPRIMENTO' | 'SANGRIA' | 'VENDA' | 'DEVOLUCAO';
 export type StatusMovimentoCaixa = 'CONFIRMADO' | 'PENDENTE' | 'REJEITADO';
