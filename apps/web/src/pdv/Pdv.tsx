@@ -1,10 +1,12 @@
 import {
   ErroApi,
+  type Cliente,
   type ComprovanteDados,
   type NovaVenda,
   type NovoPagamentoVenda,
   type Produto,
   type ResultadoPeriferico,
+  type SituacaoFiadoCliente,
   type TurnoCaixa,
   type VendaRegistrada,
   type clienteBalanca,
@@ -60,6 +62,15 @@ export interface ContingenciaPdv {
   guardar: (venda: NovaVenda, info: { totalCentavos: number; resumo: string; meios: string[]; terminal: string; versaoPolitica: number }) => Promise<{ numeroLocal: number }>;
 }
 
+/**
+ * Clientes na API (CLI-01): buscar e consultar o saldo de fiado. Só funcionam com a rede; sem ela o PDV não identifica
+ * cliente nem vende a prazo, porque o saldo não pode ser verificado. A API revalida tudo na finalização.
+ */
+export interface ServicoClientesPdv {
+  buscar: (q: string) => Promise<Cliente[]>;
+  fiado: (clienteId: string) => Promise<SituacaoFiadoCliente>;
+}
+
 /** Impressora do caixa (Desktop). Imprimir nunca chama a API de venda. */
 export interface ImpressaoPdv {
   imprimir: (dados: ComprovanteDados, opcoes: { reimpressao: boolean; abrirGaveta: boolean }) => Promise<ResultadoPeriferico>;
@@ -70,6 +81,8 @@ export interface PdvProps {
   balanca?: BalancaPdv;
   /** Com `vendas` e turno aberto, o PDV conclui a venda na API (DESK-02); sem elas, só monta o carrinho (PDV-01). */
   vendas?: ServicoVendasPdv;
+  /** Com ela, o pagamento permite identificar o cliente e vender a prazo (fiado), só com a rede. */
+  clientes?: ServicoClientesPdv;
   impressao?: ImpressaoPdv;
   /** Lê o peso da balança do terminal (Desktop), em kg. */
   pesar?: () => Promise<ResultadoPeriferico<number>>;
@@ -96,9 +109,12 @@ type Painel = 'venda' | 'pagamento' | 'recebimento' | 'comprovante' | 'limpar';
 /** Tentativa de venda em andamento. `incerta`: a API pode ter registrado a venda sem o PDV saber (rede, timeout). */
 interface Tentativa {
   chave: string;
-  forma: FormaId;
-  pagamento: NovoPagamentoVenda;
+  forma: FormaEscolhida;
+  /** Nulo na venda toda a prazo (fiado). */
+  pagamento: NovoPagamentoVenda | null;
   incerta: boolean;
+  /** Cliente identificado e fiado, fixos na tentativa para o reenvio levar o mesmo conteúdo. */
+  cliente?: { clienteId: string; nome: string; fiado?: { valor: number; prazoDias: 15 | 30 } };
 }
 
 interface Concluida {
@@ -127,13 +143,14 @@ export const FORMAS_PAGAMENTO = [
 ] as const;
 
 type FormaId = (typeof FORMAS_PAGAMENTO)[number]['id'];
+type FormaEscolhida = FormaId | 'FIADO';
 
 /**
  * PDV-01: carrinho operado só pelo teclado e pelo leitor (que "digita" o código e tecla Enter).
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
+export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -141,7 +158,13 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
   const [selecionado, setSelecionado] = useState(0);
   const [editando, setEditando] = useState<string | null>(null);
   const [painel, setPainel] = useState<Painel>('venda');
-  const [forma, setForma] = useState<FormaId>('DINHEIRO');
+  const [forma, setForma] = useState<FormaEscolhida>('DINHEIRO');
+  const [cliente, setCliente] = useState<Cliente | null>(null);
+  const [saldoCliente, setSaldoCliente] = useState<SituacaoFiadoCliente | null>(null);
+  const [consultaCliente, setConsultaCliente] = useState('');
+  const [achados, setAchados] = useState<Cliente[] | null>(null);
+  const [avisoCliente, setAvisoCliente] = useState<string | null>(null);
+  const [prazoFiado, setPrazoFiado] = useState<15 | 30>(15);
   const [pagamentoPronto, setPagamentoPronto] = useState<FormaId | null>(null);
   const [buscando, setBuscando] = useState(0);
   const [recebido, setRecebido] = useState('');
@@ -151,6 +174,7 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
   const [concluida, setConcluida] = useState<Concluida | null>(null);
   const [guardada, setGuardada] = useState<Guardada | null>(null);
   const tentativa = useRef<Tentativa | null>(null);
+  const clienteDaVenda = useRef<string | undefined>(undefined);
   const ultimaVenda = useRef<VendaRegistrada | null>(null);
   const campoRecebimento = useRef<HTMLInputElement>(null);
 
@@ -355,20 +379,76 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
       iniciarRecebimento(pendente.forma, pendente);
       return;
     }
+    setAvisoCliente(null);
     setPainel('pagamento');
   }
 
-  function iniciarRecebimento(formaEscolhida: FormaId, pendente: Tentativa | null = null) {
+  /** Busca o cliente cadastrado (nome, CPF/CNPJ ou telefone). Só com a rede: o saldo de fiado vem da API. */
+  async function buscarCliente() {
+    if (!clientes) return;
+    const q = consultaCliente.trim();
+    if (q.length < 2) {
+      setAvisoCliente('Digite ao menos 2 caracteres do nome, CPF/CNPJ ou telefone.');
+      return;
+    }
+    if (!online) {
+      setAvisoCliente('Sem conexão: não é possível identificar o cliente nem vender a prazo, porque o saldo não pode ser verificado.');
+      return;
+    }
+    try {
+      const lista = await clientes.buscar(q);
+      setAchados(lista);
+      setAvisoCliente(lista.length === 0 ? 'Nenhum cliente encontrado. Cadastre o cliente antes de vender a prazo.' : null);
+    } catch (e) {
+      setAvisoCliente(`Não foi possível buscar clientes (${mensagemDeErro(e)}).`);
+    }
+  }
+
+  async function escolherCliente(c: Cliente) {
+    if (!clientes) return;
+    setAvisoCliente(null);
+    try {
+      const saldo = await clientes.fiado(c.id);
+      setCliente(c);
+      setSaldoCliente(saldo);
+      setAchados(null);
+      setConsultaCliente('');
+      if (saldo.bloqueado && forma === 'FIADO') setForma('DINHEIRO');
+    } catch (e) {
+      setAvisoCliente(`Não foi possível consultar o saldo de fiado de ${c.nome} (${mensagemDeErro(e)}). Sem o saldo, o cliente não é identificado.`);
+    }
+  }
+
+  function removerCliente() {
+    setCliente(null);
+    setSaldoCliente(null);
+    setAvisoCliente(null);
+    if (forma === 'FIADO') setForma('DINHEIRO');
+  }
+
+  /** Fiado disponível: com a rede, cliente cadastrado escolhido e sem saldo em aberto. */
+  const fiadoLiberado = Boolean(clientes && online && cliente && saldoCliente && !saldoCliente.bloqueado);
+
+  function iniciarRecebimento(formaEscolhida: FormaEscolhida, pendente: Tentativa | null = null) {
     setForma(formaEscolhida);
-    setRecebido(pendente ? centavosParaCampo(Math.round(pendente.pagamento.valor * 100)) : formaEscolhida === 'DINHEIRO' ? centavosParaCampo(total) : '');
-    setReferencia(pendente?.pagamento.referenciaExterna ?? '');
+    setRecebido(pendente?.pagamento ? centavosParaCampo(Math.round(pendente.pagamento.valor * 100)) : formaEscolhida === 'DINHEIRO' ? centavosParaCampo(total) : '');
+    setReferencia(pendente?.pagamento?.referenciaExterna ?? '');
+    if (pendente?.cliente?.fiado) setPrazoFiado(pendente.cliente.fiado.prazoDias);
     setErroVenda(pendente?.incerta ? 'A venda anterior não teve confirmação. Enter reenvia a mesma operação: a API não cobra nem baixa estoque duas vezes.' : null);
     setPainel('recebimento');
   }
 
   function confirmarForma() {
+    if (forma === 'FIADO' && !fiadoLiberado) {
+      setAvisoCliente('Para vender a prazo, identifique um cliente cadastrado e sem fiado em aberto.');
+      return;
+    }
+    if (cliente && saldoCliente?.bloqueado) {
+      setAvisoCliente(`Cliente com fiado em aberto (${formatarMoeda(Math.round(saldoCliente.saldoEmAberto * 100))}): a venda fica bloqueada até a quitação integral. Remova o cliente para seguir sem identificação.`);
+      return;
+    }
     if (vendas) iniciarRecebimento(forma);
-    else {
+    else if (forma !== 'FIADO') {
       setPagamentoPronto(forma);
       setPainel('venda');
     }
@@ -394,13 +474,31 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
     }
     let t = tentativa.current;
     if (!t) {
-      const v = validarPagamento(total, forma, { recebido, referencia });
-      if (!v.ok) {
-        setErroVenda(v.erro);
+      // Sem rede não há cliente identificado nem fiado: o saldo não pode ser verificado (a API também recusa).
+      if (!online && (cliente || forma === 'FIADO')) {
+        setErroVenda('Sem conexão: cliente identificado e venda a prazo exigem o saldo de fiado confirmado pelo servidor. Volte e remova o cliente para a venda avulsa, ou aguarde a rede. O carrinho foi mantido.');
         return;
       }
-      t = { chave: novaChaveOperacao(), forma, pagamento: v.pagamento, incerta: false };
+      const identificado = cliente ? { clienteId: cliente.id, nome: cliente.nome } : undefined;
+      if (forma === 'FIADO') {
+        if (!identificado || !fiadoLiberado || total <= 0) {
+          setErroVenda('Venda a prazo exige cliente cadastrado e sem fiado em aberto.');
+          return;
+        }
+        t = { chave: novaChaveOperacao(), forma, pagamento: null, incerta: false, cliente: { ...identificado, fiado: { valor: total / 100, prazoDias: prazoFiado } } };
+      } else {
+        const v = validarPagamento(total, forma, { recebido, referencia });
+        if (!v.ok) {
+          setErroVenda(v.erro);
+          return;
+        }
+        t = { chave: novaChaveOperacao(), forma, pagamento: v.pagamento, incerta: false, cliente: identificado };
+      }
       tentativa.current = t;
+    }
+    if (!online && t.cliente) {
+      setErroVenda('Sem conexão: a venda com cliente identificado só é confirmada com a rede. Reenvie ao voltar a conexão. O carrinho foi mantido.');
+      return;
     }
     if (!online && contingencia) {
       await guardarEmContingencia(t, contingencia);
@@ -411,16 +509,21 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
     try {
       let venda: VendaRegistrada | null = null;
       // Após retorno incerto de cartão ou Pix, consulta pela referência original antes de reenviar.
-      if (t.incerta && t.pagamento.referenciaExterna) {
+      if (t.incerta && t.pagamento?.referenciaExterna) {
         venda = await vendas.localizarPorReferencia(t.pagamento.referenciaExterna).catch(() => null);
       }
-      venda ??= await vendas.finalizar(montarVenda(carrinhoAtual.current, turno.id, t.pagamento, t.chave));
+      venda ??= await vendas.finalizar(montarVenda(carrinhoAtual.current, turno.id, t.pagamento, t.chave, t.cliente));
+      clienteDaVenda.current = t.cliente?.nome;
       concluir(venda);
     } catch (e) {
       if (e instanceof ErroApi && e.status < 500) {
         // Recusa definitiva da API: nada foi registrado, a tentativa acaba e o carrinho continua.
         tentativa.current = null;
         setErroVenda(`Venda não registrada: ${mensagemDeErro(e)} O carrinho foi mantido.`);
+        // Cliente bloqueado ou inválido: a situação mudou no servidor; o PDV mostra o aviso e relê o saldo ao reabrir.
+        if (e instanceof ErroApi && ['CLIENTE_BLOQUEADO_FIADO', 'CLIENTE_INVALIDO', 'CLIENTE_INATIVO'].includes(e.codigo)) {
+          removerCliente();
+        }
       } else {
         t.incerta = true;
         setErroVenda('Sem confirmação do servidor (rede ou tempo esgotado). A venda pode ou não ter sido registrada: tecle Enter para reenviar a mesma operação, sem cobrança duplicada.');
@@ -432,7 +535,7 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
 
   /** Sem rede: guarda a venda no aparelho com a chave já gerada. Enviar de novo nunca duplica cobrança nem baixa. */
   async function guardarEmContingencia(t: Tentativa, c: ContingenciaPdv) {
-    if (!turno) return;
+    if (!turno || !t.pagamento) return;
     if (t.forma !== 'DINHEIRO' && !c.aceitaCartaoPix) {
       tentativa.current = null;
       setErroVenda('Sem rede a loja só aceita dinheiro: cartão e Pix exigem a confirmação do servidor. Escolha dinheiro ou aguarde a rede. O carrinho foi mantido.');
@@ -470,6 +573,12 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
     tentativa.current = null;
     ultimaVenda.current = venda;
     setGuardada(null);
+    setCliente(null);
+    setSaldoCliente(null);
+    setAchados(null);
+    setConsultaCliente('');
+    setAvisoCliente(null);
+    setPrazoFiado(15);
     despachar({ tipo: 'limpar' });
     setPagamentoPronto(null);
     setSelecionado(0);
@@ -483,7 +592,7 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
   async function imprimir(venda: VendaRegistrada, reimpressao: boolean) {
     if (!impressao) return;
     setConcluida({ venda, impressao: 'imprimindo' });
-    const dados = comprovanteDaVenda(venda, { loja, operador, terminal: turno?.terminal ?? '-' });
+    const dados = comprovanteDaVenda(venda, { loja, operador, terminal: turno?.terminal ?? '-', cliente: clienteDaVenda.current });
     let resultado: ResultadoPeriferico;
     try {
       resultado = await impressao.imprimir(dados, { reimpressao, abrirGaveta: !reimpressao && pedeGaveta(venda) });
@@ -634,6 +743,14 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
       if (!enviando) setPainel('venda');
       return;
     }
+    // Campo de busca de cliente: as teclas 1–5 e Enter são do campo, não da escolha da forma.
+    if (painel === 'pagamento' && e.target instanceof HTMLInputElement && e.target.id === 'pdv-cliente') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void buscarCliente();
+      }
+      return;
+    }
     if (painel === 'recebimento') {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -659,6 +776,10 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
       if (f) {
         e.preventDefault();
         setForma(f.id);
+      } else if (e.key === '5' && clientes && vendas) {
+        e.preventDefault();
+        if (fiadoLiberado) setForma('FIADO');
+        else setAvisoCliente('Para vender a prazo, identifique um cliente cadastrado e sem fiado em aberto, com a rede disponível.');
       } else if (e.key === 'Enter') {
         e.preventDefault();
         confirmarForma();
@@ -840,17 +961,71 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
                   </p>
                 )}
                 <fieldset>
-                  <legend>Escolha com 1–4 ou ↑↓ e confirme com Enter</legend>
+                  <legend>Escolha com {clientes ? '1–5' : '1–4'} ou ↑↓ e confirme com Enter</legend>
                   {FORMAS_PAGAMENTO.map((f) => (
                     <label key={f.id}>
                       <input type="radio" name="forma" checked={forma === f.id} onChange={() => setForma(f.id)} />
                       {f.tecla} · {f.nome}
                     </label>
                   ))}
-                  <label className="is-desabilitado">
-                    <input type="radio" name="forma" disabled />5 · Fiado — indisponível até o cadastro de clientes (CLI-01) e a decisão da loja
-                  </label>
+                  {clientes && vendas ? (
+                    <label className={fiadoLiberado ? undefined : 'is-desabilitado'}>
+                      <input type="radio" name="forma" checked={forma === 'FIADO'} disabled={!fiadoLiberado} onChange={() => setForma('FIADO')} />
+                      5 · Fiado (a prazo){fiadoLiberado ? '' : ' — exige a rede e um cliente cadastrado sem fiado em aberto'}
+                    </label>
+                  ) : (
+                    <label className="is-desabilitado">
+                      <input type="radio" name="forma" disabled />5 · Fiado — indisponível sem o caixa aberto, a rede e a identificação do cliente cadastrado
+                    </label>
+                  )}
                 </fieldset>
+                {clientes && vendas && (
+                  <fieldset data-testid="cliente-venda">
+                    <legend>Cliente (obrigatório no fiado)</legend>
+                    {cliente && saldoCliente ? (
+                      <>
+                        <p>
+                          <strong>{cliente.nome}</strong> · {cliente.documento}
+                        </p>
+                        <p role="status" className={saldoCliente.bloqueado ? 'pdv__aviso pdv__aviso--erro' : 'pdv__aviso'} data-testid="saldo-cliente">
+                          {saldoCliente.bloqueado
+                            ? `✖ Fiado em aberto: ${formatarMoeda(Math.round(saldoCliente.saldoEmAberto * 100))}${saldoCliente.saldoVencido > 0 ? ` (vencido ${formatarMoeda(Math.round(saldoCliente.saldoVencido * 100))})` : ''}. Venda bloqueada até a quitação integral.`
+                            : '✔ Sem fiado em aberto.'}
+                        </p>
+                        <button type="button" onClick={removerCliente} disabled={tentativa.current !== null}>
+                          Remover cliente
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <label htmlFor="pdv-cliente">Buscar cliente (nome, CPF/CNPJ ou telefone) e tecle Enter</label>
+                        <input
+                          id="pdv-cliente"
+                          value={consultaCliente}
+                          onChange={(e) => setConsultaCliente(e.target.value)}
+                          autoComplete="off"
+                          disabled={!online}
+                        />
+                        {achados && achados.length > 0 && (
+                          <ul aria-label="Clientes encontrados">
+                            {achados.map((c) => (
+                              <li key={c.id}>
+                                <button type="button" onClick={() => void escolherCliente(c)}>
+                                  {c.nome} · {c.documento}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                    {avisoCliente && (
+                      <p role="alert" className="pdv__aviso pdv__aviso--erro">
+                        {avisoCliente}
+                      </p>
+                    )}
+                  </fieldset>
+                )}
                 <div className="pdv__acoes">
                   <button
                     type="button"
@@ -866,9 +1041,25 @@ export function Pdv({ balanca, catalogo, loja, operador, turno, online = true, r
             ) : painel === 'recebimento' ? (
               <>
                 <h2>
-                  {FORMAS_PAGAMENTO.find((f) => f.id === forma)?.nome} · {formatarMoeda(total)}
+                  {forma === 'FIADO' ? 'Fiado (a prazo)' : FORMAS_PAGAMENTO.find((f) => f.id === forma)?.nome} · {formatarMoeda(total)}
                 </h2>
-                {forma === 'DINHEIRO' ? (
+                {forma === 'FIADO' ? (
+                  <>
+                    <p data-testid="resumo-fiado">
+                      Cliente: <strong>{tentativa.current?.cliente?.nome ?? cliente?.nome}</strong>. O valor total fica a prazo e o cliente fica bloqueado para novas vendas até a quitação integral.
+                    </p>
+                    <fieldset disabled={enviando || tentativa.current !== null}>
+                      <legend>Prazo</legend>
+                      {([15, 30] as const).map((dias) => (
+                        <label key={dias}>
+                          <input type="radio" name="prazo-fiado" checked={prazoFiado === dias} onChange={() => setPrazoFiado(dias)} />
+                          {dias} dias
+                        </label>
+                      ))}
+                    </fieldset>
+                    <p className="pdv__ajuda">O vencimento é calculado pela API a partir da data da venda; nada entra no caixa agora.</p>
+                  </>
+                ) : forma === 'DINHEIRO' ? (
                   <>
                     <label htmlFor="pdv-recebido">Valor recebido (R$)</label>
                     <input

@@ -106,6 +106,10 @@ export function linhasDoComprovante(c: ComprovanteDados, largura: number, reimpr
     saida.push(colunas(NOME_MEIO[p.meio], moeda(p.valor), largura));
     if (p.referenciaExterna) saida.push(...quebrar(`  Ref. ${p.referenciaExterna}`, largura));
   }
+  if (c.fiado) {
+    saida.push(colunas('A prazo (fiado)', moeda(c.fiado.valor), largura));
+    saida.push(...quebrar(`  Cliente: ${c.fiado.cliente}`, largura));
+  }
   if (c.troco > 0) saida.push(colunas('Troco', moeda(c.troco), largura));
   saida.push(linha);
   if (reimpressao) saida.push('*** REIMPRESSÃO: mesma venda ***');

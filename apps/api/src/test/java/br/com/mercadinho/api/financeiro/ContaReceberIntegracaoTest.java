@@ -333,7 +333,7 @@ class ContaReceberIntegracaoTest {
 
     @Test
     void fiadoGeraTituloComVencimentoBloqueiaClienteECobraBaixaEmOutroTurno() throws Exception {
-        UUID cliente = UUID.randomUUID();
+        UUID cliente = novoCliente();
         JsonNode venda = vender("v-fi", "10", "{\"meio\":\"DINHEIRO\",\"valor\":100.00}");
         BigDecimal estoqueAntes = saldoEstoque();
         int vendasAntes = contagem("venda");
@@ -430,7 +430,7 @@ class ContaReceberIntegracaoTest {
 
     @Test
     void fiadoValidaPrazoValorVendaEUmTituloPorVenda() throws Exception {
-        UUID cliente = UUID.randomUUID();
+        UUID cliente = novoCliente();
         JsonNode venda = vender("v-v", "3", "{\"meio\":\"DINHEIRO\",\"valor\":30.00}");
         postar(caixa, "/contas-receber/fiado", fiado(venda, cliente, "p-1", "30.00", 20)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value("PRAZO_FIADO_INVALIDO"));
@@ -441,7 +441,7 @@ class ContaReceberIntegracaoTest {
                 .andExpect(status().isBadRequest());
         postar(caixa, "/contas-receber/fiado", fiado(venda, cliente, "p-5", "10.00", 30)).andExpect(status().isCreated());
         // outra chave para a mesma venda não gera segundo título, mesmo de outro cliente
-        postar(caixa, "/contas-receber/fiado", fiado(venda, UUID.randomUUID(), "p-6", "10.00", 30)).andExpect(status().isConflict())
+        postar(caixa, "/contas-receber/fiado", fiado(venda, novoCliente(), "p-6", "10.00", 30)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value("FIADO_JA_GERADO"));
         // venda cancelada não gera título
         JsonNode cancelada = vender("v-c", "1", "{\"meio\":\"DINHEIRO\",\"valor\":10.00}");
@@ -451,13 +451,13 @@ class ContaReceberIntegracaoTest {
                 .content("{\"chaveOperacao\":\"c-1\",\"turnoId\":\"" + turnoGerente + "\",\"motivo\":\"Cliente desistiu\","
                         + "\"restituicoes\":[{\"meio\":\"DINHEIRO\",\"valor\":10.00}]}"))
                 .andExpect(status().isCreated());
-        postar(caixa, "/contas-receber/fiado", fiado(cancelada, UUID.randomUUID(), "p-7", "10.00", null))
+        postar(caixa, "/contas-receber/fiado", fiado(cancelada, novoCliente(), "p-7", "10.00", null))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("VENDA_CANCELADA"));
     }
 
     @Test
     void fiadoDoMesmoClienteSimultaneoGeraUmTituloSo() throws Exception {
-        UUID cliente = UUID.randomUUID();
+        UUID cliente = novoCliente();
         List<JsonNode> vendas = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             vendas.add(vender("vs-" + i, "1", "{\"meio\":\"DINHEIRO\",\"valor\":10.00}"));
@@ -673,7 +673,7 @@ class ContaReceberIntegracaoTest {
                 .andExpect(status().isCreated()));
         assertThat(est.get("baixa").get("tipo").asText()).isEqualTo("ESTORNO");
         assertThat(auditorias("CONTA_RECEBER_ESTORNO")).isEqualTo(1);
-        UUID cliente = UUID.randomUUID();
+        UUID cliente = novoCliente();
         JsonNode v2 = vender("v-p2", "1", "{\"meio\":\"DINHEIRO\",\"valor\":10.00}");
         postar(caixa, "/contas-receber/fiado", fiado(v2, cliente, "pp-6", "10.00", null)).andExpect(status().isCreated());
         assertThat(auditorias("FIADO_GERADO")).isEqualTo(1);
@@ -720,6 +720,16 @@ class ContaReceberIntegracaoTest {
         return "{\"pagamentoId\":\"" + pagamentoId + "\",\"chaveOperacao\":\"" + chave + "\",\"intermediario\":\"" + intermediario
                 + "\",\"liquidado\":" + liquidado + (dataLiquidacao == null ? "" : ",\"dataLiquidacao\":\"" + dataLiquidacao + "\"")
                 + ",\"parcelas\":[" + String.join(",", parcelas) + "]}";
+    }
+
+    /** Cliente cadastrado da loja 1 (CLI-01): o fiado exige cadastro válido. */
+    UUID novoCliente() {
+        UUID id = UUID.randomUUID();
+        UUID usuario = jdbc.queryForObject("select usuario_id from vinculo_loja where loja_id = ? limit 1", UUID.class, loja1);
+        String doc = String.format("%014d", Math.abs(id.getMostSignificantBits() % 100000000000000L));
+        jdbc.update("insert into cliente (id, loja_id, nome, nome_normalizado, documento, criado_por) values (?,?,?,?,?,?)",
+                id, loja1, "Cliente " + id, "cliente " + id, doc, usuario);
+        return id;
     }
 
     String fiado(JsonNode venda, UUID cliente, String chave, String valor, Integer prazo) {

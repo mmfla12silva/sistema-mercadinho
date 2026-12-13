@@ -33,8 +33,17 @@ export function validarPagamento(
   return { ok: true, pagamento: { meio, valor: totalCentavos / 100, referenciaExterna: referencia }, trocoCentavos: 0 };
 }
 
-/** Corpo da venda a partir do carrinho: preço exibido vai em `precoEsperado` para a API recusar preço defasado. */
-export function montarVenda(carrinho: Carrinho, turnoId: string, pagamento: NovoPagamentoVenda, chaveOperacao: string): NovaVenda {
+/**
+ * Corpo da venda a partir do carrinho: preço exibido vai em `precoEsperado` para a API recusar preço defasado.
+ * `pagamento` é nulo na venda toda a prazo; `cliente` identifica o cliente cadastrado (e o fiado, quando houver).
+ */
+export function montarVenda(
+  carrinho: Carrinho,
+  turnoId: string,
+  pagamento: NovoPagamentoVenda | null,
+  chaveOperacao: string,
+  cliente?: { clienteId: string; fiado?: { valor: number; prazoDias: 15 | 30 } },
+): NovaVenda {
   return {
     chaveOperacao,
     turnoId,
@@ -43,7 +52,9 @@ export function montarVenda(carrinho: Carrinho, turnoId: string, pagamento: Novo
       quantidade: i.quantidadeMilesimos / MILESIMOS,
       precoEsperado: i.precoCentavos / 100,
     })),
-    pagamentos: [pagamento],
+    pagamentos: pagamento ? [pagamento] : [],
+    ...(cliente ? { clienteId: cliente.clienteId } : {}),
+    ...(cliente?.fiado ? { fiado: cliente.fiado } : {}),
   };
 }
 

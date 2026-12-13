@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteEstoque, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -760,5 +760,38 @@ describe('clienteContingencia (PDV-04)', () => {
       contingencia: { realizadaEm: '2026-12-12T10:00:00.000Z' },
     });
     expect(JSON.parse(String(chamadas[0]?.init?.body)).contingencia).toEqual({ realizadaEm: '2026-12-12T10:00:00.000Z' });
+  });
+});
+
+describe('clienteClientes', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cadastra, busca e consulta o saldo de fiado com o token Bearer', async () => {
+    chamadas.length = 0;
+    const c = clienteClientes('loja 1', 'tok', 'http://api', f({ id: 'c1' }));
+    await c.cadastrar({ nome: 'Maria da Silva', documento: '529.982.247-25' });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/clientes');
+    expect(chamadas[0]?.init?.method).toBe('POST');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    await c.buscar('maria', { limite: 10 });
+    expect(chamadas[1]?.url).toBe('http://api/api/v1/lojas/loja%201/clientes?q=maria&limite=10');
+    await c.fiado('c 1');
+    expect(chamadas[2]?.url).toBe('http://api/api/v1/lojas/loja%201/clientes/c%201/fiado');
+    await c.historico('c1');
+    expect(chamadas[3]?.url).toBe('http://api/api/v1/lojas/loja%201/clientes/c1/historico');
+    await c.porDocumento('529.982.247-25');
+    expect(chamadas[4]?.url).toBe('http://api/api/v1/lojas/loja%201/clientes/documento/529.982.247-25');
+    await c.alterar('c1', { ativo: false });
+    expect(chamadas[5]?.init?.method).toBe('PUT');
+  });
+
+  it('propaga o cadastro duplicado com o código da API', async () => {
+    const c = clienteClientes('l', 'tok', '', f({ codigo: 'CLIENTE_DUPLICADO', mensagem: 'Já existe' }, 409));
+    await expect(c.cadastrar({ nome: 'Maria da Silva', documento: '52998224725' })).rejects.toBeInstanceOf(ErroApi);
   });
 });
