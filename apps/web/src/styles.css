@@ -120,7 +120,9 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
   .shell[data-menu='recolhido'] { --lateral-w: 3.75rem; }
   .shell__nav { inset: var(--cabecalho-h) auto var(--rodape-h) 0; width: var(--lateral-w); box-sizing: border-box; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem; overflow-y: auto; background: #fff; border-right: 1px solid #94a3b8; transition: width 0.18s ease; }
   .shell__nav button { justify-content: flex-start; display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0 0.6rem; text-align: left; border-color: transparent; }
-  .shell__nav button[aria-pressed='true'] { border-color: var(--cor-primaria); }
+  .shell__nav button[aria-pressed='true'] { border-color: transparent; background: var(--ativo); box-shadow: inset 4px 0 0 var(--cor-primaria); font-weight: 700; }
+  .shell__grupo { padding: 0.6rem 0.75rem 0.1rem; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: #475569; }
+  .shell[data-menu='recolhido'] .shell__grupo { display: none; }
   .shell__nav .shell__alternar { justify-content: center; }
   .shell[data-menu='recolhido'] .shell__rotulo { display: none; }
   .shell__conteudo { margin: var(--cabecalho-h) 0 0 var(--lateral-w); padding-bottom: var(--rodape-h); transition: margin-left 0.18s ease; }
@@ -219,3 +221,41 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .gestao__suave { word-break: break-all; font-size: 0.9rem; }
 .gestao [role="tab"][aria-selected="true"] { background: rgba(15, 118, 110, 0.14); font-weight: 700; }
 .gestao__lista li { padding: 0.15rem 0; }
+
+/* ---------- PDV modelo 2: produtos de toque e carrinho em colunas ---------- */
+.pdv__grade h2 { margin: 0.25rem 0 0.5rem; font-size: 1.05rem; }
+.pdv__produtos { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.6rem; }
+.pdv__produto { min-height: 5.5rem; display: grid; align-content: space-between; gap: 0.25rem; text-align: left; padding: 0.6rem; background: #fff; color: var(--cor-texto); border: 2px solid var(--borda); border-radius: 0.75rem; }
+.pdv__produto:hover:not(:disabled) { border-color: var(--cor-primaria); }
+.pdv__produto b { line-height: 1.2; font-weight: 600; }
+.pdv__produto span { font-weight: 800; font-size: 1.1rem; }
+@media (min-width: 56rem) {
+  .pdv { display: grid; grid-template-columns: minmax(0, 1fr) 26rem; grid-template-rows: auto minmax(0, 1fr); gap: 0 1.25rem; align-items: start; }
+  .pdv__topo { grid-column: 1 / -1; }
+  .pdv__esq { min-width: 0; }
+  .pdv__dir { position: sticky; top: calc(var(--cabecalho-h) + 0.5rem); display: grid; grid-template-rows: minmax(0, 1fr) auto; max-height: calc(100dvh - var(--cabecalho-h) - var(--rodape-h) - 1.5rem); background: #fff; border: 2px solid var(--borda); border-radius: 0.75rem; overflow: hidden; }
+  .pdv__dir .pdv__carrinho { overflow: auto; padding: 0 0.75rem; }
+  .pdv__dir .pdv__total { position: static; padding: 0.75rem; border-top: 3px solid var(--cor-primaria); justify-content: flex-start; }
+  .pdv__dir .pdv__total > div { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; }
+  .pdv__dir .pdv__total strong { font-size: 2.4rem; }
+  .pdv__dir .pdv__total button { flex: 1 1 8rem; min-height: 2.75rem; }
+  .pdv__dir .pdv__total button:first-of-type { flex: 1 1 100%; min-height: 3.5rem; font-size: 1.2rem; }
+}
+
+@media (max-width: 47.99rem) { .shell__grupo { display: none; } }
+main:has(.pdv) { max-width: 92rem; }
+
+/* ---------- Layout F: cartões e janela central (Produtos e Acesso) ---------- */
+.gestao__cartoes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.75rem; }
+.gestao__cartao, .gestao__cartao--fixo { width: 100%; height: 100%; display: grid; gap: 0.3rem; align-content: start; text-align: left; padding: 0.85rem; background: #fff; color: var(--cor-texto); border: 2px solid var(--borda); border-radius: 0.75rem; }
+.gestao__cartao:hover { border-color: var(--cor-primaria); }
+.gestao__sku { color: #475569; font-size: 0.8rem; word-break: break-all; }
+.gestao__preco { font-size: 1.35rem; font-weight: 800; }
+.gestao__preco small { font-weight: 400; color: #475569; font-size: 0.85rem; }
+.gestao__etiqueta { width: fit-content; padding: 0.1rem 0.55rem; border-radius: 99px; font-size: 0.8rem; font-weight: 600; background: #e2e8f0; color: #475569; }
+.gestao__etiqueta--ok { background: #dcfce7; color: #166534; }
+.gestao__acoes-cartao { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.3rem; }
+.janela { position: fixed; inset: 0; z-index: 40; background: rgb(15 23 42 / 0.5); display: grid; place-items: center; padding: 1rem; }
+.janela__caixa { background: #fff; border-radius: 1rem; width: min(34rem, 100%); max-height: 100%; overflow: auto; padding: 1rem 1.1rem; box-shadow: 0 20px 50px rgb(15 23 42 / 0.4); outline: none; }
+.janela__topo { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+.janela__topo h3 { margin: 0; }

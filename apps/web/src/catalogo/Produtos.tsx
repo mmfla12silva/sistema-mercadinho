@@ -1,5 +1,6 @@
 import { ErroApi, type NovoProduto, type PrecoHistorico, type Produto, type Unidade } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Janela } from '../layout/Janela';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoProdutos {
@@ -51,7 +52,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
   return (
     <section className="gestao" aria-label="Produtos">
       <h2>Produtos</h2>
-      {ok && (
+      {ok && !novo && !selecionado && (
         <p role="status" aria-live="polite" className="estado estado--ok">
           ✔ {ok}
         </p>
@@ -81,58 +82,46 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
         </button>
       </div>
 
-      <div className="gestao__duas">
-        <div>
-          {lista === null ? (
-            <p>Carregando produtos…</p>
-          ) : lista.length === 0 ? (
-            <p>Nenhum produto encontrado.</p>
-          ) : (
-            <div className="gestao__rolagem">
-            <table className="gestao__tabela">
-              <thead>
-                <tr>
-                  <th scope="col">SKU</th>
-                  <th scope="col">Descrição</th>
-                  <th scope="col">Un.</th>
-                  <th scope="col">Preço</th>
-                  <th scope="col">Situação</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lista.map((p) => (
-                  <tr key={p.id} aria-selected={selecionado?.id === p.id}>
-                    <td>{p.sku}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="gestao__link"
-                        onClick={() => {
-                          setSelecionado(p);
-                          setNovo(false);
-                          setOk(null);
-                        }}
-                      >
-                        {p.descricao}
-                      </button>
-                    </td>
-                    <td>{p.unidade}</td>
-                    <td>{reais(p.preco)}</td>
-                    <td>{p.ativo ? '✔ Ativo' : '⏸ Inativo'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
+      {lista === null ? (
+        <p>Carregando produtos…</p>
+      ) : lista.length === 0 ? (
+        <p>Nenhum produto encontrado.</p>
+      ) : (
+        <ul className="gestao__cartoes" aria-label="Lista de produtos">
+          {lista.map((p) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                className="gestao__cartao"
+                onClick={() => {
+                  setSelecionado(p);
+                  setNovo(false);
+                  setOk(null);
+                }}
+              >
+                <span className="gestao__sku">{p.sku}</span>
+                <strong>{p.descricao}</strong>
+                <span className="gestao__preco">
+                  {reais(p.preco)} <small>/ {p.unidade}</small>
+                </span>
+                <span className={p.ativo ? 'gestao__etiqueta gestao__etiqueta--ok' : 'gestao__etiqueta'}>{p.ativo ? '✔ Ativo' : '⏸ Inativo'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {(novo || selecionado) && (
+        <Janela titulo={novo ? 'Novo produto' : `Produto ${selecionado!.sku}`} aoFechar={() => { setNovo(false); setSelecionado(null); }}>
+          {ok && (
+            <p role="status" aria-live="polite" className="estado estado--ok">
+              ✔ {ok}
+            </p>
           )}
-        </div>
-        <div>
           {novo && <NovoProdutoForm servico={servico} aoCriar={(p) => aoSalvar(p, `Produto ${p.sku} cadastrado.`)} aoCancelar={() => setNovo(false)} />}
-          {selecionado && !novo && (
-            <EditarProduto key={selecionado.id} servico={servico} produto={selecionado} aoMudar={(p, t) => aoSalvar(p, t)} />
-          )}
-        </div>
-      </div>
+          {selecionado && !novo && <EditarProduto key={selecionado.id} servico={servico} produto={selecionado} aoMudar={(p, t) => aoSalvar(p, t)} />}
+        </Janela>
+      )}
     </section>
   );
 }

@@ -65,7 +65,7 @@ describe('Produtos', () => {
 
   it('altera o preço com motivo, recusa preço igual e gerencia códigos', async () => {
     const servico = montar();
-    fireEvent.click(await screen.findByRole('button', { name: 'Arroz 5kg' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
     fireEvent.submit(screen.getByRole('form', { name: 'Preço do produto' }));
     expect(screen.getByRole('alert').textContent).toMatch(/preço vigente/);
     preencher('Novo preço (R$)', '27,00');
@@ -81,7 +81,7 @@ describe('Produtos', () => {
 
   it('inativa o produto pelos dados', async () => {
     const servico = montar();
-    fireEvent.click(await screen.findByRole('button', { name: 'Arroz 5kg' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
     fireEvent.click(screen.getByLabelText(/Ativo/));
     fireEvent.submit(screen.getByRole('form', { name: 'Dados do produto' }));
     await waitFor(() => expect(servico.atualizar).toHaveBeenCalledWith('p1', { descricao: 'Arroz 5kg', unidade: 'UN', ativo: false, pesavel: false }));

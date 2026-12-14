@@ -34,6 +34,7 @@ import {
   formatarMoeda,
   formatarQuantidade,
   lerQuantidade,
+  unidadeInteira,
 } from './dinheiro';
 
 export type CatalogoPdv = Pick<ReturnType<typeof clienteCatalogo>, 'porCodigo' | 'buscar'>;
@@ -248,6 +249,19 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     setAviso({ nivel: 'erro', texto: 'Há uma venda sem confirmação. Tecle F2 e reenvie para conferir antes de mexer no carrinho.' });
     return true;
   }
+
+  // Produtos de toque (modelo 2 do PDV): os ativos do catálogo, só de unidade contável (peso entra pela balança ou pelo código).
+  const [rapidos, setRapidos] = useState<Produto[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    Promise.resolve(catalogo.buscar({ limite: 24 })).then(
+      (lista) => vivo && setRapidos((lista ?? []).filter((p) => p.ativo && !p.pesavel && unidadeInteira(p.unidade))),
+      () => vivo && setRapidos([]),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [catalogo, online]);
 
   function adicionar(produto: Produto, quantidade: string | null) {
     if (travado()) return;
@@ -845,6 +859,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         )}
       </header>
 
+      <div className="pdv__esq">
       <section className="pdv__entrada" aria-label="Leitura e busca">
         <label htmlFor="pdv-busca">Código de barras, SKU ou descrição</label>
         <input
@@ -885,6 +900,31 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         )}
       </section>
 
+      {rapidos.length > 0 && (
+        <section className="pdv__grade" aria-label="Produtos para toque">
+          <h2>Produtos</h2>
+          <div className="pdv__produtos">
+            {rapidos.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="pdv__produto"
+                disabled={painel !== 'venda'}
+                onClick={() => {
+                  adicionar(p, null);
+                  busca.current?.focus();
+                }}
+              >
+                <b>{p.descricao}</b>
+                <span>{formatarMoeda(Math.round(p.preco * 100))}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      </div>
+
+      <div className="pdv__dir">
       <section className="pdv__carrinho" aria-label="Carrinho">
         <table>
           <caption>
@@ -992,6 +1032,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           </button>
         )}
       </footer>
+      </div>
 
       {painel !== 'venda' && (
         <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : painel === 'recebimento' ? 'Recebimento' : painel === 'comprovante' ? 'Comprovante' : 'Limpar carrinho'}>
