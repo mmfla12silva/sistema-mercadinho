@@ -51,8 +51,8 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .pdv__total { position: fixed; inset: auto 0 calc(var(--rodape-h) + var(--nav-h)) 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: #fff; border-top: 3px solid var(--cor-primaria); }
 .pdv__total p { margin: 0; flex: 1 1 14rem; }
 .pdv__total strong { font-size: 2rem; margin-left: 0.5rem; }
-.pdv__modal { position: fixed; inset: 0; background: rgb(0 0 0 / 0.5); display: grid; place-items: center; padding: 1rem; }
-.pdv__modal-caixa { background: #fff; border-radius: 0.75rem; padding: 1.25rem; max-width: 30rem; width: 100%; }
+.pdv__modal { position: fixed; inset: 0; z-index: 50; overflow: auto; background: rgb(0 0 0 / 0.5); display: grid; place-items: center; padding: 1rem; }
+.pdv__modal-caixa { background: #fff; border-radius: 1.1rem; box-shadow: 0 20px 50px rgb(15 23 42 / 0.35); max-height: 100%; overflow: auto; padding: 1.25rem; max-width: 30rem; width: 100%; }
 .pdv__modal-caixa fieldset { border: 0; padding: 0; margin: 0.75rem 0; display: grid; gap: 0.5rem; }
 .pdv__modal-caixa label { display: flex; gap: 0.5rem; align-items: center; min-height: 2.75rem; }
 .is-desabilitado { color: #55555f; }
