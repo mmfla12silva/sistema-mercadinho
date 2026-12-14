@@ -120,11 +120,11 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
       {usuarios === null ? (
         <p>Carregando usuários…</p>
       ) : (
+        <div className="gestao__rolagem">
         <table className="gestao__tabela">
           <thead>
             <tr>
-              <th scope="col">Nome</th>
-              <th scope="col">E-mail</th>
+              <th scope="col">Usuário</th>
               <th scope="col">Perfil</th>
               <th scope="col">Situação</th>
               <th scope="col">Ações</th>
@@ -133,8 +133,11 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
           <tbody>
             {usuarios.map((u) => (
               <tr key={u.id}>
-                <td>{u.nome ?? '—'}</td>
-                <td>{u.email}</td>
+                <td>
+                  <strong>{u.nome ?? '—'}</strong>
+                  <br />
+                  <span className="gestao__suave">{u.email}</span>
+                </td>
                 <td>
                   {podePerfis && perfis.length > 0 && u.ativo ? (
                     <select
@@ -182,6 +185,7 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       <form className="gestao__form" onSubmit={(e) => void vincular(e)} aria-label="Novo usuário">

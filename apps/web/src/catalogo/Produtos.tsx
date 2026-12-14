@@ -88,6 +88,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
           ) : lista.length === 0 ? (
             <p>Nenhum produto encontrado.</p>
           ) : (
+            <div className="gestao__rolagem">
             <table className="gestao__tabela">
               <thead>
                 <tr>
@@ -122,6 +123,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
         <div>
