@@ -53,6 +53,10 @@ $r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -Con
 Invoke-RestMethod http://localhost:8080/api/v1/lojas/$($r.sessao.loja.id)/perfis -Headers @{ Authorization = "Bearer $($r.token)" }
 ```
 
+### Telas de cadastro no Web, PWA e Desktop (catálogo e acesso)
+
+Abas por permissão, sempre com rede (cadastro só vale quando o servidor confirma). **Produtos** (`CATALOGO_GERENCIAR`, `apps/web/src/catalogo`): lista com busca e inativos, cadastro com SKU, unidade, preço, códigos e pesável, edição, alteração de preço com motivo e histórico, e códigos de barras. **Acesso** (`apps/web/src/acesso/Gestao.tsx`): **Usuários** (`USUARIO_GERENCIAR`: vincular com senha inicial de 10 a 72 caracteres, trocar perfil, revogar acesso com confirmação) e **Perfis e permissões** (`PERFIL_GERENCIAR`: criar e editar; o Administrador aparece protegido). A API continua decidindo: só concede permissão que o operador tem, não deixa a loja sem administrador e recusa SKU ou código duplicado. `packages/contracts` traz `clienteGestaoAcesso`. Fora desta entrega: embalagens do produto na tela, auditoria e o Mobile.
+
 ### Login e sessão nos quatro canais (AUTH-02)
 
 Web, PWA, Desktop e Mobile usam o mesmo fluxo sobre `entrar`, `consultarSessao`, `sair` e `temPermissao` de `packages/contracts`; `classificarFalhaDeAcesso` traduz cada falha em um estado de tela único.

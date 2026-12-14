@@ -345,6 +345,71 @@ export function clienteCatalogo(
   };
 }
 
+// ---------- Gestão de usuários e perfis (AUTH-01) ----------
+
+/** Permissão do catálogo de acesso da API (`GET /permissoes`): o código é estável; a descrição é para a tela. */
+export interface PermissaoDescrita {
+  codigo: string;
+  descricao: string;
+}
+
+export interface UsuarioDaLoja {
+  id: string;
+  nome: string | null;
+  email: string;
+  perfilId: string;
+  perfilNome: string;
+  ativo: boolean;
+}
+
+export interface PerfilDaLoja {
+  id: string;
+  nome: string;
+  padrao: boolean;
+  /** O Administrador é protegido: a API recusa alterá-lo. */
+  protegido: boolean;
+  permissoes: string[];
+}
+
+export interface NovoUsuarioDaLoja {
+  nome?: string;
+  email: string;
+  /** De 10 a 72 caracteres; só para usuário novo. Quem já existe é apenas vinculado à loja. */
+  senhaInicial?: string;
+  perfilId: string;
+}
+
+/**
+ * Cliente HTTP da gestão de acesso. Usuários exigem USUARIO_GERENCIAR; perfis, PERFIL_GERENCIAR. A API só deixa
+ * conceder permissões que o próprio operador tem e nunca deixa a loja sem administrador.
+ */
+export function clienteGestaoAcesso(lojaId: string, token: string, baseUrl = '', fetchImpl: typeof fetch = fetch) {
+  const raiz = `${baseUrl}/api/v1`;
+  const loja = `/lojas/${encodeURIComponent(lojaId)}`;
+  const enviar = (caminho: string, metodo: string, corpo?: unknown) =>
+    fetchImpl(`${raiz}${caminho}`, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${token}`, ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+    });
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> => lerJson<T>(await enviar(caminho, metodo, corpo));
+  const id = encodeURIComponent;
+  return {
+    permissoes: () => chamar<PermissaoDescrita[]>('/permissoes'),
+    usuarios: () => chamar<UsuarioDaLoja[]>(`${loja}/usuarios`),
+    vincular: (usuario: NovoUsuarioDaLoja) => chamar<UsuarioDaLoja>(`${loja}/usuarios`, 'POST', usuario),
+    alterarPerfil: (usuarioId: string, perfilId: string) => chamar<UsuarioDaLoja>(`${loja}/usuarios/${id(usuarioId)}/perfil`, 'PUT', { perfilId }),
+    /** Revoga o acesso e encerra as sessões do usuário (204, sem corpo). */
+    async revogar(usuarioId: string): Promise<void> {
+      const resposta = await enviar(`${loja}/usuarios/${id(usuarioId)}`, 'DELETE');
+      if (!resposta.ok) await lerJson<never>(resposta);
+    },
+    perfis: () => chamar<PerfilDaLoja[]>(`${loja}/perfis`),
+    criarPerfil: (perfil: { nome: string; permissoes: string[] }) => chamar<PerfilDaLoja>(`${loja}/perfis`, 'POST', perfil),
+    atualizarPerfil: (perfilId: string, perfil: { nome: string; permissoes: string[] }) => chamar<PerfilDaLoja>(`${loja}/perfis/${id(perfilId)}`, 'PUT', perfil),
+  };
+}
+
 // ---------- Promoções (CAT-03) ----------
 
 export type TipoPromocao = 'PERCENTUAL' | 'PRECO_FIXO';

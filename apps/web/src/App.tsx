@@ -3,6 +3,7 @@ import {
   clienteBalanca,
   clienteCatalogo,
   clienteClientes,
+  clienteGestaoAcesso,
   clientePromocoes,
   clienteVendas,
   consultarSaude,
@@ -20,6 +21,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Entrada } from './acesso/Entrada';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
+import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
+import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Contagem } from './estoque/Contagem';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
@@ -260,7 +263,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
+type Aba = 'pdv' | 'produtos' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -270,6 +273,14 @@ const AVISO: Record<MotivoEncerramento, string> = {
   loja: 'Informe a loja para a nova sessão.',
   expirada: 'Sua sessão expirou ou foi revogada. Entre novamente.',
 };
+
+function SemRede() {
+  return (
+    <p role="status" className="estado estado--alerta">
+      ⚠ Sem conexão: cadastros só são confirmados pelo servidor. Volte quando a rede voltar; nada foi alterado.
+    </p>
+  );
+}
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
 function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema, logo }: {
@@ -304,10 +315,16 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   ) as ReturnType<typeof clienteCatalogo>;
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
+  const podeProdutos = temPermissao(sessao, 'CATALOGO_GERENCIAR');
+  const podeUsuarios = temPermissao(sessao, 'USUARIO_GERENCIAR');
+  const podePerfis = temPermissao(sessao, 'PERFIL_GERENCIAR');
+  const podeAcesso = podeUsuarios || podePerfis;
+  const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
-  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : 'contagem');
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'produtos' ? podeProdutos : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeAcesso ? 'acesso' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
     aoMudarAba(a);
@@ -319,6 +336,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
     ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
+    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '🏷' }] : []),
+    ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
@@ -374,6 +393,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         </p>
       )}
       {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
+      {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
+      {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia
