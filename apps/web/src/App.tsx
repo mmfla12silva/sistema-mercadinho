@@ -24,6 +24,8 @@ import { Contagem } from './estoque/Contagem';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
+import { LogoLoja } from './logo/LogoLoja';
+import { LogoContext, useLogo } from './logo/useLogo';
 import { InstalarApp } from './offline/InstalarApp';
 import { armazenamentoNavegador } from './offline/armazenamento';
 import { limparDadosLocais, limparEscoposAlheios } from './offline/privacidade';
@@ -270,7 +272,7 @@ const AVISO: Record<MotivoEncerramento, string> = {
 };
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
-function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema }: {
+function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema, logo }: {
   login: LoginResposta;
   /** Aba em que o mesmo operador estava quando a sessão expirou; vale só se o perfil ainda a permite. */
   abaInicial?: Aba;
@@ -279,6 +281,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   /** Faixa de rede, convite de instalação e saúde da API: ficam no conteúdo, sob o cabeçalho fixo. */
   avisosGerais: ReactNode;
   tema: ReturnType<typeof useTema>;
+  logo: ReturnType<typeof useLogo>;
   /** Terminal reaberto sem rede com a última sessão verificada: a API ainda não a confirmou. */
   semRevalidar: boolean;
   aoFalharRede: () => void;
@@ -409,6 +412,17 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           online={online}
         />
       )}
+      {aba === 'aparencia' && podeAparencia && (
+        <LogoLoja
+          nomeLoja={sessao.loja.nome}
+          vigente={logo.vigente}
+          salvar={logo.salvar}
+          restaurarPadrao={logo.restaurarPadrao}
+          recarregar={logo.recarregar}
+          podeEditar={podeAparencia}
+          online={online}
+        />
+      )}
       </main>
     </Shell>
   );
@@ -428,6 +442,7 @@ export function App() {
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
   // O tema vale já na tela de entrada (última loja do aparelho) e passa a ser o da loja da sessão.
   const tema = useTema({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });
+  const logo = useLogo({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });
 
   /**
    * Reabre a sessão guardada só depois de a API confirmá-la: sessão expirada ou revogada (401) é apagada
@@ -565,6 +580,7 @@ export function App() {
 
   if (login) {
     return (
+      <LogoContext.Provider value={logo.url}>
       <AreaLogada
         login={login}
         online={online}
@@ -576,10 +592,13 @@ export function App() {
         aoEncerrar={encerrarEmSegundoPlano}
         avisosGerais={avisosGerais}
         tema={tema}
+        logo={logo}
       />
+      </LogoContext.Provider>
     );
   }
   return (
+    <LogoContext.Provider value={logo.url}>
     <main>
       {avisosGerais}
       {recuperacao === 'verificando' ? (
@@ -600,5 +619,6 @@ export function App() {
         <Entrada apiUrl={API_URL} online={online} aviso={aviso} aoEntrar={entrou} />
       )}
     </main>
+    </LogoContext.Provider>
   );
 }

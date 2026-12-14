@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView } from 'react-native';
 import { encerrarSessao, restaurarSessao, type SessaoLocal } from './src/dominio/sessao';
+import { carregarLogo, logoDaUltimaLoja } from './src/dominio/logo';
 import { carregarTema, temaDaUltimaLoja } from './src/dominio/tema';
 import { API_URL, armazenamentoLocal, armazenamentoSeguro } from './src/plataforma';
 import { TemaContext, useCriarTemaVisual } from './src/tema';
 import { Estoque } from './src/telas/Estoque';
 import { Login } from './src/telas/Login';
+import { LogoContext } from './src/telas/Marca';
 import { COR_PRIMARIA_PADRAO } from '@mercadinho/contracts';
 
 export default function App() {
@@ -13,6 +15,7 @@ export default function App() {
   const [sessao, setSessao] = useState<SessaoLocal | null>(null);
   const [aviso, setAviso] = useState<string | undefined>();
   const [corPrimaria, setCorPrimaria] = useState<string>(COR_PRIMARIA_PADRAO);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const tema = useCriarTemaVisual(corPrimaria);
   const lojaId = sessao?.sessao.loja.id;
   const token = sessao?.token;
@@ -24,6 +27,19 @@ export default function App() {
       void temaDaUltimaLoja(armazenamentoLocal).then((t) => ativo && setCorPrimaria(t.corPrimaria));
     } else {
       void carregarTema({ arm: armazenamentoLocal, lojaId, token, baseUrl: API_URL }, (t) => ativo && setCorPrimaria(t.corPrimaria));
+    }
+    return () => {
+      ativo = false;
+    };
+  }, [lojaId, token]);
+
+  // Logotipo da loja (só PNG no Mobile): mesma regra do tema, cópia do aparelho primeiro e a API confirma com rede.
+  useEffect(() => {
+    let ativo = true;
+    if (!lojaId || !token) {
+      void logoDaUltimaLoja(armazenamentoLocal).then((l) => ativo && setLogoUrl(l.url));
+    } else {
+      void carregarLogo({ arm: armazenamentoLocal, lojaId, token, baseUrl: API_URL }, (l) => ativo && setLogoUrl(l.url));
     }
     return () => {
       ativo = false;
@@ -66,5 +82,9 @@ export default function App() {
     />
     );
   }
-  return <TemaContext.Provider value={tema}>{tela}</TemaContext.Provider>;
+  return (
+    <TemaContext.Provider value={tema}>
+      <LogoContext.Provider value={logoUrl}>{tela}</LogoContext.Provider>
+    </TemaContext.Provider>
+  );
 }

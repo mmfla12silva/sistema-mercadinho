@@ -3557,7 +3557,9 @@ export function clienteFechamento(
 // ---------- Tema da loja (UX-02) ----------
 
 export * from './tema';
+export * from './logo';
 import type { Tema as TemaDaLoja } from './tema';
+import type { Logo as LogoDaLoja, LogoTipo } from './logo';
 
 /** Cliente HTTP do tema. Qualquer usuário da loja consulta; gravar exige LOJA_CONFIGURAR (a API decide). */
 export function clienteTema(lojaId: string, token: string, baseUrl = '', fetchImpl: typeof fetch = fetch) {
@@ -3576,6 +3578,31 @@ export function clienteTema(lojaId: string, token: string, baseUrl = '', fetchIm
           body: JSON.stringify({ versao, corPrimaria }),
         }),
       );
+    },
+  };
+}
+
+/** Cliente HTTP do logotipo da loja. Qualquer usuário da loja consulta; gravar e restaurar exigem LOJA_CONFIGURAR (a API decide). */
+export function clienteLogo(lojaId: string, token: string, baseUrl = '', fetchImpl: typeof fetch = fetch) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/logo`;
+  const cabecalho = { Authorization: `Bearer ${token}` };
+  return {
+    async obter(): Promise<LogoDaLoja> {
+      return lerJson<LogoDaLoja>(await fetchImpl(raiz, { headers: cabecalho }));
+    },
+    /** `versao` é a que o cliente leu (409 VERSAO_DESATUALIZADA se velha); `dados` é o arquivo em base64. */
+    async salvar(versao: number, tipo: LogoTipo, dados: string): Promise<LogoDaLoja> {
+      return lerJson<LogoDaLoja>(
+        await fetchImpl(raiz, {
+          method: 'PUT',
+          headers: { ...cabecalho, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ versao, tipo, dados }),
+        }),
+      );
+    },
+    /** Volta à marca padrão da loja. */
+    async restaurarPadrao(versao: number): Promise<LogoDaLoja> {
+      return lerJson<LogoDaLoja>(await fetchImpl(`${raiz}?versao=${encodeURIComponent(String(versao))}`, { method: 'DELETE', headers: cabecalho }));
     },
   };
 }

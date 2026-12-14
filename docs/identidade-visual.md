@@ -75,12 +75,34 @@ nada fica encoberto. Um único `<nav aria-label="Áreas">` serve às duas formas
 Símbolo "M" sobre a cor primária, em duas versões com a mesma proporção: **completa** (símbolo e nome, cabeçalhos largos e tela
 de entrada) e **compacta** (só o símbolo, cabeçalhos estreitos, barra do Mobile). É a marca padrão, usada quando a loja não
 fornece arquivo. Ícone do aplicativo: `apps/web/public/icons/` (SVG, 192, 512 e maskable, sempre na cor padrão: o ícone instalado
-não muda com o tema). Envio de logotipo próprio da loja não faz parte desta entrega.
+não muda com o tema).
+
+## Logotipo próprio da loja
+
+Sem arquivo, vale a marca padrão acima. A loja pode enviar o próprio logotipo:
+
+- **Formatos e limites:** PNG (até 2048 x 2048 px) ou SVG, até 512 KB. A API confere de novo (`LogoService`): assinatura e dimensões do
+  PNG lidas sem decodificar os pixels; SVG em UTF-8 sem script, evento (`onload`...), `foreignObject`, `image`, `use`, `data:`,
+  `javascript:`, DOCTYPE/entidade nem referência externa (só `#id` interno, como gradientes). Recusa com `400 LOGO_*`.
+- **API:** `GET /api/v1/lojas/{lojaId}/logo` (qualquer usuário da loja; arquivo em base64, `versao`, `personalizado`),
+  `PUT` `{ versao, tipo, dados }` e `DELETE ?versao=N` (marca padrão), os dois com `LOJA_CONFIGURAR`. Versão velha dá
+  `409 VERSAO_DESATUALIZADA`. Auditado (`LOJA_LOGO_ALTERADO`). Migração `V28__loja_logo.sql`.
+- **Configurações → Aparência → Logotipo da loja (Web, PWA e Desktop):** escolher o arquivo, ver as versões **completa e compacta**
+  sobre o fundo escuro do cabeçalho e sobre o fundo claro, Cancelar, Restaurar marca padrão (com prévia) e Confirmar e gravar.
+- **Compacta:** um único arquivo; a mesma imagem em área quadrada, sem distorcer (`object-fit: contain`). A imagem fica sobre uma
+  placa clara, porque o cabeçalho é escuro e o arquivo pode ter traço escuro ou fundo transparente.
+- **Segurança de exibição:** o arquivo é mostrado só como imagem (`<img src="data:...">`), nunca como documento, então um SVG não executa script.
+- **Offline:** a última versão válida fica no aparelho por loja (`mercadinho:logo:v1:<loja>`), como o tema; cópia corrompida ou de tipo
+  inválido é descartada e volta à marca padrão. A tela de entrada usa o logotipo da última loja do aparelho.
+- **Mobile:** só carrega e exibe. O componente `Image` do React Native não desenha SVG sem biblioteca nativa; o Mobile mostra o **PNG** da loja e,
+  com um SVG, usa a marca padrão (o SVG segue valendo nos outros canais). Quem envia o arquivo é a Web/PWA/Desktop. Sem evidência em aparelho.
+- **Ícone do aplicativo instalado:** continua o da marca padrão (o ícone do PWA/Desktop é fixo no pacote, não muda por loja).
 
 ## Evidência no Electron (Desktop)
 
 `apps/desktop/e2e/tema.mjs` (também em `npm run e2e -w @mercadinho/desktop`) abre o Electron de verdade contra uma API simulada e
 confere: cabeçalho com operador, terminal e turno; cabeçalho, menu e rodapé fixos com o conteúdo abaixo deles; tema da loja vindo
 da API em botões e itens selecionados; prévia, cor sem contraste recusada, Cancelar e gravação com a versão lida; reabertura com a
-API fora do ar usando a cópia do aparelho; retorno ao padrão sem cópia; transições desligadas com `prefers-reduced-motion`.
+API fora do ar usando a cópia do aparelho; retorno ao padrão sem cópia; transições desligadas com `prefers-reduced-motion`; e o logotipo da
+loja: recusa de tipo, prévia sem gravar, gravação com a versão lida, cabeçalho com a imagem, cópia local sem API e restauração da marca padrão.
 **Continua sem evidência:** Mobile em aparelho/Expo, teclado de tela, áreas seguras e leitor físico.
