@@ -186,3 +186,15 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .pdv__modal-caixa { animation: entrada-suave 0.15s ease-out; }
 .aparencia__previa, .estado-sem { transition: border-color 0.2s, color 0.2s; }
 .aparencia__amostra li.is-ativo { background: var(--cor-selecionado); border-color: var(--cor-primaria); box-shadow: inset 4px 0 0 var(--cor-primaria); font-weight: 600; }
+
+/* ---------- Logotipo próprio da loja (UX-02) ---------- */
+/* Placa clara: o arquivo da loja pode ter traço escuro ou fundo transparente e o cabeçalho é escuro. Proporção preservada. */
+.marca__placa { --logo-lado: 32px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: calc(var(--logo-lado) + 8px); min-width: calc(var(--logo-lado) + 8px); max-width: 10rem; padding: 4px; background: #fff; border-radius: 8px; }
+.marca__logo { display: block; height: var(--logo-lado); width: auto; max-width: 100%; object-fit: contain; }
+.marca--compacta .marca__placa { width: calc(var(--logo-lado) + 8px); }
+.marca--compacta .marca__logo { width: var(--logo-lado); }
+.logo-loja__amostras { display: flex; flex-wrap: wrap; gap: 1rem; align-items: stretch; margin: 0.5rem 0; }
+.logo-loja__amostra { display: grid; gap: 0.4rem; padding: 0.75rem; border: 1px solid #94a3b8; border-radius: 8px; justify-items: start; }
+.logo-loja__amostra--escura { background: var(--cor-cabecalho); color: #fff; }
+.logo-loja__amostra--clara { background: var(--cor-fundo); }
+.logo-loja__acoes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }

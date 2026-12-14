@@ -34,6 +34,9 @@ const sessaoApi = {
 let tema = { versao: 3, corPrimaria: AZUL, personalizado: true, atualizadoEm: '2026-12-10T12:00:00Z' };
 let apiForaDoAr = false;
 const putsTema = [];
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+let logo = { versao: 0, tipo: null, dados: null, personalizado: false, atualizadoEm: null };
+const mudancasLogo = [];
 
 const api = http.createServer((req, res) => {
   let corpo = '';
@@ -54,6 +57,21 @@ const api = http.createServer((req, res) => {
       if (d.versao !== tema.versao) return json(409, { codigo: 'VERSAO_DESATUALIZADA', mensagem: 'Tema alterado por outra pessoa.' });
       tema = { versao: tema.versao + 1, corPrimaria: d.corPrimaria, personalizado: d.corPrimaria !== VERDE_PETROLEO, atualizadoEm: new Date().toISOString() };
       return json(200, tema);
+    }
+    if (req.url === '/api/v1/lojas/l1/logo' && req.method === 'GET') return json(200, logo);
+    if (req.url === '/api/v1/lojas/l1/logo' && req.method === 'PUT') {
+      const d = JSON.parse(corpo || '{}');
+      mudancasLogo.push(['PUT', d.versao, d.tipo]);
+      if (d.versao !== logo.versao) return json(409, { codigo: 'VERSAO_DESATUALIZADA', mensagem: 'Logotipo alterado por outra pessoa.' });
+      logo = { versao: logo.versao + 1, tipo: d.tipo, dados: d.dados, personalizado: true, atualizadoEm: new Date().toISOString() };
+      return json(200, logo);
+    }
+    if (req.url.startsWith('/api/v1/lojas/l1/logo?') && req.method === 'DELETE') {
+      const v = Number(new URL(req.url, 'http://x').searchParams.get('versao'));
+      mudancasLogo.push(['DELETE', v]);
+      if (v !== logo.versao) return json(409, { codigo: 'VERSAO_DESATUALIZADA', mensagem: 'Logotipo alterado por outra pessoa.' });
+      logo = { versao: logo.versao + 1, tipo: null, dados: null, personalizado: false, atualizadoEm: new Date().toISOString() };
+      return json(200, logo);
     }
     json(404, {});
   });
@@ -197,6 +215,26 @@ try {
   ok(putsTema.length === 1 && putsTema[0].versao === 3 && putsTema[0].corPrimaria.toUpperCase() === '#B91C1C', 'Confirmar grava uma vez, com a versão lida');
   ok((await ev(corPrimaria)) === '#b91c1c', 'tema gravado fica em uso');
 
+  // Logotipo próprio da loja: recusa, prévia, gravação e uso no cabeçalho
+  const escolherArquivo = (nome, tipo, conteudo) =>
+    ev(`(()=>{const i=document.querySelector('input[type=file]');const dt=new DataTransfer();dt.items.add(new File([${conteudo}],'${nome}',{type:'${tipo}'}));i.files=dt.files;i.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+  ok(String(await ev(`document.querySelector('[data-testid=origem-logo]').innerText`)).includes('marca padrão'), 'sem arquivo, a loja usa a marca padrão');
+  ok((await ev(`document.querySelectorAll('.shell__cabecalho .marca__logo').length`)) === 0, 'cabeçalho mostra a marca padrão (símbolo) sem logotipo da loja');
+  await escolherArquivo('foto.jpg', 'image/jpeg', "'x'");
+  await ate(ev, `!!document.querySelector('.logo-loja [role=alert]')`, 'recusa de tipo');
+  ok(String(await ev(`document.querySelector('.logo-loja [role=alert]').innerText`)).includes('PNG ou SVG'), 'arquivo que não é PNG nem SVG é recusado com o motivo');
+  await escolherArquivo('logo.png', 'image/png', `Uint8Array.from(atob('${PNG_B64}'),c=>c.charCodeAt(0))`);
+  await ate(ev, `document.querySelectorAll('.logo-loja__amostra .marca__logo').length === 4`, 'prévia do logotipo');
+  ok(true, 'prévia mostra o logotipo completo e compacto sobre fundo escuro e claro');
+  ok(mudancasLogo.length === 0 && (await ev(`document.querySelectorAll('.shell__cabecalho .marca__logo').length`)) === 0, 'prévia não grava nem muda o cabeçalho');
+  await ev(clicar('Confirmar e gravar logotipo'));
+  await ate(ev, `document.querySelectorAll('.shell__cabecalho .marca__logo').length > 0`, 'logotipo no cabeçalho');
+  ok(mudancasLogo.length === 1 && mudancasLogo[0][1] === 0 && mudancasLogo[0][2] === 'image/png', 'Confirmar grava o logotipo uma vez, com a versão lida');
+  ok((await ev(`document.querySelector('.shell__cabecalho .marca__logo').getAttribute('src')`)) === `data:image/png;base64,${PNG_B64}`, 'cabeçalho passa a mostrar o logotipo da loja');
+  ok(String(await ev(idb('ler', 'mercadinho:logo:v1:l1'))).includes(PNG_B64), 'logotipo guardado no aparelho para valer sem rede');
+  const proporcao = await ev(`(()=>{const i=document.querySelector('.shell__cabecalho .marca__logo');const c=getComputedStyle(i);return {fit:c.objectFit,h:i.getBoundingClientRect().height}})()`);
+  ok(proporcao.fit === 'contain' && proporcao.h <= 40, 'logotipo mantém a proporção (object-fit: contain) e cabe no cabeçalho');
+
   // Reinício com a API fora do ar: usa a cópia local
   ws.close();
   await parar();
@@ -208,6 +246,7 @@ try {
   await ev(clicar('Aparência'));
   await ate(ev, `!!document.querySelector('[data-testid=origem-tema]')`, 'Aparência offline');
   ok(String(await ev(`document.querySelector('[data-testid=origem-tema]').innerText`)).includes('aparelho'), 'tela informa que o tema vem da cópia do aparelho');
+  ok((await ev(`document.querySelector('.shell__cabecalho .marca__logo')?.getAttribute('src')`)) === `data:image/png;base64,${PNG_B64}`, 'sem API, o cabeçalho reabre com o logotipo guardado no aparelho');
 
   // Movimento reduzido
   const transicao = `getComputedStyle(document.querySelector('.aparencia__previa')).transitionProperty`;
@@ -216,8 +255,24 @@ try {
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   ok((await ev(transicao)) === 'none', 'com prefers-reduced-motion, as transições são desligadas');
 
+  // Volta à marca padrão (com a API de volta), exigindo prévia e confirmação
+  apiForaDoAr = false;
+  ws.close();
+  await parar();
+  ({ ev, cdp, ws } = await iniciar());
+  await ate(ev, `document.body.innerText.includes('Ana Gerente')`, 'reabertura online');
+  await ev(clicar('Aparência'));
+  await ate(ev, `document.querySelector('[data-testid=origem-logo]')?.innerText.includes('gravado na loja')`, 'logotipo confirmado pela API');
+  await ev(clicar('Restaurar marca padrão'));
+  ok(mudancasLogo.length === 1, 'Restaurar marca padrão só mostra a prévia, sem gravar');
+  await ev(clicar('Confirmar e gravar logotipo'));
+  await ate(ev, `document.querySelectorAll('.shell__cabecalho .marca__logo').length === 0`, 'marca padrão restaurada');
+  ok(mudancasLogo.length === 2 && mudancasLogo[1][0] === 'DELETE' && mudancasLogo[1][1] === 1, 'confirmar restaura a marca padrão com a versão lida');
+  apiForaDoAr = true;
+
   // Sem cópia local volta ao padrão
   await ev(idb('apagar', 'mercadinho:tema:v1:l1'));
+  await ev(idb('apagar', 'mercadinho:logo:v1:l1'));
   ok((await ev(`${idb('ler', 'mercadinho:tema:v1:l1')}.then(v=>v===null)`)) === true, 'cópia local do tema removida para simular aparelho sem cópia');
   ws.close();
   await parar();
