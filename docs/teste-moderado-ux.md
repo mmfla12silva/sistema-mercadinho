@@ -29,7 +29,7 @@ estático. Use dados sintéticos e uma loja de teste; nunca a loja em produção
 | Cliente com fiado em aberto | Selecionar cliente com saldo | `✖ Fiado em aberto` e venda bloqueada |
 | Comprovante não impresso | Desconectar a impressora (Desktop) | Venda registrada e opção de reimprimir com F9, sem cobrar de novo |
 | Contagem offline | Contar com a rede desligada | Operação na fila, rótulo de pendente; envio ao reconectar |
-| Câmera sem permissão | Negar a permissão de câmera (Mobile) | Texto explicando como seguir sem câmera (busca por digitação) |
+| Câmera sem permissão | Negar a permissão de câmera (Mobile) | Texto "A câmera é necessária…" com os botões Permitir câmera e Digitar o código |
 | Conflito ou rejeição na sincronização | Contagem de produto alterado por outra pessoa | `⚠ Conflito` ou `✖ Rejeitada`, com "Tentar de novo" e "Descartar" |
 | Perfil sem permissão | Entrar com perfil sem contagem | Mensagem pedindo acesso a um gerente |
 
@@ -67,7 +67,7 @@ Peça ao participante que pense em voz alta. O moderador não ajuda antes de 60 
 | E2 | Informar quantidade contada diferente do saldo e registrar motivo | Divergência registrada |
 | E3 | Conferir que o ajuste aparece na fila e no resumo | Reconhece o estado pendente ou enviado |
 | E4 | Repetir uma contagem sem rede e depois reconectar | Operação enviada sem duplicar |
-| E5 | Aprovar ou acompanhar o ajuste com o perfil adequado | Saldo final coerente com a contagem |
+| E5 | Moderador aprova o ajuste com perfil autorizado (pela API; não há tela de aprovação nos clientes) | Saldo final coerente com a contagem |
 
 ## 5. Critério de sucesso e registro dos ajustes
 
@@ -80,9 +80,10 @@ O critério da issue fica atendido quando, no mesmo teste moderado:
 
 Como conferir o registro depois da sessão:
 
-- Venda: relatório de vendas ou consulta da venda pelo número.
-- Ajuste: tela de ajustes pendentes e histórico de movimentos do produto; o saldo final deve refletir a aprovação.
-- Auditoria: consulta de auditoria por loja com o operador do teste.
+- Venda: relatórios (REL-01) ou consulta da venda pelo número, na API.
+- Ajuste: `ajustes` e `ajuste` da API de estoque (contrato `clienteEstoque`) e movimentos do produto; o saldo final deve refletir a aprovação.
+- Auditoria: consulta de auditoria da API, por loja, com o operador do teste.
+- Web e Mobile mostram só a fila de contagens do aparelho; o registro central se confere pela API.
 
 ## 6. Registro da sessão (preencher)
 
@@ -110,6 +111,7 @@ Como conferir o registro depois da sessão:
 
 - Sessão com a loja não realizada: depende de operador, estoquista e aparelhos reais.
 - Dependência #1 sem entrega: confirmar com o mapeamento se os papéis e fluxos acima refletem a operação.
+- Não há tela de aprovação de ajuste nem de auditoria nos clientes. Se a loja quiser telas, é decisão nova.
 - Câmera só existe no Mobile. Se a loja quiser contar por câmera no Web ou PWA, é decisão nova, fora desta página.
 - Os critérios de mobile-first (smartphone, tablet e desktop, sem rolagem horizontal) têm registro próprio em
   [identidade-visual.md](identidade-visual.md) e devem ser demonstrados na mesma sessão.
