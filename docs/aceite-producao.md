@@ -98,7 +98,7 @@ loja (#24). Com #34, o bloqueio da venda a cliente identificado (inclusive à vi
 |---|---|---|
 | Decisão da loja sobre identificação do cliente (#34): quando é obrigatória fora do fiado, se a venda avulsa é permitida e como não contornar o bloqueio. Hoje a venda avulsa não é bloqueada | Loja | _pendente_ |
 | Decisão da loja sobre referência de vencimento do fiado (#24) | Loja | _pendente_ |
-| Devolução de fiado parcialmente pago (#12, #33) | Abatimento do saldo e tratamento dos R$ 20 excedentes **não implementados**: dependem da política aprovada pela loja | bloqueado |
+| Devolução de fiado parcialmente pago (#12, #33) | Abatimento do saldo (R$ 60) **implementado e testado** (`ClienteFiadoIntegracaoTest`); os R$ 20 excedentes só são restituídos com a política `RESTITUIR` gravada pela loja, que ainda precisa aprovar a regra (restituir, crédito ou outra) | pendente da loja |
 | Recebimento em outro turno (#13, #33) | API entregue (dinheiro no numerário do turno receptor, Pix no meio correto); falta homologar na loja | pendente |
 | Pagamento confirmado com retorno incerto (#11, #29) | #29 integrado; falta validar com extrato real | pendente |
 | Fechamento com pendências, se houver venda offline (#13, #23, #30) | #23 não entregue; #30 integrado | bloqueado |

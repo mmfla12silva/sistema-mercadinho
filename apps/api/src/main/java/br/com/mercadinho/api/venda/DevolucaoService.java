@@ -10,6 +10,8 @@ import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
 import br.com.mercadinho.api.estoque.LoteService;
+import br.com.mercadinho.api.financeiro.ContaReceberService;
+import br.com.mercadinho.api.financeiro.ContaReceberService.TituloFiado;
 import br.com.mercadinho.api.venda.VendaService.Meio;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -42,6 +44,12 @@ import org.springframework.transaction.annotation.Transactional;
  * venda é travada durante o evento, então devoluções simultâneas do mesmo item não passam do elegível. O valor
  * devolvido é proporcional ao total do item (já com desconto) e a última unidade leva o resto do arredondamento: a
  * soma das devoluções de um item nunca passa do total dele.
+ *
+ * <p><b>Venda com fiado:</b> o valor devolvido abate primeiro o saldo em aberto do título de fiado (cada parcela pela
+ * ordem de vencimento) e grava um lançamento de abatimento ligado à devolução; o saldo cai, o bloqueio do cliente
+ * segue o novo saldo e o título e a venda originais não mudam. O que passar do saldo é o excedente: só é restituído
+ * (pelos meios em que o cliente pagou) se a loja aprovou a política RESTITUIR; sem política, a devolução é recusada
+ * sem efeito algum (409 DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA). As restituições somam o excedente, não o devolvido.
  *
  * <p><b>Reenvio:</b> a {@code chaveOperacao} é gerada pelo cliente uma vez por operação. Repetir a mesma chave com o
  * mesmo conteúdo devolve o evento original sem repetir estoque, caixa ou restituição; com outro conteúdo, é recusado.
@@ -77,9 +85,18 @@ public class DevolucaoService {
     public record RestituicaoRegistrada(UUID id, Meio meio, BigDecimal valor, String referenciaExterna) {
     }
 
+    /** Parte do saldo de fiado abatida nesta devolução, por parcela do título. */
+    public record AbatimentoRegistrado(UUID contaId, UUID parcelaId, BigDecimal valor) {
+    }
+
+    /**
+     * valorTotal é o devolvido; valorAbatido é a parte que baixou o saldo de fiado; o restante (valorTotal -
+     * valorAbatido) é o excedente, restituído ao cliente nas restituições.
+     */
     public record Devolucao(UUID id, UUID vendaId, int numero, Tipo tipo, UUID turnoId, UUID operadorId, String motivo,
-                            BigDecimal valorTotal, OffsetDateTime criadoEm, List<ItemDevolvido> itens,
-                            List<RestituicaoRegistrada> restituicoes) {
+                            BigDecimal valorTotal, BigDecimal valorAbatido, OffsetDateTime criadoEm,
+                            List<ItemDevolvido> itens, List<RestituicaoRegistrada> restituicoes,
+                            List<AbatimentoRegistrado> abatimentos) {
     }
 
     /** `repetido` é verdadeiro quando a chave já tinha um evento (reenvio): nada novo foi gravado. */
@@ -96,9 +113,14 @@ public class DevolucaoService {
     public record ElegibilidadeMeio(Meio meio, BigDecimal pago, BigDecimal restituido, BigDecimal elegivel) {
     }
 
-    /** Situação derivada: CONCLUIDA (nada devolvido), DEVOLVIDA_PARCIAL, DEVOLVIDA ou CANCELADA. */
+    /**
+     * Situação derivada: CONCLUIDA (nada devolvido), DEVOLVIDA_PARCIAL, DEVOLVIDA ou CANCELADA. Em venda com fiado,
+     * saldoFiadoEmAberto é o que uma devolução ainda abate antes de haver excedente (nulo sem fiado) e
+     * politicaExcedenteFiado é a política aprovada pela loja para o excedente (nula = ainda não aprovada).
+     */
     public record Elegibilidade(UUID vendaId, long numero, String situacao, List<ElegibilidadeItem> itens,
-                                List<ElegibilidadeMeio> meios) {
+                                List<ElegibilidadeMeio> meios, BigDecimal saldoFiadoEmAberto,
+                                String politicaExcedenteFiado) {
     }
 
     private record VendaTrava(UUID id, long numero, BigDecimal total, BigDecimal troco) {
@@ -138,9 +160,12 @@ public class DevolucaoService {
     private final ConfiguracaoService configuracao;
     private final LoteService lotes;
     private final PromocaoService promocoes;
+    private final ContaReceberService contas;
 
     public DevolucaoService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
-                            ConfiguracaoService configuracao, LoteService lotes, PromocaoService promocoes) {
+                            ConfiguracaoService configuracao, LoteService lotes, PromocaoService promocoes,
+                            ContaReceberService contas) {
+        this.contas = contas;
         this.promocoes = promocoes;
         this.configuracao = configuracao;
         this.lotes = lotes;
@@ -203,7 +228,9 @@ public class DevolucaoService {
             return reenvio(lojaId, existente, impressao);
         }
 
-        // Ordem fixa de travas (turno, depois venda): eventos do mesmo turno e da mesma venda são serializados.
+        // Ordem fixa de travas: cliente e título de fiado (se houver), turno, venda. Recebimentos e estornos do mesmo
+        // título travam o título antes do turno; usar a mesma ordem evita impasse entre eles e a devolução.
+        TituloFiado fiado = contas.travarFiadoDaVenda(lojaId, vendaId);
         caixa.travarTurnoParaVenda(ator, turnoId);
         VendaTrava venda = jdbc.sql("select id, numero, total, troco from venda where id = :id and loja_id = :l for update")
                 .param("id", vendaId).param("l", lojaId).query(VendaTrava.class).optional()
@@ -212,16 +239,6 @@ public class DevolucaoService {
         if (existente != null) {
             return reenvio(lojaId, existente, impressao);
         }
-        // Venda com parte a prazo: abater o saldo do título e tratar o excedente depende da política da loja (#33, #34).
-        // Até lá, nada é restituído em dinheiro pelo que o cliente ainda não pagou.
-        Integer fiado = jdbc.sql("select count(*) from conta_receber where venda_id = :v and loja_id = :l and origem = 'FIADO'")
-                .param("v", vendaId).param("l", lojaId).query(Integer.class).single();
-        if (fiado > 0) {
-            throw new NegocioException(HttpStatus.CONFLICT, "DEVOLUCAO_VENDA_FIADO_NAO_SUPORTADA",
-                    "Venda com fiado: o abatimento do saldo e o tratamento do excedente aguardam a política aprovada pela loja. "
-                            + "Trate o título de fiado antes e registre a devolução com a gerência.");
-        }
-
         Map<UUID, ItemOriginal> originais = new LinkedHashMap<>();
         jdbc.sql(SELECT_ITENS_ORIGINAIS).param("v", vendaId).param("l", lojaId).query(ItemOriginal.class).list()
                 .forEach(i -> originais.put(i.id(), i));
@@ -265,14 +282,33 @@ public class DevolucaoService {
                     + "). Peça a aprovação de quem tem alçada superior.");
         }
 
-        // Restituição: soma exatamente o valor devolvido e, por meio, nunca passa do que foi pago e ainda não restituído.
+        // Venda com fiado: o devolvido abate primeiro o saldo em aberto do título; o que passar dele é o excedente.
+        BigDecimal abatimento = BigDecimal.ZERO.setScale(2);
+        BigDecimal aRestituir = valorTotal;
+        if (fiado != null) {
+            BigDecimal saldoFiado = contas.saldoEmAberto(lojaId, fiado.contaId());
+            abatimento = valorTotal.min(saldoFiado).setScale(2);
+            aRestituir = valorTotal.subtract(abatimento);
+            if (aRestituir.signum() > 0 && configuracao.excedenteDevolucaoFiado(lojaId) == null) {
+                throw new NegocioException(HttpStatus.CONFLICT, "DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA", "A devolução de "
+                        + valorTotal.toPlainString() + " abate " + abatimento.toPlainString() + " do saldo de fiado e deixa "
+                        + aRestituir.toPlainString() + " de excedente, e a loja ainda não aprovou a política para o excedente. "
+                        + "Nada foi registrado: defina a política em configuração ou devolva até o saldo em aberto ("
+                        + saldoFiado.toPlainString() + ").");
+            }
+        }
+
+        // Restituição: soma exatamente o excedente (o devolvido, sem fiado) e, por meio, nunca passa do que foi pago
+        // e ainda não restituído.
         BigDecimal somaRestituicoes = restituicoes.stream().map(Restituicao::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (somaRestituicoes.compareTo(valorTotal) != 0) {
+        if (somaRestituicoes.compareTo(aRestituir) != 0) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "RESTITUICAO_DIVERGENTE", "As restituições somam "
-                    + somaRestituicoes.toPlainString() + " e o valor a restituir é " + valorTotal.toPlainString() + ".");
+                    + somaRestituicoes.toPlainString() + " e o valor a restituir é " + aRestituir.toPlainString()
+                    + (abatimento.signum() > 0 ? " (" + valorTotal.toPlainString() + " devolvidos, " + abatimento.toPlainString()
+                    + " abatidos do saldo de fiado)" : "") + ".");
         }
         conferirReferencias(lojaId, restituicoes);
-        Map<Meio, BigDecimal> disponivel = elegivelPorMeio(lojaId, venda);
+        Map<Meio, BigDecimal> disponivel = elegivelPorMeio(lojaId, venda, fiado);
         Map<Meio, BigDecimal> pedido = new EnumMap<>(Meio.class);
         restituicoes.forEach(r -> pedido.merge(r.meio(), r.valor(), BigDecimal::add));
         pedido.forEach((meio, valor) -> {
@@ -312,6 +348,9 @@ public class DevolucaoService {
                     .update();
         }
         devolverAoEstoque(ator, lojaId, linhas, originais);
+        if (abatimento.signum() > 0) {
+            contas.abaterSaldoFiado(ator, id, fiado.contaId(), abatimento);
+        }
         if (movimentoId != null) {
             caixa.lancarDevolucao(lojaId, ator.usuarioId(), turnoId, movimentoId, id, venda.numero(), dinheiro);
         }
@@ -331,7 +370,7 @@ public class DevolucaoService {
         auditoria.registrar(lojaId, ator.usuarioId(), tipo == Tipo.CANCELAMENTO ? "VENDA_CANCELADA" : "VENDA_DEVOLVIDA",
                 "VENDA", vendaId.toString(), "numero=" + venda.numero() + " devolucao=" + id + " seq=" + numero
                         + " turno=" + turnoId + " itens=" + linhas.size() + " valor=" + valorTotal.toPlainString()
-                        + " dinheiro=" + dinheiro.toPlainString() + " motivo=" + motivoNorm);
+                        + " abatido=" + abatimento.toPlainString() + " dinheiro=" + dinheiro.toPlainString() + " motivo=" + motivoNorm);
         return new ResultadoDevolucao(obter(lojaId, id), false);
     }
 
@@ -376,7 +415,7 @@ public class DevolucaoService {
      * Quanto ainda pode ser restituído por meio: o que foi pago em cartão ou Pix, e o dinheiro líquido
      * (total menos o que foi pago nos demais meios; o troco não volta), menos o já restituído.
      */
-    private Map<Meio, BigDecimal> elegivelPorMeio(UUID lojaId, VendaTrava venda) {
+    private Map<Meio, BigDecimal> elegivelPorMeio(UUID lojaId, VendaTrava venda, TituloFiado fiado) {
         Map<Meio, BigDecimal> pago = new EnumMap<>(Meio.class);
         jdbc.sql("select meio, sum(valor) as valor from venda_pagamento where venda_id = :v and loja_id = :l group by meio")
                 .param("v", venda.id()).param("l", lojaId)
@@ -384,10 +423,15 @@ public class DevolucaoService {
                 .forEach(e -> pago.put(e.getKey(), e.getValue()));
         BigDecimal naoDinheiro = pago.entrySet().stream().filter(e -> e.getKey() != Meio.DINHEIRO)
                 .map(Map.Entry::getValue).reduce(BigDecimal.ZERO, BigDecimal::add);
-        pago.put(Meio.DINHEIRO, venda.total().subtract(naoDinheiro));
-        if (pago.get(Meio.DINHEIRO).signum() == 0) {
-            pago.remove(Meio.DINHEIRO);
+        // A parte a prazo não foi paga na venda: sai do dinheiro líquido e só volta ao que é restituível pelo que o
+        // cliente pagou depois, por meio, nos recebimentos do título.
+        BigDecimal aPrazo = fiado == null ? BigDecimal.ZERO : fiado.valorBruto();
+        pago.put(Meio.DINHEIRO, venda.total().subtract(aPrazo).subtract(naoDinheiro));
+        if (fiado != null) {
+            contas.recebidoPorMeio(lojaId, fiado.contaId())
+                    .forEach((meio, valor) -> pago.merge(Meio.valueOf(meio), valor, BigDecimal::add));
         }
+        pago.values().removeIf(v -> v.signum() == 0);
         Map<Meio, BigDecimal> elegivel = new EnumMap<>(Meio.class);
         pago.forEach((meio, valor) -> elegivel.put(meio, valor.subtract(restituido(lojaId, venda.id(), meio))));
         return elegivel;
@@ -466,7 +510,8 @@ public class DevolucaoService {
                 o.descricao(), o.unidade(), o.quantidade(), o.devolvida(), o.quantidade().subtract(o.devolvida()),
                 o.total(), o.valorDevolvido(), o.total().subtract(o.valorDevolvido()), o.precoUnitario(),
                 o.descontoPromocional(), aplicacoes.getOrDefault(o.id(), List.of()))).toList();
-        Map<Meio, BigDecimal> elegivel = elegivelPorMeio(lojaId, venda);
+        TituloFiado fiado = contas.tituloFiadoDaVenda(lojaId, vendaId);
+        Map<Meio, BigDecimal> elegivel = elegivelPorMeio(lojaId, venda, fiado);
         List<ElegibilidadeMeio> meios = new ArrayList<>();
         elegivel.forEach((meio, valor) -> {
             BigDecimal restituido = restituido(lojaId, vendaId, meio);
@@ -477,7 +522,9 @@ public class DevolucaoService {
         boolean cancelada = jdbc.sql("select exists (select 1 from venda_devolucao where venda_id = :v and tipo = 'CANCELAMENTO')")
                 .param("v", vendaId).query(Boolean.class).single();
         String situacao = cancelada ? "CANCELADA" : tudo ? "DEVOLVIDA" : algumaDevolucao ? "DEVOLVIDA_PARCIAL" : "CONCLUIDA";
-        return new Elegibilidade(vendaId, venda.numero(), situacao, itens, meios);
+        return new Elegibilidade(vendaId, venda.numero(), situacao, itens, meios,
+                fiado == null ? null : contas.saldoEmAberto(lojaId, fiado.contaId()),
+                fiado == null ? null : configuracao.excedenteDevolucaoFiado(lojaId));
     }
 
     private VendaTrava conferirVenda(UUID lojaId, UUID vendaId) {
@@ -502,8 +549,13 @@ public class DevolucaoService {
                 select id, meio, valor, referencia_externa from venda_devolucao_restituicao
                 where devolucao_id = :d and loja_id = :l order by meio, id
                 """).param("d", l.id()).param("l", lojaId).query(RestituicaoRegistrada.class).list();
+        List<AbatimentoRegistrado> abatimentos = jdbc.sql("""
+                select conta_id, parcela_id, valor from venda_devolucao_abatimento
+                where devolucao_id = :d and loja_id = :l order by criado_em, id
+                """).param("d", l.id()).param("l", lojaId).query(AbatimentoRegistrado.class).list();
+        BigDecimal abatido = abatimentos.stream().map(AbatimentoRegistrado::valor).reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
         return new Devolucao(l.id(), l.vendaId(), l.numero(), Tipo.valueOf(l.tipo()), l.turnoId(), l.operadorId(),
-                l.motivo(), l.valorTotal(), l.criadoEm(), itens, restituicoes);
+                l.motivo(), l.valorTotal(), abatido, l.criadoEm(), itens, restituicoes, abatimentos);
     }
 
     // ---------- apoio ----------

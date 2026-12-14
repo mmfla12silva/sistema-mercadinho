@@ -48,6 +48,12 @@ public class ConfiguracaoController {
             boolean exigirTerminalCadastrado) {
     }
 
+    public record ExcedenteFiadoRequisicao(@Size(max = 20) String excedente) {
+    }
+
+    public record ExcedenteFiadoResposta(String excedente) {
+    }
+
     public record LojaRequisicao(@NotBlank @Size(max = 120) String nome) {
     }
 
@@ -97,6 +103,24 @@ public class ConfiguracaoController {
         var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
         return configuracao.atualizarPolitica(sessao, new PoliticaPedido(r.versao(), r.descontoLimitePercentual(),
                 r.sangriaLimite(), r.estornoLimite(), r.ajusteLimite(), r.fiadoPrazoDias(), r.exigirTerminalCadastrado()));
+    }
+
+    @GetMapping("/politica-devolucao-fiado")
+    @Operation(summary = "Política aprovada pela loja para o excedente da devolução de fiado parcialmente pago "
+            + "(excedente nulo = ainda não aprovada: a devolução que gerar excedente é recusada)")
+    public ExcedenteFiadoResposta excedenteFiado(@PathVariable UUID lojaId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return new ExcedenteFiadoResposta(configuracao.excedenteDevolucaoFiado(lojaId));
+    }
+
+    @PutMapping("/politica-devolucao-fiado")
+    @Operation(summary = "Grava a política do excedente da devolução de fiado: RESTITUIR devolve ao cliente, pelos meios em "
+            + "que ele pagou, o que passar do saldo em aberto; nulo retira a política. Vale para devoluções futuras. "
+            + "Auditado com o valor anterior e o novo")
+    public ExcedenteFiadoResposta definirExcedenteFiado(@PathVariable UUID lojaId,
+                                                        @Valid @RequestBody ExcedenteFiadoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
+        return new ExcedenteFiadoResposta(configuracao.definirExcedenteDevolucaoFiado(sessao, r.excedente()));
     }
 
     @PutMapping("/meios-pagamento/{meio}")

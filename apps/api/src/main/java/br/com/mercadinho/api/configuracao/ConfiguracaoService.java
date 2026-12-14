@@ -35,6 +35,7 @@ public class ConfiguracaoService {
     public static final Set<String> MEIOS = Set.of("DINHEIRO", "CARTAO_DEBITO", "CARTAO_CREDITO", "PIX");
     public static final Set<Integer> PRAZOS_FIADO = Set.of(15, 30);
     public static final int PRAZO_FIADO_PADRAO = 15;
+    public static final Set<String> EXCEDENTES_FIADO = Set.of("RESTITUIR");
 
     private static final BigDecimal MAX_VALOR = new BigDecimal("999999999999.99");
     private static final BigDecimal CEM = new BigDecimal("100");
@@ -99,6 +100,42 @@ public class ConfiguracaoService {
     private Politica padrao() {
         return new Politica(0, BigDecimal.ZERO.setScale(2), sangriaLimitePadrao, null, null, PRAZO_FIADO_PADRAO, false,
                 null, null);
+    }
+
+    /** Política aprovada para o excedente da devolução de fiado parcialmente pago; nulo = ainda não aprovada. */
+    public String excedenteDevolucaoFiado(UUID lojaId) {
+        return jdbc.sql("select excedente from loja_politica_devolucao_fiado where loja_id = :l").param("l", lojaId)
+                .query(String.class).optional().orElse(null);
+    }
+
+    /**
+     * Grava (ou, com nulo, retira) a política do excedente da devolução de fiado. Só RESTITUIR existe: devolve o
+     * excedente ao cliente pelos meios em que ele pagou. Vale para devoluções futuras e é auditada.
+     */
+    @Transactional
+    public String definirExcedenteDevolucaoFiado(SessaoUsuario ator, String excedente) {
+        UUID lojaId = ator.lojaId();
+        String novo = excedente == null || excedente.isBlank() ? null : excedente.trim().toUpperCase();
+        if (novo != null && !EXCEDENTES_FIADO.contains(novo)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "POLITICA_EXCEDENTE_INVALIDA",
+                    "Política do excedente desconhecida. Valores aceitos: " + String.join(", ", EXCEDENTES_FIADO) + ".");
+        }
+        travarLoja(lojaId);
+        String anterior = excedenteDevolucaoFiado(lojaId);
+        if (java.util.Objects.equals(anterior, novo)) {
+            return novo;
+        }
+        if (novo == null) {
+            jdbc.sql("delete from loja_politica_devolucao_fiado where loja_id = :l").param("l", lojaId).update();
+        } else {
+            jdbc.sql("""
+                    insert into loja_politica_devolucao_fiado (loja_id, excedente, atualizada_por) values (:l, :e, :op)
+                    on conflict (loja_id) do update set excedente = :e, atualizada_em = now(), atualizada_por = :op
+                    """).param("l", lojaId).param("e", novo).param("op", ator.usuarioId()).update();
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_POLITICA_DEVOLUCAO_FIADO", "LOJA_POLITICA", lojaId.toString(),
+                "excedente=" + (anterior == null ? "NAO_DEFINIDA" : anterior) + "->" + (novo == null ? "NAO_DEFINIDA" : novo));
+        return novo;
     }
 
     public List<MeioPagamento> meiosPagamento(UUID lojaId) {

@@ -75,6 +75,8 @@ public class DevolucaoController {
             + "DESCARTE não) e restituição por meio, que deve somar o valor devolvido (proporcional ao item, com desconto). "
             + "Dinheiro sai do numerário do turno; cartão e Pix informam a referência do estorno já confirmado. "
             + "201 na primeira vez; reenvio com a mesma chaveOperacao devolve 200 com o evento original, sem repetir efeitos. "
+            + "Venda com fiado: o devolvido abate primeiro o saldo em aberto do título (valorAbatido) e as restituições somam só o "
+            + "excedente; o excedente exige a política da loja (409 DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA, sem efeito algum). "
             + "409: DEVOLUCAO_ACIMA_DO_ELEGIVEL, RESTITUICAO_ACIMA_DO_PAGO, SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, "
             + "REFERENCIA_RESTITUICAO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA")
     public ResponseEntity<Devolucao> devolver(@PathVariable UUID lojaId, @PathVariable UUID vendaId,

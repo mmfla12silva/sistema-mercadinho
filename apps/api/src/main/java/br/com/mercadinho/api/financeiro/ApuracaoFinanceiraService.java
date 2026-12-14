@@ -182,6 +182,11 @@ public class ApuracaoFinanceiraService {
                 from venda_devolucao_restituicao r join venda_devolucao d on d.id = r.devolucao_id and d.loja_id = r.loja_id
                 where d.loja_id = :l and d.criado_em >= :ini and d.criado_em < :fim group by r.meio""", j));
         BigDecimal restituidoTotal = restituicoes.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        // Devolução de venda com fiado: a parte que baixou o saldo do título não é restituída ao cliente.
+        BigDecimal abatidoFiado = um("""
+                select coalesce(sum(a.valor), 0) from venda_devolucao_abatimento a
+                join venda_devolucao d on d.id = a.devolucao_id and d.loja_id = a.loja_id
+                where d.loja_id = :l and d.criado_em >= :ini and d.criado_em < :fim""", j);
         BigDecimal restituidoDinheiro = restituicoes.getOrDefault("DINHEIRO", BigDecimal.ZERO);
 
         // ---------- caixa e títulos ----------
@@ -245,7 +250,7 @@ public class ApuracaoFinanceiraService {
                 recebimentoDinheiro, caixaMov.getOrDefault("RECEBIMENTO", BigDecimal.ZERO)
                         .subtract(caixaMov.getOrDefault("ESTORNO_RECEB", BigDecimal.ZERO)));
         conferir(conferencias, "DEVOLUCOES_RESTITUIDAS", "Devoluções e cancelamentos contra o valor restituído por meio de pagamento "
-                + "(devolução de fiado fica pendente da política da loja)", devolucoes, restituidoTotal);
+                + "mais o abatido do saldo de fiado", devolucoes, restituidoTotal.add(abatidoFiado));
         conferir(conferencias, "TITULOS_CARTAO_PIX", "Vendas em cartão e Pix contra os títulos a receber gerados",
                 cartaoPix, titulosCartaoPix);
         conferir(conferencias, "SALDO_TITULOS_RECEBER", "Recebido nas parcelas contra as baixas dos títulos a receber",

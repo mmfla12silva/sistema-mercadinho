@@ -1670,6 +1670,8 @@ export interface ParcelaContaReceber {
   taxa: number;
   valor: number;
   valorRecebido: number;
+  /** Parte do saldo baixada por devolução de venda (PDV-03); o saldo é valor - recebido - abatido. */
+  valorAbatido?: number;
   saldo: number;
   situacao: SituacaoContaReceber;
   emAtraso: boolean;
@@ -1730,6 +1732,8 @@ export interface ContaReceber {
   taxaTotal: number;
   valorLiquido: number;
   valorRecebido: number;
+  /** Total abatido do saldo por devoluções da venda (PDV-03). */
+  valorAbatido?: number;
   saldo: number;
   situacao: SituacaoContaReceber;
   criadoPor: string;
@@ -2539,9 +2543,22 @@ export interface DevolucaoRegistrada {
   operadorId: string;
   motivo: string;
   valorTotal: number;
+  /**
+   * Venda com fiado: parte do valor devolvido que baixou o saldo do título. O restante (valorTotal - valorAbatido) é
+   * o excedente, restituído nas `restituicoes` conforme a política da loja.
+   */
+  valorAbatido?: number;
   criadoEm: string;
   itens: ItemDevolvido[];
   restituicoes: RestituicaoRegistrada[];
+  abatimentos?: AbatimentoDevolucao[];
+}
+
+/** Parte do saldo de fiado abatida por uma devolução, por parcela do título. */
+export interface AbatimentoDevolucao {
+  contaId: string;
+  parcelaId: string;
+  valor: number;
 }
 
 export interface ElegibilidadeItem {
@@ -2574,13 +2591,18 @@ export interface ElegibilidadeDevolucao {
   situacao: 'CONCLUIDA' | 'DEVOLVIDA_PARCIAL' | 'DEVOLVIDA' | 'CANCELADA';
   itens: ElegibilidadeItem[];
   meios: ElegibilidadeMeio[];
+  /** Venda com fiado: saldo em aberto que uma devolução abate antes de haver excedente; nulo sem fiado. */
+  saldoFiadoEmAberto?: number | null;
+  /** Política aprovada pela loja para o excedente da devolução de fiado; nulo = ainda não aprovada. */
+  politicaExcedenteFiado?: 'RESTITUIR' | null;
 }
 
 /**
  * Cliente HTTP de cancelamento e devolução. Registrar exige ESTORNO_APROVAR (Gerente e Administrador) e ser o
  * operador do turno informado. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve o evento original
  * sem repetir estoque, caixa ou restituição. Erros: DEVOLUCAO_ACIMA_DO_ELEGIVEL, RESTITUICAO_DIVERGENTE,
- * RESTITUICAO_ACIMA_DO_PAGO, SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, VENDA_JA_TEM_DEVOLUCAO,
+ * RESTITUICAO_ACIMA_DO_PAGO, DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA (venda com fiado: o excedente do saldo exige a
+ * política da loja; sem ela nada é registrado), SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, VENDA_JA_TEM_DEVOLUCAO,
  * REFERENCIA_RESTITUICAO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA.
  */
 export function clienteDevolucoes(
