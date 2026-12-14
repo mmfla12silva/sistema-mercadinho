@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.migracao;
 
+import br.com.mercadinho.api.FusoDeTeste;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -47,7 +48,7 @@ class SaldoAberturaIntegracaoTest {
     static final String CPF_C = "390.533.447-05";
     static final String CPF_SEM_CADASTRO = "168.995.350-09";
     static final String CABECALHO = "tipo;documento;pessoa;referencia;vencimento;valor original;valor baixado;saldo\n";
-    static final LocalDate CORTE = LocalDate.now().minusDays(1);
+    static final LocalDate CORTE = FusoDeTeste.hoje().minusDays(1);
 
     @Container
     @ServiceConnection
@@ -138,7 +139,7 @@ class SaldoAberturaIntegracaoTest {
 
     @Test
     void importacaoCriaTitulosDeAberturaForaDaReceitaEDaDespesaEBloqueiaAPrimeiraVenda() throws Exception {
-        String hoje = LocalDate.now().toString();
+        String hoje = FusoDeTeste.hoje().toString();
         JsonNode antes = corpo(mvc.perform(get("/api/v1/lojas/{l}/financeiro/apuracao", loja1).param("de", hoje).param("ate", hoje)
                 .header("Authorization", "Bearer " + gerente)).andExpect(status().isOk()));
 
@@ -157,7 +158,7 @@ class SaldoAberturaIntegracaoTest {
         assertThat(jdbc.queryForObject("select sum(valor_bruto) from conta_receber where origem = 'FIADO' and loja_id = ?", BigDecimal.class, loja1))
                 .isEqualByComparingTo("230.00");
         assertThat(jdbc.queryForObject("select count(*) from conta_receber_parcela p join conta_receber c on c.id = p.conta_id "
-                + "where c.cliente_id = ?::uuid and p.vencimento = ?", Integer.class, clienteB, LocalDate.now().plusDays(-5))).isEqualTo(1);
+                + "where c.cliente_id = ?::uuid and p.vencimento = ?", Integer.class, clienteB, FusoDeTeste.hoje().plusDays(-5))).isEqualTo(1);
         // a pagar: só a em aberto vira obrigação, com origem própria (nem compra recebida, nem despesa)
         assertThat(jdbc.queryForObject("select count(*) from conta_pagar where origem = 'ABERTURA' and loja_id = ?", Integer.class, loja1)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select count(*) from conta_pagar where origem <> 'ABERTURA' and loja_id = ?", Integer.class, loja1)).isZero();
@@ -349,7 +350,7 @@ class SaldoAberturaIntegracaoTest {
         // data de corte futura e origem ausente são recusadas
         mvc.perform(post("/api/v1/lojas/{l}/migracao/saldos-abertura", loja1).header("Authorization", "Bearer " + gerente)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("chaveCarga", "x", "origemDados", "Caderneta",
-                        "dataCorte", LocalDate.now().plusDays(2).toString(), "csv", csv)))).andExpect(status().isBadRequest())
+                        "dataCorte", FusoDeTeste.hoje().plusDays(2).toString(), "csv", csv)))).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value("DATA_CORTE_FUTURA"));
     }
 
@@ -390,7 +391,7 @@ class SaldoAberturaIntegracaoTest {
         mvc.perform(post("/api/v1/lojas/{l}/financeiro/contas-pagar/{c}/parcelas/{p}/baixas", loja1, contaId, parcela)
                 .header("Authorization", "Bearer " + gerente).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"chaveOperacao\":\"pg-1\",\"valor\":200.00,\"meio\":\"PIX\"}")).andExpect(status().isCreated());
-        String hoje = LocalDate.now().toString();
+        String hoje = FusoDeTeste.hoje().toString();
         JsonNode ap = corpo(mvc.perform(get("/api/v1/lojas/{l}/financeiro/apuracao", loja1).param("de", hoje).param("ate", hoje)
                 .header("Authorization", "Bearer " + gerente)).andExpect(status().isOk()));
         // pago é saída de caixa (conta a pagar), não despesa nem compra: a competência segue sem despesa
@@ -401,7 +402,7 @@ class SaldoAberturaIntegracaoTest {
     // ---------- apoio ----------
 
     String dias(int dias) {
-        return LocalDate.now().plusDays(dias).toString();
+        return FusoDeTeste.hoje().plusDays(dias).toString();
     }
 
     JsonNode tipo(JsonNode conciliacao, String tipo) {

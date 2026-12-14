@@ -70,7 +70,8 @@ describe('Tema da loja no aplicativo', () => {
     render(<App />);
     await screen.findByText('Ana Operadora');
     await waitFor(() => expect(primaria()).toBe('#7C2D12'));
-    expect(screen.getByTestId('status-conexao').textContent).toMatch(/Sem conexão/);
+    // o estado "sem conexão" só aparece quando a sonda da API falha (assíncrona): espera em vez de supor
+    await waitFor(() => expect(screen.getByTestId('status-conexao').textContent).toMatch(/Sem conexão/));
   });
 
   it('sem rede e sem cópia volta ao padrão verde petróleo', async () => {
