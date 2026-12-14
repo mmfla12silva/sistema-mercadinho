@@ -1,4 +1,5 @@
 import { ErroApi, type PerfilDaLoja, type PermissaoDescrita, type UsuarioDaLoja } from '@mercadinho/contracts';
+import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
@@ -132,6 +133,9 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
           {usuarios.map((u) => (
             <li key={u.id}>
               <div className="gestao__cartao--fixo">
+                <span className="gestao__foto gestao__foto--pessoa" aria-hidden="true" style={coresDoTexto(u.nome ?? u.email)}>
+                  {(u.nome ?? u.email).trim().charAt(0).toUpperCase()}
+                </span>
                 <strong>{u.nome ?? '—'}</strong>
                 <span className="gestao__sku">{u.email}</span>
                 <span className="gestao__etiqueta">{u.perfilNome}</span>

@@ -288,3 +288,19 @@ main:has(.pdv) { max-width: 92rem; }
   .pdv__dir .pdv__total button { border-radius: 0.8rem; }
 }
 @media (prefers-reduced-motion: reduce) { .pdv__produto { transition: none; } }
+
+/* ---------- Visual moderno: menu, cartões de Produtos e Acesso ---------- */
+.gestao__cartao, .gestao__cartao--fixo { border: 1px solid transparent; border-radius: 1rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s; }
+.gestao__cartao:hover { transform: translateY(-2px); border-color: var(--cor-primaria); box-shadow: 0 2px 4px rgb(15 23 42 / 0.08), 0 16px 40px rgb(15 23 42 / 0.12); }
+.gestao__foto { height: 3.6rem; border-radius: 0.75rem; display: grid; place-items: center; font-size: 1.6rem; font-weight: 800; }
+.gestao__foto--pessoa { width: 3rem; height: 3rem; border-radius: 50%; font-size: 1.2rem; }
+.gestao__preco { color: var(--cor-primaria); }
+.janela__caixa { border-radius: 1.2rem; }
+@media (min-width: 48rem) {
+  .shell__nav { background: #fff; border-right: 1px solid #e2e8f0; gap: 0.15rem; }
+  .shell__nav button { border-radius: 0.8rem; min-height: 2.6rem; color: #475569; font-weight: 500; }
+  .shell__nav button:hover:not(:disabled) { background: #f1f5f9; }
+  .shell__nav button[aria-pressed='true'] { background: var(--cor-selecionado); color: var(--cor-primaria); box-shadow: none; font-weight: 700; }
+  .shell__grupo { color: #94a3b8; }
+}
+@media (prefers-reduced-motion: reduce) { .gestao__cartao, .gestao__cartao--fixo { transition: none; } }

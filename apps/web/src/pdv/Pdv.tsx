@@ -13,6 +13,7 @@ import {
   type clienteBalanca,
   type clienteCatalogo,
 } from '@mercadinho/contracts';
+import { coresDoTexto } from '../layout/cores';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
   carrinhoVazio,
@@ -76,13 +77,6 @@ export interface ServicoClientesPdv {
 /** Impressora do caixa (Desktop). Imprimir nunca chama a API de venda. */
 export interface ImpressaoPdv {
   imprimir: (dados: ComprovanteDados, opcoes: { reimpressao: boolean; abrirGaveta: boolean }) => Promise<ResultadoPeriferico>;
-}
-
-/** Cor estável por produto para o ícone da grade de toque: o catálogo ainda não tem foto nem categoria. */
-function coresDoProduto(texto: string): { background: string; color: string } {
-  let h = 0;
-  for (const c of texto) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return { background: `hsl(${h} 70% 91%)`, color: `hsl(${h} 60% 26%)` };
 }
 
 export interface PdvProps {
@@ -922,7 +916,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   busca.current?.focus();
                 }}
               >
-                <span className="pdv__foto" aria-hidden="true" style={coresDoProduto(p.descricao)}>
+                <span className="pdv__foto" aria-hidden="true" style={coresDoTexto(p.descricao)}>
                   {p.descricao.trim().charAt(0).toUpperCase()}
                 </span>
                 <b>{p.descricao}</b>

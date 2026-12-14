@@ -1,5 +1,6 @@
 import { ErroApi, type NovoProduto, type PrecoHistorico, type Produto, type Unidade } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
@@ -99,8 +100,11 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
                   setOk(null);
                 }}
               >
-                <span className="gestao__sku">{p.sku}</span>
+                <span className="gestao__foto" aria-hidden="true" style={coresDoTexto(p.descricao)}>
+                  {p.descricao.trim().charAt(0).toUpperCase()}
+                </span>
                 <strong>{p.descricao}</strong>
+                <span className="gestao__sku">{p.sku}</span>
                 <span className="gestao__preco">
                   {reais(p.preco)} <small>/ {p.unidade}</small>
                 </span>
