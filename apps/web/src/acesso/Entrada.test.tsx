@@ -181,8 +181,9 @@ describe('App: sessão nos canais Web/PWA', () => {
       '/caixa/turnos?status=ABERTO&operadorId=u1': () => json([]),
       'POST /api/v1/lojas/l1/caixa/turnos': () => json({ codigo: 'NAO_AUTENTICADO', mensagem: 'x' }, 401),
     });
-    fireEvent.click(await screen.findByRole('button', { name: 'Abrir turno' }));
-    expect(await screen.findByText(/Sua sessão expirou ou foi revogada/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir turno' }, { timeout: 5000 }));
+    // a ida à entrada passa por chamadas assíncronas (logout, limpeza): no CI, mais lento, o prazo padrão de 1 s não basta
+    expect(await screen.findByText(/Sua sessão expirou ou foi revogada/, {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByText('Ana Operadora')).toBeNull();
   });
 

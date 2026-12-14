@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.aceite;
 
+import br.com.mercadinho.api.FusoDeTeste;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -107,7 +108,7 @@ class PilotoPontaAPontaIntegracaoTest {
                 .andExpect(jsonPath("$.status").value("PARCIAL")).andExpect(jsonPath("$.itens[0].quantidadePendente").value(40));
 
         // 3. obrigação a pagar do pedido, paga em parte e estornada; a obrigação nasce uma única vez
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = FusoDeTeste.hoje();
         String conta = "{\"pedidoId\":\"" + pedido.get("id").asText() + "\",\"chaveOperacao\":\"ob-1\",\"parcelas\":[{\"vencimento\":\""
                 + hoje.plusDays(15) + "\",\"valor\":300.00},{\"vencimento\":\"" + hoje.plusDays(30) + "\",\"valor\":300.00}]}";
         JsonNode obrigacao = corpo(financeiro(gerente, "/contas-pagar/compras", conta).andExpect(status().isCreated()));

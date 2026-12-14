@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.compra;
 
+import br.com.mercadinho.api.FusoDeTeste;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -114,7 +115,7 @@ class DocumentoCompraIntegracaoTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("DOCUMENTO_JA_CONFERIDO"));
 
         // a obrigação nasce uma única vez
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = FusoDeTeste.hoje();
         String url = "/compras/documentos/" + doc.get("id").asText() + "/obrigacao";
         postar(estoquista, url, obrigacao(parcela(hoje.plusDays(30), "145.00"))).andExpect(status().isForbidden());
         postar(gerente, url, obrigacao(parcela(hoje.plusDays(30), "100.00"))).andExpect(status().isUnprocessableEntity())
@@ -245,7 +246,7 @@ class DocumentoCompraIntegracaoTest {
 
     @Test
     void devolucaoAjustaEstoqueECreditoUmaSoVez() throws Exception {
-        JsonNode doc = documentoConferido("31", "10", "5.00", "L1", LocalDate.now().plusDays(90));
+        JsonNode doc = documentoConferido("31", "10", "5.00", "L1", FusoDeTeste.hoje().plusDays(90));
         UUID dArroz = itemDoc(doc, arroz);
         String docId = doc.get("id").asText();
         assertThat(saldo(arroz)).isEqualByComparingTo("10");
@@ -298,7 +299,7 @@ class DocumentoCompraIntegracaoTest {
         JsonNode doc = documentoConferido("32", "10", "5.00", null, null);
         String docId = doc.get("id").asText();
         JsonNode conta = corpo(postar(gerente, "/compras/documentos/" + docId + "/obrigacao",
-                obrigacao(parcela(LocalDate.now().plusDays(20), "50.00"))).andExpect(status().isCreated()));
+                obrigacao(parcela(FusoDeTeste.hoje().plusDays(20), "50.00"))).andExpect(status().isCreated()));
         JsonNode dev = corpo(postar(estoquista, "/compras/devolucoes", devolucao("c1", docId, "EXCESSO", linhaDev(itemDoc(doc, arroz), "2")))
                 .andExpect(status().isCreated()));
         assertThat(dev.get("contaPagarId").asText()).isEqualTo(conta.get("id").asText());
@@ -316,7 +317,7 @@ class DocumentoCompraIntegracaoTest {
                 linhaDev(itemDoc(registrado, arroz), "1"))).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value("DOCUMENTO_NAO_CONFERIDO"));
         postar(gerente, "/compras/documentos/" + registrado.get("id").asText() + "/obrigacao",
-                obrigacao(parcela(LocalDate.now().plusDays(5), "50.00"))).andExpect(status().isConflict())
+                obrigacao(parcela(FusoDeTeste.hoje().plusDays(5), "50.00"))).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value("DOCUMENTO_NAO_CONFERIDO"));
 
         JsonNode doc = documentoConferido("41", "10", "5.00", null, null);
@@ -391,7 +392,7 @@ class DocumentoCompraIntegracaoTest {
 
     String documentoDe(UUID forn, String numero, String serie, String chave, String total, String pedidoId, String... itens) {
         return "{\"fornecedorId\":\"" + forn + "\",\"numero\":\"" + numero + "\",\"serie\":\"" + serie + "\""
-                + (chave == null ? "" : ",\"chaveAcesso\":\"" + chave + "\"") + ",\"emissao\":\"" + LocalDate.now().minusDays(1)
+                + (chave == null ? "" : ",\"chaveAcesso\":\"" + chave + "\"") + ",\"emissao\":\"" + FusoDeTeste.hoje().minusDays(1)
                 + "\",\"valorTotal\":" + total + (pedidoId == null ? "" : ",\"pedidoId\":\"" + pedidoId + "\"")
                 + ",\"itens\":[" + String.join(",", itens) + "]}";
     }
