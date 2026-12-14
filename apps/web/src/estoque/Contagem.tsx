@@ -206,7 +206,7 @@ export function Contagem({ catalogo, arm, escopo, online, sync, gerarChave = nov
                 </button>
               )}
               {(o.estado === 'REJEITADA' || o.estado === 'SEM_PERMISSAO' || o.estado === 'CONFLITO') && (
-                <button type="button" onClick={() => void sync.fila.descartar(o.chaveOperacao)}>
+                <button type="button" className="botao-perigo" onClick={() => void sync.fila.descartar(o.chaveOperacao)}>
                   Descartar
                 </button>
               )}
