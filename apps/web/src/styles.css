@@ -262,3 +262,29 @@ main:has(.pdv) { max-width: 92rem; }
 .gestao__cartoes > li { min-width: 0; }
 .gestao__cartao--fixo, .gestao__cartao { min-width: 0; overflow-wrap: anywhere; box-sizing: border-box; }
 .gestao__cartao--fixo select { max-width: 100%; }
+
+/* ---------- PDV visual moderno (modelo 1 · claro) ---------- */
+.pdv__entrada input { min-height: 3.4rem; padding-left: 2.9rem; font-size: 1.05rem; border: 2px solid #e2e8f0; border-radius: 0.9rem; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 0.9rem center / 1.3rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); }
+.pdv__entrada input:focus { border-color: var(--cor-primaria); }
+.pdv__grade h2 { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; }
+.pdv__produtos { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.8rem; }
+.pdv__produto { position: relative; display: grid; align-content: start; gap: 0.45rem; min-height: 0; padding: 0.8rem; border: 1px solid transparent; border-radius: 1rem; background: #fff; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s; }
+.pdv__produto:hover:not(:disabled) { transform: translateY(-2px); background: #fff; border-color: var(--cor-primaria); box-shadow: 0 2px 4px rgb(15 23 42 / 0.08), 0 16px 40px rgb(15 23 42 / 0.12); }
+.pdv__produto:active:not(:disabled) { transform: scale(0.97); }
+.pdv__foto { height: 4.6rem; border-radius: 0.75rem; display: grid; place-items: center; font-size: 2rem; font-weight: 800; }
+.pdv__produto b { font-size: 0.92rem; line-height: 1.25; color: var(--cor-texto); }
+.pdv__produto .pdv__preco { font-size: 1.1rem; font-weight: 800; color: var(--cor-primaria); }
+.pdv__mais { position: absolute; right: 0.7rem; bottom: 0.7rem; width: 1.9rem; height: 1.9rem; border-radius: 0.65rem; display: grid; place-items: center; background: var(--cor-selecionado); color: var(--cor-primaria); font-weight: 800; font-size: 1.2rem; }
+@media (min-width: 56rem) {
+  .pdv__dir { border: 1px solid #e2e8f0; border-radius: 1.1rem; box-shadow: 0 2px 4px rgb(15 23 42 / 0.06), 0 16px 40px rgb(15 23 42 / 0.1); }
+  .pdv__dir caption { font-size: 1.05rem; padding: 0.9rem 0 0.5rem; }
+  .pdv__dir th { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; border-bottom: 1px solid #e2e8f0; }
+  .pdv__dir td { border-bottom: 1px solid #f1f5f9; padding: 0.7rem 0.5rem; }
+  .pdv__dir tr.is-ativo { background: var(--cor-selecionado); box-shadow: inset 4px 0 0 var(--cor-primaria); }
+  .pdv__dir .pdv__total { border-top: 1px solid #e2e8f0; background: #fff; }
+  .pdv__dir .pdv__total strong { letter-spacing: -0.02em; }
+  .pdv__dir .pdv__total button:first-of-type { border: 0; border-radius: 0.9rem; background: linear-gradient(135deg, var(--cor-primaria), #0d9488); color: #fff; font-weight: 700; box-shadow: 0 10px 24px rgb(15 118 110 / 0.35); }
+  .pdv__dir .pdv__total button:first-of-type:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, var(--cor-primaria), #0d9488); }
+  .pdv__dir .pdv__total button { border-radius: 0.8rem; }
+}
+@media (prefers-reduced-motion: reduce) { .pdv__produto { transition: none; } }

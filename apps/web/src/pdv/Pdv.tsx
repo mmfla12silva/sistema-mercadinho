@@ -78,6 +78,13 @@ export interface ImpressaoPdv {
   imprimir: (dados: ComprovanteDados, opcoes: { reimpressao: boolean; abrirGaveta: boolean }) => Promise<ResultadoPeriferico>;
 }
 
+/** Cor estável por produto para o ícone da grade de toque: o catálogo ainda não tem foto nem categoria. */
+function coresDoProduto(texto: string): { background: string; color: string } {
+  let h = 0;
+  for (const c of texto) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return { background: `hsl(${h} 70% 91%)`, color: `hsl(${h} 60% 26%)` };
+}
+
 export interface PdvProps {
   /** Com ela e a API online, código de 13 dígitos é interpretado como etiqueta de balança antes da busca comum. */
   balanca?: BalancaPdv;
@@ -915,8 +922,14 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   busca.current?.focus();
                 }}
               >
+                <span className="pdv__foto" aria-hidden="true" style={coresDoProduto(p.descricao)}>
+                  {p.descricao.trim().charAt(0).toUpperCase()}
+                </span>
                 <b>{p.descricao}</b>
-                <span>{formatarMoeda(Math.round(p.preco * 100))}</span>
+                <span className="pdv__preco">{formatarMoeda(Math.round(p.preco * 100))}</span>
+                <span className="pdv__mais" aria-hidden="true">
+                  +
+                </span>
               </button>
             ))}
           </div>
