@@ -336,7 +336,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', grupo: 'Operação', contagem: pendenciasContingencia }] : []),
     ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨', grupo: 'Operação' }] : []),
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', grupo: 'Operação', contagem: pendenciasContagem }] : []),
-    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '🏷', grupo: 'Cadastros' }] : []),
+    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
     ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
