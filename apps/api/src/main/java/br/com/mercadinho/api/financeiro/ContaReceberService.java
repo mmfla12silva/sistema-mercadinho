@@ -70,8 +70,8 @@ public class ContaReceberService {
     }
 
     public record Parcela(UUID id, int numero, LocalDate vencimento, BigDecimal valorBruto, BigDecimal taxa,
-                          BigDecimal valor, BigDecimal valorRecebido, BigDecimal saldo, String situacao,
-                          boolean emAtraso, int diasAtraso) {
+                          BigDecimal valor, BigDecimal valorRecebido, BigDecimal valorAbatido, BigDecimal saldo,
+                          String situacao, boolean emAtraso, int diasAtraso) {
     }
 
     public record Baixa(UUID id, UUID parcelaId, String tipo, BigDecimal valor, LocalDate dataEfetiva, String meio,
@@ -89,7 +89,7 @@ public class ContaReceberService {
     public record Conta(UUID id, int numero, String origem, UUID vendaId, long vendaNumero, UUID vendaPagamentoId,
                         UUID clienteId, String intermediario, Integer prazoDias, String descricao,
                         BigDecimal valorBruto, BigDecimal taxaTotal, BigDecimal valorLiquido, BigDecimal valorRecebido,
-                        BigDecimal saldo, String situacao, UUID criadoPor, OffsetDateTime criadoEm,
+                        BigDecimal valorAbatido, BigDecimal saldo, String situacao, UUID criadoPor, OffsetDateTime criadoEm,
                         List<Parcela> parcelas, List<Baixa> baixas, List<Divergencia> divergencias) {
     }
 
@@ -148,7 +148,7 @@ public class ContaReceberService {
     }
 
     private record ParcelaLinha(UUID id, int numero, LocalDate vencimento, BigDecimal valorBruto, BigDecimal taxa,
-                                BigDecimal valor, BigDecimal valorRecebido) {
+                                BigDecimal valor, BigDecimal valorRecebido, BigDecimal valorAbatido) {
     }
 
     private record Existente(UUID id, String impressao, UUID contaId) {
@@ -512,12 +512,12 @@ public class ContaReceberService {
         // Recebimento com data em período fechado é lançamento direto: recusado (ajuste auditado, FIN-04).
         periodos.exigirAberto(lojaId, dia);
         ParcelaLinha p = jdbc.sql("""
-                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido from conta_receber_parcela
+                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido, valor_abatido from conta_receber_parcela
                 where id = :p and conta_id = :c and loja_id = :l
                 """).param("p", parcelaId).param("c", contaId).param("l", lojaId).query(ParcelaLinha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PARCELA_NAO_ENCONTRADA",
                         "Parcela não encontrada neste título."));
-        BigDecimal saldo = p.valor().subtract(p.valorRecebido());
+        BigDecimal saldo = p.valor().subtract(p.valorRecebido()).subtract(p.valorAbatido());
         if (v.compareTo(saldo) > 0) {
             throw new NegocioException(HttpStatus.UNPROCESSABLE_ENTITY, "VALOR_ACIMA_DO_SALDO",
                     "Valor acima do saldo da parcela (" + saldo.toPlainString() + ").");
@@ -736,12 +736,12 @@ public class ContaReceberService {
             return new ResultadoDivergencia(divergencia(lojaId, e.id()), obter(lojaId, contaId), true);
         }
         ParcelaLinha p = jdbc.sql("""
-                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido from conta_receber_parcela
+                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido, valor_abatido from conta_receber_parcela
                 where id = :p and conta_id = :c and loja_id = :l
                 """).param("p", parcelaId).param("c", contaId).param("l", lojaId).query(ParcelaLinha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PARCELA_NAO_ENCONTRADA",
                         "Parcela não encontrada neste título."));
-        BigDecimal esperado = p.valor().subtract(p.valorRecebido());
+        BigDecimal esperado = p.valor().subtract(p.valorRecebido()).subtract(p.valorAbatido());
         if (esperado.signum() <= 0) {
             throw new NegocioException(HttpStatus.CONFLICT, "PARCELA_QUITADA", "A parcela não tem saldo em aberto.");
         }
@@ -821,10 +821,11 @@ public class ContaReceberService {
         List<Divergencia> divergencias = jdbc.sql(SELECT_DIVERGENCIA + " where conta_id = :c and loja_id = :l order by criado_em, id")
                 .param("c", id).param("l", lojaId).query(Divergencia.class).list();
         BigDecimal recebido = parcelas.stream().map(Parcela::valorRecebido).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal saldo = c.valorLiquido().subtract(recebido);
+        BigDecimal abatido = parcelas.stream().map(Parcela::valorAbatido).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal saldo = c.valorLiquido().subtract(recebido).subtract(abatido);
         return new Conta(c.id(), c.numero(), c.origem(), c.vendaId(), c.vendaNumero(), c.vendaPagamentoId(), c.clienteId(),
                 c.intermediario(), c.prazoDias(), c.descricao(), c.valorBruto(), c.taxaTotal(), c.valorLiquido(), recebido,
-                saldo, situacao(recebido, c.valorLiquido()), c.criadoPor(), c.criadoEm(), parcelas, baixas, divergencias);
+                abatido, saldo, situacao(recebido.add(abatido), c.valorLiquido()), c.criadoPor(), c.criadoEm(), parcelas, baixas, divergencias);
     }
 
     @Transactional(readOnly = true)
@@ -843,11 +844,13 @@ public class ContaReceberService {
                 select * from (
                     select c.id, c.numero, c.origem, c.venda_id, c.cliente_id, c.intermediario, c.descricao,
                            c.valor_bruto, c.taxa_total, c.valor_liquido,
-                           sum(p.valor_recebido) as valor_recebido, c.valor_liquido - sum(p.valor_recebido) as saldo,
-                           case when sum(p.valor_recebido) = 0 then 'ABERTA'
-                                when sum(p.valor_recebido) = c.valor_liquido then 'QUITADA' else 'PARCIAL' end as situacao,
-                           min(p.vencimento) filter (where p.valor_recebido < p.valor) as proximo_vencimento,
-                           cast(count(*) filter (where p.valor_recebido < p.valor and p.vencimento < :hoje) as integer)
+                           sum(p.valor_recebido) as valor_recebido,
+                           c.valor_liquido - sum(p.valor_recebido) - sum(p.valor_abatido) as saldo,
+                           case when sum(p.valor_recebido) + sum(p.valor_abatido) = 0 then 'ABERTA'
+                                when sum(p.valor_recebido) + sum(p.valor_abatido) = c.valor_liquido then 'QUITADA'
+                                else 'PARCIAL' end as situacao,
+                           min(p.vencimento) filter (where p.valor_recebido + p.valor_abatido < p.valor) as proximo_vencimento,
+                           cast(count(*) filter (where p.valor_recebido + p.valor_abatido < p.valor and p.vencimento < :hoje) as integer)
                                as parcelas_em_atraso,
                            c.criado_em,
                            bool_or(p.vencimento >= coalesce(cast(:vde as date), p.vencimento)
@@ -895,9 +898,9 @@ public class ContaReceberService {
         }
         LocalDate hoje = hoje();
         List<LinhaAtraso> linhas = jdbc.sql("""
-                select cast(:hoje as date) - p.vencimento as atraso, p.valor - p.valor_recebido as saldo
+                select cast(:hoje as date) - p.vencimento as atraso, p.valor - p.valor_recebido - p.valor_abatido as saldo
                 from conta_receber_parcela p join conta_receber c on c.id = p.conta_id and c.loja_id = p.loja_id
-                where p.loja_id = :l and p.valor_recebido < p.valor and (cast(:org as varchar) is null or c.origem = :org)
+                where p.loja_id = :l and p.valor_recebido + p.valor_abatido < p.valor and (cast(:org as varchar) is null or c.origem = :org)
                   and (cast(:cli as uuid) is null or c.cliente_id = :cli)
                 """).param("hoje", hoje).param("l", lojaId).param("org", org).param("cli", clienteId)
                 .query(LinhaAtraso.class).list();
@@ -934,12 +937,12 @@ public class ContaReceberService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "CLIENTE_OBRIGATORIO", "Informe o cliente.");
         }
         Resumo r = jdbc.sql("""
-                select coalesce(sum(p.valor - p.valor_recebido), 0) as saldo,
-                       coalesce(sum(p.valor - p.valor_recebido) filter (where p.vencimento < :hoje), 0) as vencido,
+                select coalesce(sum(p.valor - p.valor_recebido - p.valor_abatido), 0) as saldo,
+                       coalesce(sum(p.valor - p.valor_recebido - p.valor_abatido) filter (where p.vencimento < :hoje), 0) as vencido,
                        cast(count(distinct c.id) as integer) as titulos,
                        min(p.vencimento) as proximo
                 from conta_receber c join conta_receber_parcela p on p.conta_id = c.id and p.loja_id = c.loja_id
-                where c.loja_id = :l and c.cliente_id = :cli and c.origem = 'FIADO' and p.valor_recebido < p.valor
+                where c.loja_id = :l and c.cliente_id = :cli and c.origem = 'FIADO' and p.valor_recebido + p.valor_abatido < p.valor
                 """).param("l", lojaId).param("cli", clienteId).param("hoje", hoje()).query(Resumo.class).single();
         return new SituacaoFiado(clienteId, r.saldo(), r.vencido(), r.titulos(), r.proximo(), r.saldo().signum() > 0);
     }
@@ -956,6 +959,107 @@ public class ContaReceberService {
             throw new NegocioException(HttpStatus.CONFLICT, "CLIENTE_BLOQUEADO_FIADO",
                     "O cliente tem fiado em aberto (" + s.saldoEmAberto().toPlainString() + ").");
         }
+    }
+
+    // ---------- devolução de venda com fiado (PDV-03) ----------
+
+    /** Título de fiado de uma venda: o cliente devedor e o valor original (a parte da venda que foi a prazo). */
+    public record TituloFiado(UUID contaId, UUID clienteId, BigDecimal valorBruto) {
+    }
+
+    /** Parte do abatimento aplicada a uma parcela do título. */
+    public record ParcelaAbatida(UUID parcelaId, BigDecimal valor) {
+    }
+
+    private record ParcelaSaldo(UUID id, BigDecimal saldo) {
+    }
+
+    private record MeioValor(String meio, BigDecimal valor) {
+    }
+
+    /** O título de fiado da venda, sem bloqueio (consulta); nulo se a venda não teve parte a prazo. */
+    @Transactional(readOnly = true)
+    public TituloFiado tituloFiadoDaVenda(UUID lojaId, UUID vendaId) {
+        return jdbc.sql("""
+                select id as conta_id, cliente_id, valor_bruto from conta_receber
+                where venda_id = :v and loja_id = :l and origem = 'FIADO'
+                """).param("v", vendaId).param("l", lojaId).query(TituloFiado.class).optional().orElse(null);
+    }
+
+    /**
+     * Trava, na ordem cliente e depois título, o fiado da venda que uma devolução vai abater. Quem recebe do mesmo
+     * título ou estorna um recebimento espera; o saldo lido depois disso não muda até o fim da transação.
+     */
+    @Transactional
+    public TituloFiado travarFiadoDaVenda(UUID lojaId, UUID vendaId) {
+        TituloFiado t = tituloFiadoDaVenda(lojaId, vendaId);
+        if (t != null) {
+            travarCliente(lojaId, t.clienteId());
+            travar(lojaId, t.contaId());
+        }
+        return t;
+    }
+
+    /** Saldo em aberto do título (líquido menos recebido e abatido, por parcela). Chamar com o título travado. */
+    public BigDecimal saldoEmAberto(UUID lojaId, UUID contaId) {
+        return jdbc.sql("""
+                select coalesce(sum(valor - valor_recebido - valor_abatido), 0) from conta_receber_parcela
+                where conta_id = :c and loja_id = :l
+                """).param("c", contaId).param("l", lojaId).query(BigDecimal.class).single();
+    }
+
+    /**
+     * O que o cliente já pagou do título por meio restituível (recebimentos menos estornos de recebimento). Meios que
+     * a devolução não restitui (transferência, outro) ficam de fora.
+     */
+    public java.util.Map<String, BigDecimal> recebidoPorMeio(UUID lojaId, UUID contaId) {
+        java.util.Map<String, BigDecimal> r = new TreeMap<>();
+        jdbc.sql("""
+                select meio, sum(case when tipo = 'RECEBIMENTO' then valor else -valor end) as valor
+                from conta_receber_baixa where conta_id = :c and loja_id = :l
+                  and meio in ('DINHEIRO', 'PIX', 'CARTAO_DEBITO', 'CARTAO_CREDITO') group by meio
+                """).param("c", contaId).param("l", lojaId).query(MeioValor.class).list()
+                .forEach(m -> r.put(m.meio(), m.valor()));
+        return r;
+    }
+
+    /**
+     * Abate {@code valor} do saldo do título por conta de uma devolução: consome as parcelas pela ordem de vencimento
+     * e grava um lançamento imutável por parcela, ligado à devolução. O título e os valores da parcela não mudam;
+     * só o total abatido da parcela cresce. Chamar com o título travado e {@code valor} dentro do saldo.
+     */
+    @Transactional
+    public List<ParcelaAbatida> abaterSaldoFiado(SessaoUsuario ator, UUID devolucaoId, UUID contaId, BigDecimal valor) {
+        UUID lojaId = ator.lojaId();
+        List<ParcelaSaldo> parcelas = jdbc.sql("""
+                select id, valor - valor_recebido - valor_abatido as saldo from conta_receber_parcela
+                where conta_id = :c and loja_id = :l and valor_recebido + valor_abatido < valor
+                order by vencimento, numero for update
+                """).param("c", contaId).param("l", lojaId).query(ParcelaSaldo.class).list();
+        BigDecimal restante = valor;
+        List<ParcelaAbatida> aplicadas = new ArrayList<>();
+        for (ParcelaSaldo p : parcelas) {
+            if (restante.signum() == 0) {
+                break;
+            }
+            BigDecimal parte = restante.min(p.saldo());
+            jdbc.sql("update conta_receber_parcela set valor_abatido = valor_abatido + :v where id = :p and loja_id = :l")
+                    .param("v", parte).param("p", p.id()).param("l", lojaId).update();
+            jdbc.sql("""
+                    insert into venda_devolucao_abatimento (id, loja_id, devolucao_id, conta_id, parcela_id, valor)
+                    values (:id, :l, :d, :c, :p, :v)
+                    """).param("id", UUID.randomUUID()).param("l", lojaId).param("d", devolucaoId).param("c", contaId)
+                    .param("p", p.id()).param("v", parte).update();
+            aplicadas.add(new ParcelaAbatida(p.id(), parte));
+            restante = restante.subtract(parte);
+        }
+        if (restante.signum() != 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "ABATIMENTO_ACIMA_DO_SALDO",
+                    "O abatimento passa do saldo em aberto do título.");
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "CONTA_RECEBER_ABATIDA", "CONTA_RECEBER", contaId.toString(),
+                "devolucao=" + devolucaoId + " valor=" + valor.toPlainString() + " parcelas=" + aplicadas.size());
+        return aplicadas;
     }
 
     // ---------- projeção de caixa ----------
@@ -988,8 +1092,8 @@ public class ContaReceberService {
             dias.computeIfAbsent(l.data(), d -> zeros())[0] = l.recebido().subtract(l.estornado());
         }
         for (Prevista p : jdbc.sql("""
-                select vencimento as data, sum(valor - valor_recebido) as valor from conta_receber_parcela
-                where loja_id = :l and valor_recebido < valor and vencimento between :de and :ate
+                select vencimento as data, sum(valor - valor_recebido - valor_abatido) as valor from conta_receber_parcela
+                where loja_id = :l and valor_recebido + valor_abatido < valor and vencimento between :de and :ate
                 group by vencimento
                 """).param("l", lojaId).param("de", inicio).param("ate", fim).query(Prevista.class).list()) {
             dias.computeIfAbsent(p.data(), d -> zeros())[1] = p.valor();
@@ -1001,8 +1105,8 @@ public class ContaReceberService {
             v[3] = s.saidaPrevista();
         }
         BigDecimal receberVencido = jdbc.sql("""
-                select coalesce(sum(valor - valor_recebido), 0) from conta_receber_parcela
-                where loja_id = :l and valor_recebido < valor and vencimento < :de
+                select coalesce(sum(valor - valor_recebido - valor_abatido), 0) from conta_receber_parcela
+                where loja_id = :l and valor_recebido + valor_abatido < valor and vencimento < :de
                 """).param("l", lojaId).param("de", inicio).query(BigDecimal.class).single();
         List<ProjecaoDia> lista = new ArrayList<>();
         BigDecimal[] t = zeros();
@@ -1074,7 +1178,7 @@ public class ContaReceberService {
 
     private List<ParcelaLinha> parcelasDe(UUID lojaId, UUID contaId) {
         return jdbc.sql("""
-                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido from conta_receber_parcela
+                select id, numero, vencimento, valor_bruto, taxa, valor, valor_recebido, valor_abatido from conta_receber_parcela
                 where conta_id = :c and loja_id = :l order by numero
                 """).param("c", contaId).param("l", lojaId).query(ParcelaLinha.class).list();
     }
@@ -1095,10 +1199,10 @@ public class ContaReceberService {
     }
 
     private static Parcela parcela(ParcelaLinha p, LocalDate hoje) {
-        BigDecimal saldo = p.valor().subtract(p.valorRecebido());
+        BigDecimal saldo = p.valor().subtract(p.valorRecebido()).subtract(p.valorAbatido());
         boolean atraso = saldo.signum() > 0 && p.vencimento().isBefore(hoje);
         return new Parcela(p.id(), p.numero(), p.vencimento(), p.valorBruto(), p.taxa(), p.valor(), p.valorRecebido(),
-                saldo, situacao(p.valorRecebido(), p.valor()), atraso,
+                p.valorAbatido(), saldo, situacao(p.valorRecebido().add(p.valorAbatido()), p.valor()), atraso,
                 atraso ? (int) ChronoUnit.DAYS.between(p.vencimento(), hoje) : 0);
     }
 

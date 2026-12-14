@@ -53,7 +53,7 @@ public class RelatorioService {
 
     /**
      * `diferencaMeios` = vendido - soma dos meios recebidos; `diferencaRestituicoes` = devolvido - soma dos meios
-     * restituídos. Ambas devem ser zero: é a conferência de que o relatório fecha por dentro.
+     * restituídos - o abatido do saldo de fiado. Ambas devem ser zero: é a conferência de que o relatório fecha por dentro.
      */
     public record Conferencia(BigDecimal diferencaMeios, BigDecimal diferencaRestituicoes) {
     }
@@ -171,6 +171,13 @@ public class RelatorioService {
                 """).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim()).query(PorMeio.class).list()
                 .forEach(r -> restituido.put(Meio.valueOf(r.meio()), r.valor()));
 
+        // Devolução de venda com fiado: a parte que baixou o saldo do título não sai por meio de pagamento algum.
+        BigDecimal abatidoFiado = jdbc.sql("""
+                select coalesce(sum(a.valor), 0) from venda_devolucao_abatimento a
+                join venda_devolucao e on e.id = a.devolucao_id and e.loja_id = a.loja_id
+                where a.loja_id = :l and e.criado_em >= :ini and e.criado_em < :fim
+                """).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim()).query(BigDecimal.class).single();
+
         List<LinhaMeio> meios = new ArrayList<>();
         BigDecimal somaRecebido = BigDecimal.ZERO;
         BigDecimal somaRestituido = BigDecimal.ZERO;
@@ -207,7 +214,7 @@ public class RelatorioService {
         TotaisVendas totais = new TotaisVendas(v.quantidade(), v.subtotal(), v.desconto(), v.total(), d.quantidade(),
                 d.valor(), v.total().subtract(d.valor()));
         return new RelatorioVendas(iv.periodo(), totais, meios, porDia,
-                new Conferencia(v.total().subtract(somaRecebido), d.valor().subtract(somaRestituido)));
+                new Conferencia(v.total().subtract(somaRecebido), d.valor().subtract(somaRestituido).subtract(abatidoFiado)));
     }
 
     private static BigDecimal[] novoDia() {

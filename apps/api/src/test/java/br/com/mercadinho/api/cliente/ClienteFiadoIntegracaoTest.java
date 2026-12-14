@@ -345,7 +345,7 @@ class ClienteFiadoIntegracaoTest {
     }
 
     @Test
-    void contingenciaNaoAceitaClienteNemFiadoEDevolucaoDeVendaFiadaAguardaPolitica() throws Exception {
+    void contingenciaNaoAceitaClienteNemVendaAPrazo() throws Exception {
         String cliente = clienteDe(corpo(cadastrar(caixa, "Cliente Offline", CPF_A, null, null).andExpect(status().isCreated())));
         // sem rede o saldo não pode ser verificado: a venda de contingência não identifica cliente nem vende a prazo
         String corpo = "{\"chaveOperacao\":\"ct-1\",\"turnoId\":\"" + turno + "\",\"itens\":[" + item(1) + "],\"pagamentos\":["
@@ -355,16 +355,151 @@ class ClienteFiadoIntegracaoTest {
                 .contentType(MediaType.APPLICATION_JSON).content(corpo)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value("CONTINGENCIA_CLIENTE_NAO_PERMITIDO"));
         assertThat(contagem("venda")).isZero();
+    }
 
-        // venda com fiado não é devolvida enquanto a loja não aprovar o abatimento do saldo
-        JsonNode venda = corpo(vender(caixa, "dv-1", cliente, "{\"valor\":10.00}", "[]", 1).andExpect(status().isCreated()));
-        String turnoGerente = abrirTurno(gerente, loja1, "PDV-2", "0.00");
-        String corpoDev = "{\"chaveOperacao\":\"dv-c1\",\"turnoId\":\"" + turnoGerente + "\",\"motivo\":\"Cliente desistiu\","
-                + "\"destino\":\"REVENDA\",\"restituicoes\":[]}";
-        mvc.perform(post("/api/v1/lojas/{l}/vendas/{v}/cancelamento", loja1, venda.get("id").asText())
-                .header("Authorization", "Bearer " + gerente).contentType(MediaType.APPLICATION_JSON).content(corpoDev))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("DEVOLUCAO_VENDA_FIADO_NAO_SUPORTADA"));
-        assertThat(saldoEstoque()).isEqualByComparingTo("99");
+    // ---------- devolução e cancelamento de venda com fiado (PDV-03) ----------
+
+    @Test
+    void devolverOitoDeCemFiadoComQuarentaPagosAbateSessentaERestituiOExcedenteConformeAPolitica() throws Exception {
+        String cliente = clienteDe(corpo(cadastrar(caixa, "Cliente Devolve", CPF_A, null, null).andExpect(status().isCreated())));
+        JsonNode venda = corpo(vender(caixa, "dv-100", cliente, "{\"valor\":100.00}", "[]", 10).andExpect(status().isCreated()));
+        String vendaId = venda.get("id").asText();
+        String item = venda.get("itens").get(0).get("id").asText();
+        String turno2 = abrirTurno(gerente, loja1, "PDV-2", "0.00");
+        JsonNode conta = contaFiado(cliente);
+        String parcela = conta.get("parcelas").get(0).get("id").asText();
+        receber(gerente, conta, parcela, "rb-dv", "40.00", "DINHEIRO", null, turno2).andExpect(status().isCreated());
+        assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("60.00");
+        assertThat(saldoEstoque()).isEqualByComparingTo("90");
+
+        // antes de a loja aprovar a política do excedente, a devolução que o gera é recusada sem nenhum efeito
+        devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA"));
+        assertThat(contagem("venda_devolucao")).isZero();
+        assertThat(contagem("venda_devolucao_abatimento")).isZero();
+        assertThat(saldoEstoque()).isEqualByComparingTo("90");
+        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("40.00");
+        assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("60.00");
+        mvc.perform(get("/api/v1/lojas/{l}/vendas/{v}/elegibilidade-devolucao", loja1, vendaId).header("Authorization", "Bearer " + gerente))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.saldoFiadoEmAberto").value(60.00))
+                .andExpect(jsonPath("$.politicaExcedenteFiado").doesNotExist())
+                .andExpect(jsonPath("$.meios[0].meio").value("DINHEIRO")).andExpect(jsonPath("$.meios[0].elegivel").value(40.00));
+
+        // só quem tem LOJA_CONFIGURAR define a política; valor desconhecido é recusado
+        mvc.perform(put("/api/v1/lojas/{l}/configuracao/politica-devolucao-fiado", loja1).header("Authorization", "Bearer " + caixa)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"excedente\":\"RESTITUIR\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/lojas/{l}/configuracao/politica-devolucao-fiado", loja1).header("Authorization", "Bearer " + gerente)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"excedente\":\"CREDITO\"}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("POLITICA_EXCEDENTE_INVALIDA"));
+        mvc.perform(put("/api/v1/lojas/{l}/configuracao/politica-devolucao-fiado", loja1).header("Authorization", "Bearer " + gerente)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"excedente\":\"RESTITUIR\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.excedente").value("RESTITUIR"));
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'LOJA_POLITICA_DEVOLUCAO_FIADO'",
+                Integer.class, loja1)).isEqualTo(1);
+
+        // as restituições somam o excedente (20,00), não o devolvido (80,00)
+        devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("DINHEIRO", "80.00", null) + "]")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("RESTITUICAO_DIVERGENTE"));
+        assertThat(contagem("venda_devolucao")).isZero();
+        // nem acima do que o cliente de fato pagou (40,00 em dinheiro)
+        devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("PIX", "20.00", "TX-X") + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("RESTITUICAO_ACIMA_DO_PAGO"));
+
+        ResultActions ok = devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"),
+                "[" + pagamento("DINHEIRO", "20.00", null) + "]");
+        JsonNode dev = corpo(ok.andExpect(status().isCreated()).andExpect(jsonPath("$.valorTotal").value(80.00))
+                .andExpect(jsonPath("$.valorAbatido").value(60.00)).andExpect(jsonPath("$.abatimentos.length()").value(1))
+                .andExpect(jsonPath("$.restituicoes[0].valor").value(20.00)).andExpect(jsonPath("$.itens[0].destino").value("REVENDA")));
+        assertThat(dev.get("abatimentos").get(0).get("parcelaId").asText()).isEqualTo(parcela);
+
+        // saldo zerado, título quitado e cliente liberado; o título original não mudou
+        JsonNode situacao = fiadoDe(cliente);
+        assertThat(situacao.get("saldoEmAberto").decimalValue()).isEqualByComparingTo("0");
+        assertThat(situacao.get("bloqueado").asBoolean()).isFalse();
+        JsonNode depois = contaFiado(cliente);
+        assertThat(depois.get("situacao").asText()).isEqualTo("QUITADA");
+        assertThat(depois.get("valorBruto").decimalValue()).isEqualByComparingTo("100.00");
+        assertThat(depois.get("valorRecebido").decimalValue()).isEqualByComparingTo("40.00");
+        assertThat(depois.get("valorAbatido").decimalValue()).isEqualByComparingTo("60.00");
+        assertThat(depois.get("saldo").decimalValue()).isEqualByComparingTo("0");
+        // destino físico, caixa (40 recebidos - 20 restituídos) e estoque (8 voltam ao saldo)
+        assertThat(saldoEstoque()).isEqualByComparingTo("98");
+        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("20.00");
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'CONTA_RECEBER_ABATIDA'", Integer.class, loja1))
+                .isEqualTo(1);
+
+        // repetir a devolução (mesma chave) não duplica estoque, caixa, abatimento nem restituição
+        devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(dev.get("id").asText()))
+                .andExpect(jsonPath("$.valorAbatido").value(60.00));
+        assertThat(contagem("venda_devolucao")).isEqualTo(1);
+        assertThat(contagem("venda_devolucao_abatimento")).isEqualTo(1);
+        assertThat(saldoEstoque()).isEqualByComparingTo("98");
+        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("20.00");
+
+        // o saldo já está zerado: o resto devolvido é todo restituído (até os 40,00 que o cliente pagou, 20,00 já devolvidos)
+        devolver(gerente, vendaId, "dev-2", turno2, "Resto", itemDev(item, "2", "DESCARTE"), "[" + pagamento("DINHEIRO", "20.00", null) + "]")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.valorAbatido").value(0));
+        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("0.00");
+        assertThat(saldoEstoque()).isEqualByComparingTo("98");
+        assertThat(contagem("venda_devolucao_abatimento")).isEqualTo(1);
+        devolver(gerente, vendaId, "dev-3", turno2, "Além do vendido", itemDev(item, "1", "REVENDA"), "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("DEVOLUCAO_ACIMA_DO_ELEGIVEL"));
+
+        // o cliente liberado compra de novo
+        vender(caixa, "dv-nova", cliente, null, "[" + pagamento("DINHEIRO", "10.00", null) + "]", 1).andExpect(status().isCreated());
+
+        // o relatório de vendas fecha: devolvido = restituído + abatido do fiado
+        java.time.LocalDate hoje = FusoDeTeste.hoje();
+        mvc.perform(get("/api/v1/lojas/{l}/relatorios/vendas", loja1).param("de", hoje.toString()).param("ate", hoje.toString())
+                .header("Authorization", "Bearer " + gerente)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.conferencia.diferencaRestituicoes").value(0));
+    }
+
+    @Test
+    void devolucaoDentroDoSaldoSoAbateMantemOBloqueioEOCancelamentoDeVendaFiadaSemPagamentoAbateTudo() throws Exception {
+        String cliente = clienteDe(corpo(cadastrar(caixa, "Cliente Parcial", CPF_A, null, null).andExpect(status().isCreated())));
+        JsonNode venda = corpo(vender(caixa, "dp-50", cliente, "{\"valor\":50.00}", "[]", 5).andExpect(status().isCreated()));
+        String vendaId = venda.get("id").asText();
+        String item = venda.get("itens").get(0).get("id").asText();
+        String turno2 = abrirTurno(gerente, loja1, "PDV-2", "0.00");
+
+        // 30,00 de 50,00 em aberto: tudo vira abatimento, sem política e sem restituir nada
+        devolver(gerente, vendaId, "dp-1", turno2, "Itens errados", itemDev(item, "3", "REVENDA"), "[]")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.valorTotal").value(30.00))
+                .andExpect(jsonPath("$.valorAbatido").value(30.00)).andExpect(jsonPath("$.restituicoes.length()").value(0));
+        assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("20.00");
+        assertThat(fiadoDe(cliente).get("bloqueado").asBoolean()).isTrue(); // abatimento parcial mantém o bloqueio
+        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("0.00");
+        // restituir o que o cliente não pagou é recusado
+        devolver(gerente, vendaId, "dp-2", turno2, "Mais um", itemDev(item, "1", "REVENDA"), "[" + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("RESTITUICAO_DIVERGENTE"));
+        // cancelar vale só para venda sem devolução
+        mvc.perform(post("/api/v1/lojas/{l}/vendas/{v}/cancelamento", loja1, vendaId).header("Authorization", "Bearer " + gerente)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"chaveOperacao\":\"cn-0\",\"turnoId\":\"" + turno2
+                        + "\",\"motivo\":\"Cliente desistiu\",\"restituicoes\":[]}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("VENDA_JA_TEM_DEVOLUCAO"));
+
+        // quitar o que resta (20,00) libera o cliente
+        JsonNode conta = contaFiado(cliente);
+        receber(gerente, conta, conta.get("parcelas").get(0).get("id").asText(), "rb-dp", "20.00", "PIX", "TX-DP", null)
+                .andExpect(status().isCreated());
+        assertThat(fiadoDe(cliente).get("bloqueado").asBoolean()).isFalse();
+        // e não se recebe mais que o saldo: 50,00 menos 30,00 abatidos menos 20,00 recebidos
+        receber(gerente, conta, conta.get("parcelas").get(0).get("id").asText(), "rb-dp2", "0.01", "PIX", "TX-DP2", null)
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.codigo").value("VALOR_ACIMA_DO_SALDO"));
+
+        // cancelamento de venda a prazo sem nenhum pagamento: abate o título inteiro, sem política nem restituição
+        JsonNode outra = corpo(vender(caixa, "dp-10", cliente, "{\"valor\":10.00}", "[]", 1).andExpect(status().isCreated()));
+        mvc.perform(post("/api/v1/lojas/{l}/vendas/{v}/cancelamento", loja1, outra.get("id").asText())
+                .header("Authorization", "Bearer " + gerente).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"chaveOperacao\":\"cn-1\",\"turnoId\":\"" + turno2 + "\",\"motivo\":\"Cliente desistiu\","
+                        + "\"destino\":\"REVENDA\",\"restituicoes\":[]}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.tipo").value("CANCELAMENTO"))
+                .andExpect(jsonPath("$.valorAbatido").value(10.00));
+        assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("0");
+        assertThat(fiadoDe(cliente).get("bloqueado").asBoolean()).isFalse();
+        assertThat(saldoEstoque()).isEqualByComparingTo("98");
     }
 
     // ---------- apoio ----------
@@ -452,6 +587,25 @@ class ClienteFiadoIntegracaoTest {
         String corpo = "{\"chaveOperacao\":\"t-" + UUID.randomUUID() + "\",\"terminal\":\"" + terminal + "\",\"fundoInicial\":" + fundo + "}";
         return corpo(mvc.perform(post("/api/v1/lojas/{l}/caixa/turnos", loja).header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(corpo)).andExpect(status().isCreated())).get("id").asText();
+    }
+
+    String itemDev(String vendaItemId, String qtd, String destino) {
+        return "[{\"vendaItemId\":\"" + vendaItemId + "\",\"quantidade\":" + qtd + ",\"destino\":\"" + destino + "\"}]";
+    }
+
+    ResultActions devolver(String token, String vendaId, String chave, String turnoId, String motivo, String itens,
+                           String restituicoes) throws Exception {
+        String corpo = "{\"chaveOperacao\":\"" + chave + "\",\"turnoId\":\"" + turnoId + "\",\"motivo\":\"" + motivo
+                + "\",\"itens\":" + itens + ",\"restituicoes\":" + restituicoes + "}";
+        return mvc.perform(post("/api/v1/lojas/{l}/vendas/{v}/devolucoes", loja1, vendaId).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(corpo));
+    }
+
+    BigDecimal saldoCaixa(String turnoId) {
+        return jdbc.queryForObject("""
+                select coalesce(sum(case when tipo in ('SANGRIA', 'DEVOLUCAO', 'ESTORNO_RECEB') then -valor else valor end), 0)
+                from caixa_movimento where turno_id = ?::uuid and status = 'CONFIRMADO'
+                """, BigDecimal.class, turnoId);
     }
 
     int contagem(String tabela) {

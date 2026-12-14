@@ -236,7 +236,7 @@ public class ClienteService {
                 order by v.criado_em desc, v.id limit 200
                 """).param("l", lojaId).param("c", clienteId).query(VendaDoCliente.class).list();
         List<TituloDoCliente> titulos = jdbc.sql("""
-                select c.id, c.numero, c.venda_id, c.valor_bruto as valor, p.valor - p.valor_recebido as saldo,
+                select c.id, c.numero, c.venda_id, c.valor_bruto as valor, p.valor - p.valor_recebido - p.valor_abatido as saldo,
                        p.vencimento, c.prazo_dias, c.criado_em
                 from conta_receber c join conta_receber_parcela p on p.conta_id = c.id and p.loja_id = c.loja_id
                 where c.loja_id = :l and c.cliente_id = :c and c.origem = 'FIADO'
