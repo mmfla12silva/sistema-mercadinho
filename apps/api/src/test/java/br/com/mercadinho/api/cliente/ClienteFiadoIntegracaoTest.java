@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.cliente;
 
+import br.com.mercadinho.api.FusoDeTeste;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -225,7 +226,7 @@ class ClienteFiadoIntegracaoTest {
         JsonNode titulo = tituloDoCliente(cliente, 0);
         assertThat(titulo.get("valor").decimalValue()).isEqualByComparingTo("50.00");
         assertThat(titulo.get("prazoDias").asInt()).isEqualTo(15);
-        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(LocalDate.now().plusDays(15));
+        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(FusoDeTeste.hoje().plusDays(15));
         // fiado não é recebimento: o numerário do turno não muda e o estoque foi baixado
         assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
         assertThat(saldoEstoque()).isEqualByComparingTo("95");
@@ -277,7 +278,7 @@ class ClienteFiadoIntegracaoTest {
                 .andExpect(jsonPath("$.fiado").value(60.00)).andExpect(jsonPath("$.totalPago").value(110.00));
         JsonNode titulo = tituloDoCliente(cliente, 0);
         assertThat(titulo.get("prazoDias").asInt()).isEqualTo(30);
-        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(LocalDate.now().plusDays(30));
+        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(FusoDeTeste.hoje().plusDays(30));
         // só o dinheiro líquido (40,00) entrou no numerário do turno
         assertThat(jdbc.queryForObject("select valor from caixa_movimento where tipo = 'VENDA' and turno_id = ?::uuid", BigDecimal.class, turno))
                 .isEqualByComparingTo("40.00");
