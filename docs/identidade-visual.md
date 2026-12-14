@@ -76,3 +76,11 @@ Símbolo "M" sobre a cor primária, em duas versões com a mesma proporção: **
 de entrada) e **compacta** (só o símbolo, cabeçalhos estreitos, barra do Mobile). É a marca padrão, usada quando a loja não
 fornece arquivo. Ícone do aplicativo: `apps/web/public/icons/` (SVG, 192, 512 e maskable, sempre na cor padrão: o ícone instalado
 não muda com o tema). Envio de logotipo próprio da loja não faz parte desta entrega.
+
+## Evidência no Electron (Desktop)
+
+`apps/desktop/e2e/tema.mjs` (também em `npm run e2e -w @mercadinho/desktop`) abre o Electron de verdade contra uma API simulada e
+confere: cabeçalho com operador, terminal e turno; cabeçalho, menu e rodapé fixos com o conteúdo abaixo deles; tema da loja vindo
+da API em botões e itens selecionados; prévia, cor sem contraste recusada, Cancelar e gravação com a versão lida; reabertura com a
+API fora do ar usando a cópia do aparelho; retorno ao padrão sem cópia; transições desligadas com `prefers-reduced-motion`.
+**Continua sem evidência:** Mobile em aparelho/Expo, teclado de tela, áreas seguras e leitor físico.

@@ -491,6 +491,7 @@ npm run build -w @mercadinho/web; npm run build -w @mercadinho/desktop
 npm run e2e -w @mercadinho/desktop                    # usa o Electron do repositório
 node apps/desktop/e2e/smoke.mjs "C:\caminho\Sistema Mercadinho.exe"   # ou um executável empacotado/instalado
 node apps/desktop/e2e/offline.mjs                     # DESK-03: queda, reinício offline, reconexão e idempotência
+node apps/desktop/e2e/tema.mjs                        # UX-02: layout fixo, tema da loja, cópia local, padrão e movimento reduzido
 ```
 
 ### Instalador Windows
