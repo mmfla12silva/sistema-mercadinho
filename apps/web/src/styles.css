@@ -238,6 +238,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .gestao__tabela { width: 100%; border-collapse: collapse; }
 .gestao__tabela th, .gestao__tabela td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--borda); }
 .gestao__tabela tr[aria-selected="true"] { background: rgba(15, 118, 110, 0.12); }
+.gestao__tabela .num { text-align: right; font-variant-numeric: tabular-nums; }
 .gestao__link { background: none; border: 0; padding: 0; min-height: 0; color: var(--primaria, #0f766e); text-decoration: underline; cursor: pointer; font: inherit; }
 .gestao fieldset { display: grid; gap: 0.35rem; border: 2px solid var(--borda); border-radius: 0.5rem; }
 .gestao select { min-height: 2.75rem; }

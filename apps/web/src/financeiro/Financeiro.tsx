@@ -99,13 +99,13 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
               <h3>Resultado por competência</h3>
               <table className="gestao__tabela">
                 <tbody>
-                  <tr><th scope="row">Vendas</th><td>{reais(c.vendas)}</td></tr>
-                  <tr><th scope="row">Devoluções</th><td>{reais(c.devolucoes)}</td></tr>
-                  <tr><th scope="row">Receita líquida</th><td>{reais(c.receitaLiquida)}</td></tr>
-                  <tr><th scope="row">Custo da mercadoria</th><td>{c.custoMercadoria === null ? 'Indisponível' : reais(c.custoMercadoria)}</td></tr>
-                  <tr><th scope="row">Lucro bruto</th><td>{c.lucroBruto === null ? 'Indisponível' : reais(c.lucroBruto)}</td></tr>
-                  <tr><th scope="row">Despesas</th><td>{reais(c.totalDespesas)}</td></tr>
-                  <tr><th scope="row">Resultado gerencial</th><td>{c.resultado === null ? 'Indisponível' : reais(c.resultado)}</td></tr>
+                  <tr><th scope="row">Vendas</th><td className="num">{reais(c.vendas)}</td></tr>
+                  <tr><th scope="row">Devoluções</th><td className="num">{reais(c.devolucoes)}</td></tr>
+                  <tr><th scope="row">Receita líquida</th><td className="num">{reais(c.receitaLiquida)}</td></tr>
+                  <tr><th scope="row">Custo da mercadoria</th><td className="num">{c.custoMercadoria === null ? 'Indisponível' : reais(c.custoMercadoria)}</td></tr>
+                  <tr><th scope="row">Lucro bruto</th><td className="num">{c.lucroBruto === null ? 'Indisponível' : reais(c.lucroBruto)}</td></tr>
+                  <tr><th scope="row">Despesas</th><td className="num">{reais(c.totalDespesas)}</td></tr>
+                  <tr><th scope="row">Resultado gerencial</th><td className="num">{c.resultado === null ? 'Indisponível' : reais(c.resultado)}</td></tr>
                 </tbody>
               </table>
               {semCusto && (
@@ -119,9 +119,9 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
               <h3>Fluxo realizado de caixa</h3>
               <table className="gestao__tabela">
                 <tbody>
-                  <tr><th scope="row">Entradas</th><td>{reais(cx.entradas)}</td></tr>
-                  <tr><th scope="row">Saídas</th><td>{reais(cx.saidas)}</td></tr>
-                  <tr><th scope="row">Saldo do movimento</th><td>{reais(cx.saldoMovimento)}</td></tr>
+                  <tr><th scope="row">Entradas</th><td className="num">{reais(cx.entradas)}</td></tr>
+                  <tr><th scope="row">Saídas</th><td className="num">{reais(cx.saidas)}</td></tr>
+                  <tr><th scope="row">Saldo do movimento</th><td className="num">{reais(cx.saldoMovimento)}</td></tr>
                 </tbody>
               </table>
               <p className="gestao__suave">
@@ -138,11 +138,11 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
               <div className="gestao__rolagem">
                 <table className="gestao__tabela">
                   <thead>
-                    <tr><th scope="col">Categoria</th><th scope="col">Valor</th></tr>
+                    <tr><th scope="col">Categoria</th><th scope="col" className="num">Valor</th></tr>
                   </thead>
                   <tbody>
                     {c.despesas.map((d) => (
-                      <tr key={d.chave}><td>{d.descricao}</td><td>{reais(d.valor)}</td></tr>
+                      <tr key={d.chave}><td>{d.descricao}</td><td className="num">{reais(d.valor)}</td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -176,11 +176,11 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
             <div className="gestao__rolagem">
               <table className="gestao__tabela">
                 <thead>
-                  <tr><th scope="col">Data</th><th scope="col">Realizado</th><th scope="col">Previsto</th></tr>
+                  <tr><th scope="col">Data</th><th scope="col" className="num">Realizado</th><th scope="col" className="num">Previsto</th></tr>
                 </thead>
                 <tbody>
                   {fluxo.dias.map((d) => (
-                    <tr key={d.data}><td>{dataCurta(d.data)}</td><td>{reais(d.saidaRealizada)}</td><td>{reais(d.saidaPrevista)}</td></tr>
+                    <tr key={d.data}><td>{dataCurta(d.data)}</td><td className="num">{reais(d.saidaRealizada)}</td><td className="num">{reais(d.saidaPrevista)}</td></tr>
                   ))}
                 </tbody>
               </table>
