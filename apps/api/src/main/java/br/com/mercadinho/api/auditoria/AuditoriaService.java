@@ -22,7 +22,7 @@ public class AuditoriaService {
     }
 
     /** Filtros opcionais da consulta; todos combinam com E. */
-    public record Filtro(UUID operadorId, String acao, OffsetDateTime de, OffsetDateTime ate) {
+    public record Filtro(UUID operadorId, String acao, String modulo, OffsetDateTime de, OffsetDateTime ate) {
     }
 
     private final JdbcClient jdbc;
@@ -49,7 +49,7 @@ public class AuditoriaService {
     }
 
     public List<Registro> listar(UUID lojaId, int limite) {
-        return listar(lojaId, new Filtro(null, null, null, null), limite);
+        return listar(lojaId, new Filtro(null, null, null, null, null), limite);
     }
 
     /** Mais recentes primeiro. Sempre restrito à loja informada. */
@@ -62,6 +62,7 @@ public class AuditoriaService {
                 where a.loja_id = :loja
                   and (cast(:operador as uuid) is null or a.operador_id = cast(:operador as uuid))
                   and (cast(:acao as varchar) is null or a.acao = cast(:acao as varchar))
+                  and (cast(:modulo as varchar) is null or a.alvo_tipo = cast(:modulo as varchar))
                   and (cast(:de as timestamptz) is null or a.criada_em >= cast(:de as timestamptz))
                   and (cast(:ate as timestamptz) is null or a.criada_em < cast(:ate as timestamptz))
                 order by a.criada_em desc, a.id limit :limite
@@ -69,6 +70,7 @@ public class AuditoriaService {
                 .param("loja", lojaId)
                 .param("operador", filtro.operadorId())
                 .param("acao", filtro.acao())
+                .param("modulo", filtro.modulo())
                 .param("de", filtro.de())
                 .param("ate", filtro.ate())
                 .param("limite", limite)

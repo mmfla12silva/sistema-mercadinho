@@ -318,7 +318,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const podeProdutos = temPermissao(sessao, 'CATALOGO_GERENCIAR');
   const podeUsuarios = temPermissao(sessao, 'USUARIO_GERENCIAR');
   const podePerfis = temPermissao(sessao, 'PERFIL_GERENCIAR');
-  const podeAcesso = podeUsuarios || podePerfis;
+  const podeAuditoria = temPermissao(sessao, 'AUDITORIA_CONSULTAR');
+  const podeAcesso = podeUsuarios || podePerfis || podeAuditoria;
   const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
@@ -394,7 +395,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       )}
       {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
-      {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
+      {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia
