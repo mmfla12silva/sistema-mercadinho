@@ -198,3 +198,31 @@ th, td { padding: 0.5rem; border-bottom: 1px solid #c9c9d1; text-align: left; }
 .logo-loja__amostra--escura { background: var(--cor-cabecalho); color: #fff; }
 .logo-loja__amostra--clara { background: var(--cor-fundo); }
 .logo-loja__acoes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+
+/* ---------- REL-02: painel gerencial. Estado sempre em texto e ícone; a cor só reforça. ---------- */
+.painel__filtros { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin: 0.5rem 0; }
+.painel__filtros label { display: grid; gap: 0.25rem; }
+.painel__loja { margin: 0; flex: 1 1 100%; }
+.painel__ajuda { font-size: 0.85rem; color: #4a4a55; }
+.painel__atualizacao { margin: 0.5rem 0; padding: 0.4rem 0.6rem; border-left: 4px solid var(--sem-sucesso); background: rgb(0 0 0 / 0.03); }
+.painel__atualizacao[data-frescor='DESATUALIZADO'] { border-left-color: var(--sem-alerta); color: #5c3200; font-weight: 600; }
+.painel__conferencia ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.painel__grupo { margin: 1rem 0; }
+.painel__indicadores { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+.painel__indicador article { height: 100%; box-sizing: border-box; display: grid; gap: 0.4rem; align-content: start; padding: 0.75rem; border: 2px solid var(--borda); border-radius: 0.5rem; background: #fff; }
+.painel__indicador[data-estado='SEM_DADOS'] article { border-style: dashed; }
+.painel__indicador[data-estado='INDISPONIVEL'] article { border-color: var(--sem-erro); }
+.painel__indicador h4 { margin: 0; font-size: 0.95rem; }
+.painel__valor { margin: 0; font-size: 1.6rem; font-weight: 700; overflow-wrap: anywhere; }
+.painel__valor--vazio { font-size: 1.05rem; font-weight: 600; }
+.painel__valor--vazio[data-estado='INDISPONIVEL'] { color: var(--sem-erro); }
+.painel__mensagem { margin: 0; font-size: 0.85rem; }
+.painel__indicador summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; font-size: 0.9rem; }
+.painel__indicador dl, .origem__resumo { margin: 0; }
+.painel__indicador dt { font-weight: 600; font-size: 0.85rem; }
+.painel__indicador dd { margin: 0 0 0.4rem; font-size: 0.85rem; }
+.origem__resumo { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); margin: 0.5rem 0 1rem; }
+.origem__resumo div { padding: 0.5rem 0.75rem; border: 2px solid var(--borda); border-radius: 0.5rem; background: #fff; }
+.origem__resumo dt { font-size: 0.85rem; }
+.origem__resumo dd { margin: 0; font-weight: 700; font-size: 1.15rem; }
+.origem__tabela { overflow-x: auto; margin-bottom: 1rem; }

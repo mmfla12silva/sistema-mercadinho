@@ -221,6 +221,32 @@ Em `/api/v1/lojas/{lojaId}/caixa/turnos/{id}`. **Fechar** exige `CAIXA_OPERAR` e
 - **Devolução:** o cálculo já subtrai movimentos `DEVOLUCAO`; eles passam a existir quando a #12 for integrada (a saída de dinheiro da devolução precisa usar o mesmo tipo).
 - **Decisões da loja ainda pendentes:** tolerância de diferença sem justificativa (valor provisório), se diferença acima de certo valor exige aprovação do gerente (hoje só a justificativa e a auditoria), se o gerente pode fechar turno de outro operador e como tratar o fiado recebido em outro turno ou terminal e a venda offline (#30), que dependem de recebimentos e da contingência ainda não implementados.
 
+### Dashboard gerencial por loja (REL-02)
+
+`GET /api/v1/lojas/{lojaId}/dashboard?de=AAAA-MM-DD&ate=AAAA-MM-DD` (datas inclusivas, fuso da loja `RELATORIO_FUSO`, máximo de 366 dias). Exige `RELATORIO_CONSULTAR` na **loja da sessão**: outra loja responde 403 e fica na auditoria (`ACESSO_OUTRA_LOJA`). Cada indicador é lido na hora da mesma fonte do relatório de origem, sem tabela nem cache próprios, então o total do painel é o do relatório que ele abre. A resposta traz `atualizadoEm` (horário da leitura) e, por indicador, `estado`, `formula`, `fonte`, `referencia` e `origem`.
+
+- **Estados.** `DISPONIVEL` (há valor), `SEM_DADOS` (a fonte respondeu, mas não há movimento no período; não é zero) e `INDISPONIVEL` (a fonte falhou ou falta uma definição da loja, como o critério de custo). Cada fonte é consultada de forma independente: a falha de uma só derruba os indicadores dela, e a mensagem não expõe detalhe interno. O estado **desatualizado** é do cliente: a tela marca os números como desatualizados quando passam de 5 minutos, quando a atualização falha ou quando não há rede, mantendo o último valor lido com o horário dele.
+- **Conferências.** `conferencias` repete as checagens entre fontes (devolvido × restituído + fiado abatido; vendas líquidas × apuração; e as da apuração financeira). Diferença diferente de zero é destacada na tela.
+
+| Indicador | Fórmula | Origem | Data de referência |
+|---|---|---|---|
+| Vendas líquidas | vendido - devolvido (cancelamento conta como devolução) | Relatório de vendas | Período; venda pela data da conclusão, devolução e cancelamento pela data do evento |
+| Número de vendas | vendas concluídas no período | Relatório de vendas | Período |
+| Tíquete médio | vendas líquidas ÷ número de vendas (2 casas) | Relatório de vendas | Período |
+| Margem bruta | (receita líquida - custo da mercadoria vendida) ÷ receita líquida, pelo custo histórico | Apuração financeira | Período. Fica `INDISPONIVEL` sem critério de custo definido ou com produto vendido sem custo |
+| Dinheiro esperado nos turnos abertos | por turno aberto: fundo + vendas em dinheiro + suprimentos - sangrias - devoluções + recebimentos em dinheiro | Conciliação do caixa | Posição no momento da consulta |
+| Diferença nos fechamentos | soma de (contado - esperado) dos turnos fechados | Relatório de fechamentos | Período; turno pela data do fechamento |
+| Entradas de caixa, Saídas de caixa | bloco Caixa da apuração: dinheiro das vendas e recebimentos de títulos, líquidos de estornos; devoluções em dinheiro e pagamentos | Apuração financeira | Período, pela data em que o dinheiro entrou ou saiu |
+| Liquidação de títulos no caixa | baixas de contas a receber (inclui fiado) menos estornos | Apuração financeira | Período |
+| Produtos abaixo do mínimo, Lotes a vencer, Lotes vencidos | saldo menor que o mínimo; validade dentro dos dias de alerta da loja; validade anterior a hoje | Alertas de estoque | Posição de hoje |
+| Contas a pagar, vencidas | soma de (valor da parcela - pago líquido de estornos) das parcelas em aberto; as vencidas têm vencimento anterior a hoje | Contas a pagar | Posição de hoje |
+| Contas a receber, vencidas | soma de (valor - recebido - abatido) das parcelas em aberto | Contas a receber | Posição de hoje |
+| Fiado em aberto | parte do saldo a receber cuja origem é fiado | Contas a receber | Posição de hoje |
+
+- **Venda não se mistura com entrada de caixa.** O fiado entra em *vendas* quando a venda é concluída e permanece em *Contas a receber* e *Fiado em aberto* até a baixa. A baixa reduz o saldo e aparece em *Liquidação de títulos no caixa* e em *Entradas de caixa*, nunca em vendas: liquidar fiado não muda vendas líquidas nem número de vendas (coberto em teste).
+- **Web/PWA.** Aba **Painel** (perfis com `RELATORIO_CONSULTAR`): filtro por período, cartões com "Como é calculado", estados em texto e ícone, horário da última atualização e botão **Abrir relatório de origem**, que preserva o período. Os relatórios de posição (alertas de estoque e contas a receber) avisam que não filtram pelo período. `packages/contracts` traz `clienteDashboard`, os tipos e `frescorDoPainel`.
+- **Fora desta entrega:** painel no Desktop e no Mobile (reaproveitam `clienteDashboard`), exportação do painel, comparação com período anterior e indicador de contas a pagar por faixa de atraso. A estimativa de margem por produto continua na apuração financeira.
+
 ### Carrinho do PDV por teclado (PDV-01)
 
 Tela de venda no Web (`apps/web/src/pdv`), reaproveitada pelo Desktop. Usa só `clienteCatalogo` (busca exata por código e busca por descrição); a baixa de estoque, o pagamento efetivo e o registro no caixa ficam em PDV-02 (#11). Até AUTH-02 (#44) há uma entrada provisória de e-mail e senha (token só em memória). Exige `PDV_OPERAR`; o turno aberto (CX-01) é apenas exibido.

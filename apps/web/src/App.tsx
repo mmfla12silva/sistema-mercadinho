@@ -3,6 +3,13 @@ import {
   clienteBalanca,
   clienteCatalogo,
   clienteClientes,
+  clienteContasReceber,
+  clienteDashboard,
+  clienteEstoque,
+  clienteFechamento,
+  clienteFinanceiro,
+  clienteRelatorios,
+  type RelatorioOrigem as OrigemRelatorio,
   clientePromocoes,
   clienteVendas,
   consultarSaude,
@@ -21,6 +28,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Entrada } from './acesso/Entrada';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Contagem } from './estoque/Contagem';
+import { Painel, type PeriodoPainel } from './painel/Painel';
+import { RelatorioOrigem } from './painel/RelatorioOrigem';
+import type { FontesOrigem } from './painel/origem';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
@@ -260,7 +270,14 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
+type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
+
+/** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
+function periodoPadrao(): PeriodoPainel {
+  const hoje = new Date();
+  const iso = (d: Date) => d.toLocaleDateString('sv-SE');
+  return { de: iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ate: iso(hoje) };
+}
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -305,9 +322,29 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
+  const podePainel = temPermissao(sessao, 'RELATORIO_CONSULTAR');
+  const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(periodoPadrao);
+  const [origemAberta, setOrigemAberta] = useState<OrigemRelatorio | null>(null);
+  const painelApi = useMemo(() => clienteDashboard(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const consultarPainel = useCallback((de: string, ate: string) => painelApi.consultar(de, ate), [painelApi]);
+  const fontesOrigem = useMemo<FontesOrigem>(() => {
+    const rel = clienteRelatorios(sessao.loja.id, token, API_URL);
+    const est = clienteEstoque(sessao.loja.id, token, API_URL);
+    const fin = clienteFinanceiro(sessao.loja.id, token, API_URL);
+    const rec = clienteContasReceber(sessao.loja.id, token, API_URL);
+    const fec = clienteFechamento(sessao.loja.id, token, API_URL);
+    return {
+      vendas: rel.vendas,
+      fechamentos: rel.fechamentos,
+      apuracao: fec.apurar,
+      alertasEstoque: () => est.alertas(),
+      fluxoPagar: (de, ate) => fin.fluxoCaixa({ de, ate }),
+      faixasReceber: () => rec.faixasDeAtraso(),
+    };
+  }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
-  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : 'contagem');
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
     aoMudarAba(a);
@@ -319,6 +356,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
     ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
+    ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
@@ -400,6 +438,23 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           <p role="alert" className="estado estado--erro">
             ✖ O perfil {sessao.perfil.nome} não pode registrar contagens.
           </p>
+        ))}
+      {aba === 'painel' &&
+        podePainel &&
+        (origemAberta ? (
+          <RelatorioOrigem origem={origemAberta} de={periodoPainel.de} ate={periodoPainel.ate} fontes={fontesOrigem} online={online} aoVoltar={() => setOrigemAberta(null)} />
+        ) : (
+          <Painel
+            loja={sessao.loja.nome}
+            online={online}
+            periodo={periodoPainel}
+            aoMudarPeriodo={setPeriodoPainel}
+            consultar={consultarPainel}
+            aoAbrirOrigem={(origem, periodo) => {
+              setPeriodoPainel(periodo);
+              setOrigemAberta(origem);
+            }}
+          />
         ))}
       {aba === 'aparencia' && podeAparencia && (
         <Aparencia
