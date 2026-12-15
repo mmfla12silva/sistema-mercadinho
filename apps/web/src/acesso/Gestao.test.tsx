@@ -38,6 +38,7 @@ describe('Gestao de usuários', () => {
   it('cadastra usuário validando e-mail e tamanho da senha antes de chamar a API', async () => {
     const servico = montar();
     await screen.findByText('ana@loja.com');
+    fireEvent.click(screen.getByRole('button', { name: '+ Novo usuário' }));
     await waitFor(() => expect((screen.getByLabelText('Perfil') as HTMLSelectElement).disabled).toBe(false));
     fireEvent.submit(screen.getByRole('form', { name: 'Novo usuário' }));
     expect(screen.getByRole('alert').textContent).toMatch(/e-mail/);
@@ -85,6 +86,7 @@ describe('Gestao de perfis', () => {
     montar({}, true, false);
     await screen.findByText('ana@loja.com');
     expect(screen.queryByRole('tab', { name: /Perfis/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '+ Novo usuário' }));
     expect(screen.getByText(/não consulta perfis/)).toBeTruthy();
   });
 });

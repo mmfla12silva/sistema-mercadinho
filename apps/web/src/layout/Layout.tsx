@@ -1,5 +1,5 @@
 import { ESTADOS_SEMANTICOS } from '@mercadinho/contracts';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Marca } from './Marca';
 
 export interface ItemMenu {
@@ -7,6 +7,8 @@ export interface ItemMenu {
   rotulo: string;
   /** Símbolo decorativo; o rótulo é quem nomeia o item. */
   icone: string;
+  /** Grupo do menu lateral (Operação, Cadastros, Sistema); o título aparece quando o grupo muda. Só na lateral. */
+  grupo?: string;
   /** Pendências a mostrar ao lado do rótulo. */
   contagem?: number;
 }
@@ -148,8 +150,14 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
         <button type="button" className="shell__alternar" aria-expanded={!recolhido} aria-label={recolhido ? 'Expandir menu' : 'Recolher menu'} onClick={() => setRecolhido((v) => !v)}>
           <span aria-hidden="true">{recolhido ? '»' : '«'}</span>
         </button>
-        {itens.map((i) => (
-          <button key={i.id} type="button" aria-pressed={ativo === i.id} aria-current={ativo === i.id ? 'page' : undefined} onClick={() => aoSelecionar(i.id)}>
+        {itens.map((i, n) => (
+          <Fragment key={i.id}>
+            {i.grupo && i.grupo !== itens[n - 1]?.grupo && (
+              <span className="shell__grupo" aria-hidden="true">
+                {i.grupo}
+              </span>
+            )}
+          <button type="button" aria-pressed={ativo === i.id} aria-current={ativo === i.id ? 'page' : undefined} onClick={() => aoSelecionar(i.id)}>
             <span className="shell__icone" aria-hidden="true">
               {i.icone}
             </span>
@@ -158,6 +166,7 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
               {i.contagem ? ` (${i.contagem})` : ''}
             </span>
           </button>
+          </Fragment>
         ))}
       </nav>
 

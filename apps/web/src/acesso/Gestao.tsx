@@ -1,4 +1,6 @@
 import { ErroApi, type PerfilDaLoja, type PermissaoDescrita, type UsuarioDaLoja } from '@mercadinho/contracts';
+import { coresDoTexto } from '../layout/cores';
+import { Janela } from '../layout/Janela';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 export interface ServicoGestaoAcesso {
@@ -53,6 +55,7 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
   const [senha, setSenha] = useState('');
   const [perfilNovo, setPerfilNovo] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  const [novoAberto, setNovoAberto] = useState(false);
 
   const carregar = useCallback(() => {
     servico.usuarios().then(
@@ -99,6 +102,7 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
       `Usuário ${email.trim()} vinculado à loja.`,
     );
     if (feito) {
+      setNovoAberto(false);
       setNome('');
       setEmail('');
       setSenha('');
@@ -112,54 +116,47 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
           ✔ {ok}
         </p>
       )}
-      {erro && (
+      {erro && !novoAberto && (
         <p role="alert" className="estado estado--erro">
           ✖ {erro}
         </p>
       )}
+      <div className="gestao__barra">
+        <button type="button" onClick={() => { setOk(null); setErro(null); setNovoAberto(true); }}>
+          + Novo usuário
+        </button>
+      </div>
       {usuarios === null ? (
         <p>Carregando usuários…</p>
       ) : (
-        <div className="gestao__rolagem">
-        <table className="gestao__tabela">
-          <thead>
-            <tr>
-              <th scope="col">Usuário</th>
-              <th scope="col">Perfil</th>
-              <th scope="col">Situação</th>
-              <th scope="col">Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {usuarios.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <strong>{u.nome ?? '—'}</strong>
-                  <br />
-                  <span className="gestao__suave">{u.email}</span>
-                </td>
-                <td>
-                  {podePerfis && perfis.length > 0 && u.ativo ? (
-                    <select
-                      aria-label={`Perfil de ${u.email}`}
-                      value={u.perfilId}
-                      disabled={ocupado}
-                      onChange={(e) => void executar(() => servico.alterarPerfil(u.id, e.target.value), `Perfil de ${u.email} alterado.`)}
-                    >
-                      {perfis.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nome}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    u.perfilNome
-                  )}
-                </td>
-                <td>{u.ativo ? '✔ Ativo' : '⏸ Acesso revogado'}</td>
-                <td>
-                  {u.ativo &&
-                    (revogando === u.id ? (
+        <ul className="gestao__cartoes" aria-label="Lista de usuários">
+          {usuarios.map((u) => (
+            <li key={u.id}>
+              <div className="gestao__cartao--fixo">
+                <span className="gestao__foto gestao__foto--pessoa" aria-hidden="true" style={coresDoTexto(u.nome ?? u.email)}>
+                  {(u.nome ?? u.email).trim().charAt(0).toUpperCase()}
+                </span>
+                <strong>{u.nome ?? '—'}</strong>
+                <span className="gestao__sku">{u.email}</span>
+                <span className="gestao__etiqueta">{u.perfilNome}</span>
+                <span className={u.ativo ? 'gestao__etiqueta gestao__etiqueta--ok' : 'gestao__etiqueta'}>{u.ativo ? '✔ Ativo' : '⏸ Acesso revogado'}</span>
+                {u.ativo && (
+                  <div className="gestao__acoes-cartao">
+                    {podePerfis && perfis.length > 0 && (
+                      <select
+                        aria-label={`Perfil de ${u.email}`}
+                        value={u.perfilId}
+                        disabled={ocupado}
+                        onChange={(e) => void executar(() => servico.alterarPerfil(u.id, e.target.value), `Perfil de ${u.email} alterado.`)}
+                      >
+                        {perfis.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.nome}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {revogando === u.id ? (
                       <>
                         <button
                           type="button"
@@ -170,7 +167,7 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
                           }}
                         >
                           Confirmar revogação de {u.email}
-                        </button>{' '}
+                        </button>
                         <button type="button" onClick={() => setRevogando(null)}>
                           Cancelar
                         </button>
@@ -179,44 +176,52 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
                       <button type="button" disabled={ocupado} onClick={() => setRevogando(u.id)} aria-label={`Revogar acesso de ${u.email}`}>
                         {u.id === usuarioAtualId ? 'Revogar meu acesso' : 'Revogar acesso'}
                       </button>
-                    ))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
 
-      <form className="gestao__form" onSubmit={(e) => void vincular(e)} aria-label="Novo usuário">
-        <h3>Novo usuário</h3>
-        {!podePerfis && <p className="estado estado--alerta">⚠ Seu perfil não consulta perfis: não é possível escolher o perfil do novo usuário.</p>}
-        <label>
-          Nome
-          <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={120} autoComplete="off" />
-        </label>
-        <label>
-          E-mail
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="off" />
-        </label>
-        <label>
-          Senha inicial (10 a 72 caracteres; deixe em branco se o usuário já existe)
-          <input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} maxLength={72} autoComplete="new-password" />
-        </label>
-        <label>
-          Perfil
-          <select value={perfilNovo} onChange={(e) => setPerfilNovo(e.target.value)} disabled={perfis.length === 0}>
-            {perfis.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nome}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="submit" disabled={ocupado || perfis.length === 0}>
-          Cadastrar usuário
-        </button>
-      </form>
+      {novoAberto && (
+        <Janela titulo="Novo usuário" aoFechar={() => setNovoAberto(false)}>
+          <form className="gestao__form" onSubmit={(e) => void vincular(e)} aria-label="Novo usuário">
+            {!podePerfis && <p className="estado estado--alerta">⚠ Seu perfil não consulta perfis: não é possível escolher o perfil do novo usuário.</p>}
+            {erro && (
+              <p role="alert" className="estado estado--erro">
+                ✖ {erro}
+              </p>
+            )}
+            <label>
+              Nome
+              <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={120} autoComplete="off" />
+            </label>
+            <label>
+              E-mail
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="off" />
+            </label>
+            <label>
+              Senha inicial (10 a 72 caracteres; deixe em branco se o usuário já existe)
+              <input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} maxLength={72} autoComplete="new-password" />
+            </label>
+            <label>
+              Perfil
+              <select value={perfilNovo} onChange={(e) => setPerfilNovo(e.target.value)} disabled={perfis.length === 0}>
+                {perfis.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" disabled={ocupado || perfis.length === 0}>
+              Cadastrar usuário
+            </button>
+          </form>
+        </Janela>
+      )}
     </div>
   );
 }
