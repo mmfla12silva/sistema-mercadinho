@@ -304,3 +304,124 @@ main:has(.pdv) { max-width: 92rem; }
   .shell__grupo { color: #94a3b8; }
 }
 @media (prefers-reduced-motion: reduce) { .gestao__cartao, .gestao__cartao--fixo { transition: none; } }
+
+/* ---------- Refino de UX (PDV, menu e cabeçalho): contraste, alvos de toque, números e tema ---------- */
+/* Valores monetários e quantidades: algarismos de largura fixa, sem "pular" ao somar itens. */
+.num, .pdv__total strong, .pdv__preco, .gestao__preco, .pdv__qtd, .pdv__carrinho td { font-variant-numeric: tabular-nums; }
+.pdv__total strong { font-weight: 800; line-height: 1.1; }
+/* Título de grupo do menu: #94a3b8 sobre branco dava ~2,6:1; #64748b passa de 4,5:1. */
+.shell__grupo { color: #64748b; }
+/* Cabeçalho: botões com alvo de toque de 44px e separação visual do conteúdo. */
+.shell__cabecalho { box-shadow: 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 12px rgb(15 23 42 / 0.18); }
+.shell__cabecalho button { min-height: 2.75rem; border-radius: 0.7rem; border-color: rgb(255 255 255 / 0.55); }
+.shell__cabecalho button:hover:not(:disabled) { border-color: #fff; }
+/* Rodapé de status um pouco maior, ainda numa linha. */
+.shell__rodape { font-size: 0.85rem; }
+/* Botão principal de pagamento acompanha o tema da loja (antes tinha um degradê e uma sombra fixos em verde). */
+@media (min-width: 56rem) {
+  .pdv__dir .pdv__total button:first-of-type,
+  .pdv__dir .pdv__total button:first-of-type:hover:not(:disabled) { background: var(--cor-primaria); box-shadow: 0 10px 24px color-mix(in srgb, var(--cor-primaria) 35%, transparent); }
+  .pdv__dir .pdv__total button:first-of-type:hover:not(:disabled) { background: var(--cor-primaria-hover); filter: none; }
+  .pdv__dir .pdv__total button:first-of-type:disabled { background: #e2e8f0; color: #55555f; box-shadow: none; }
+}
+/* Celular: barra inferior com item ativo legível, texto maior e total com botões menos miúdos. */
+@media (max-width: 47.99rem) {
+  .shell__nav button { font-size: 0.75rem; }
+  .shell__nav button[aria-pressed='true'] { background: var(--cor-selecionado); color: var(--cor-primaria); font-weight: 700; border-radius: 0.7rem; }
+  .pdv__total button { font-size: 0.875rem; min-height: 2.75rem; }
+}
+
+/* ---------- Visual Floresta (modelo 4): menu esmeralda, cabeçalho creme, detalhes em latão ----------
+   Só a cor primária vem do tema da loja: o menu e o rodapé são tons escuros derivados dela (color-mix), então o visual
+   acompanha a loja sem perder contraste. O latão é só enfeite (linhas e barra do item ativo), nunca texto. */
+:root {
+  --fl-creme: #f3efe2; --fl-papel: #fffefa; --fl-cabecalho: #faf6ea; --fl-linha: #ddd6c1; --fl-latao: #c9a24a;
+  --fl-menu: color-mix(in srgb, var(--cor-primaria) 50%, #000);
+  --fl-menu-ativo: color-mix(in srgb, var(--cor-primaria) 72%, #000);
+  --fl-rodape: color-mix(in srgb, var(--cor-primaria) 36%, #000);
+  --fl-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --fl-sombra: 0 2px 4px rgb(15 61 46 / 0.07), 0 16px 34px rgb(15 61 46 / 0.12);
+}
+body { background: var(--fl-creme); }
+.shell__cabecalho { background: var(--fl-cabecalho); color: var(--cor-texto); border-bottom: 3px double var(--fl-latao); box-shadow: none; }
+.shell__cabecalho .marca__nome strong { font-family: var(--fl-serif); font-size: 1.2rem; font-style: italic; }
+.shell__cabecalho button { color: var(--cor-texto); border-color: #cfc7ad; background: transparent; }
+.shell__cabecalho button:hover:not(:disabled) { background: #efe9d7; border-color: var(--cor-primaria); }
+.shell__cabecalho :focus-visible { outline-color: var(--cor-foco); }
+.shell__loja { color: var(--cor-texto); }
+
+.shell__nav { background: var(--fl-menu); border-right: 0; color: #d3e4db; }
+.shell__nav button { color: #d3e4db; position: relative; }
+.shell__nav button:hover:not(:disabled) { background: rgb(255 255 255 / 0.1); }
+.shell__nav button[aria-pressed='true'] { background: var(--fl-menu-ativo); color: #fff; box-shadow: inset 0 0 0 1px rgb(201 162 74 / 0.45); }
+.shell__nav .shell__grupo { color: #a9c6b7; }
+@media (min-width: 48rem) {
+  .shell__nav button[aria-pressed='true']::before { content: ''; position: absolute; left: -0.5rem; top: 22%; bottom: 22%; width: 4px; border-radius: 4px; background: var(--fl-latao); }
+}
+@media (max-width: 47.99rem) {
+  .shell__nav { border-top: 3px solid var(--fl-latao); }
+  .shell__nav button[aria-pressed='true'] { box-shadow: none; }
+}
+
+.shell__rodape { background: var(--fl-rodape); color: #d3e4db; border-top: 0; }
+.shell__rodape[data-estado='erro'] { color: #ffb4ab; }
+.shell__rodape[data-estado='alerta'], .shell__rodape[data-estado='offline'] { color: #f5c46b; }
+.shell__rodape[data-estado='sincronizando'] { color: #a8c7fa; }
+
+/* PDV */
+.pdv__entrada input { background-color: var(--fl-papel); border-color: var(--fl-linha); }
+.pdv__produto { background: var(--fl-papel); border-color: #e7e0cb; }
+.pdv__produto:hover:not(:disabled) { background: var(--fl-papel); }
+.pdv__foto, .gestao__foto { filter: saturate(0.55); }
+.pdv__grade h2 { color: #5a665f; }
+.pdv__dir { background: var(--fl-papel); border-color: var(--fl-linha); border-top: 4px solid var(--fl-latao); box-shadow: var(--fl-sombra); }
+.pdv__dir caption { font-family: var(--fl-serif); font-size: 1.25rem; }
+.pdv__dir th { border-bottom-color: var(--fl-linha); }
+.pdv__dir td { border-bottom-color: #ece6d3; }
+.pdv__dir .pdv__total { background: var(--fl-cabecalho); border-top-color: var(--fl-linha); }
+.pdv__total strong { color: var(--cor-primaria); }
+@media (max-width: 55.99rem) { .pdv__total { background: var(--fl-cabecalho); border-top: 3px solid var(--fl-latao); } }
+
+/* Cartões e janelas das outras telas acompanham o papel creme */
+.gestao__cartao, .gestao__cartao--fixo, .janela__caixa, .pdv__modal-caixa { background: var(--fl-papel); }
+
+/* ---------- Floresta · Ingresso: carrinho como ingresso destacável e preço em faixa de prateleira ---------- */
+:root { --fl-sans: Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; --fl-etiqueta: #f1e2b0; --fl-etiqueta-forte: #e8d28b; --fl-etiqueta-tinta: #2a2108; }
+.shell__cabecalho .marca__nome strong { font-family: var(--fl-sans); font-style: normal; font-weight: 700; letter-spacing: -0.01em; }
+.pdv__produto { overflow: hidden; padding-bottom: 0; }
+.pdv__produto b { font-weight: 650; }
+.pdv__produto .pdv__preco { display: block; margin: 0.1rem -0.8rem 0; padding: 0.55rem 0.8rem; background: var(--fl-etiqueta); color: var(--fl-etiqueta-tinta); border-top: 2px dashed #b79b46; font-variant-numeric: tabular-nums; }
+.pdv__produto:hover:not(:disabled) .pdv__preco { background: var(--fl-etiqueta-forte); }
+.pdv__produto .pdv__mais { bottom: 0.55rem; background: rgb(255 255 255 / 0.75); }
+@media (min-width: 56rem) {
+  .pdv__dir { border-top: 1px solid var(--fl-linha); border-radius: 1.1rem; }
+  .pdv__dir .pdv__carrinho { padding: 0; }
+  .pdv__dir caption { background: var(--fl-menu); color: #fff; padding: 0.95rem 1.1rem; font-family: var(--fl-sans); font-size: 0.95rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; border-bottom: 3px solid var(--fl-latao); }
+  .pdv__dir th:first-child, .pdv__dir td:first-child { padding-left: 1.1rem; }
+  .pdv__dir th:last-child, .pdv__dir td:last-child { padding-right: 1.1rem; }
+  /* picote antes do total, com os entalhes laterais na cor do fundo da página */
+  .pdv__dir .pdv__total { position: relative; border-top: 2px dashed #b8b09a; }
+  .pdv__dir .pdv__total::before, .pdv__dir .pdv__total::after { content: ''; position: absolute; top: -0.75rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--fl-creme); }
+  .pdv__dir .pdv__total::before { left: -0.75rem; }
+  .pdv__dir .pdv__total::after { right: -0.75rem; }
+}
+
+/* ---------- Refino Balcão: fontes iguais em qualquer aparelho, números em mono, alvos maiores ---------- */
+:root {
+  --fl-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --fl-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, 'Roboto Mono', monospace;
+}
+/* Valores e quantidades em mono: largura fixa e leitura rápida no balcão. */
+.pdv__produto .pdv__preco, .pdv__total strong, .pdv__carrinho .num, .pdv__qtd { font-family: var(--fl-mono); }
+/* Cabeçalho: botões em pílula com contorno de contraste suficiente (≥3:1 sobre o creme). */
+.shell__cabecalho button { border-color: #5d5746; border-radius: 99px; padding: 0 1.2rem; }
+.shell__cabecalho button:hover:not(:disabled) { border-color: var(--cor-texto); }
+/* Produtos mais densos, preço grande na faixa. */
+.pdv__produtos { grid-template-columns: repeat(auto-fill, minmax(9.2rem, 1fr)); gap: 0.7rem; }
+.pdv__foto { height: 3.2rem; font-size: 1.5rem; }
+.pdv__produto .pdv__preco { font-size: 1.3rem; padding: 0.6rem 0.8rem; font-weight: 700; }
+@media (min-width: 56rem) {
+  .pdv__dir .pdv__total strong { font-size: 2.9rem; }
+  .pdv__dir .pdv__total button:first-of-type { min-height: 4rem; font-size: 1.3rem; }
+}
+@media (max-width: 47.99rem) { .shell__cabecalho button { padding: 0 0.8rem; } }
