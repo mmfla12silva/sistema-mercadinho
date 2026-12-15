@@ -1,5 +1,5 @@
 import { ESTADOS_SEMANTICOS } from '@mercadinho/contracts';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icone } from './Icones';
 import { Marca } from './Marca';
 
@@ -107,6 +107,11 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
   }, [recolhido]);
   const r = resumoStatus(status);
   const teclado = useTecladoAberto();
+  const nav = useRef<HTMLElement>(null);
+  // Na barra inferior (celular) a faixa rola na horizontal: leva a área ativa para a vista ao abrir e ao trocar.
+  useEffect(() => {
+    nav.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+  }, [ativo]);
 
   return (
     <div className="shell" data-canal={canal} data-menu={recolhido ? 'recolhido' : 'aberto'} data-teclado={teclado ? 'aberto' : 'fechado'}>
@@ -147,7 +152,7 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
         </div>
       </header>
 
-      <nav aria-label="Áreas" className="shell__nav abas">
+      <nav ref={nav} aria-label="Áreas" className="shell__nav abas">
         <button type="button" className="shell__alternar" aria-expanded={!recolhido} aria-label={recolhido ? 'Expandir menu' : 'Recolher menu'} onClick={() => setRecolhido((v) => !v)}>
           <span aria-hidden="true">{recolhido ? '»' : '«'}</span>
         </button>

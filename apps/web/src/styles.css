@@ -630,3 +630,13 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
 .devolucao__itens li { border: 2px solid var(--borda); border-radius: 0.5rem; padding: 0.5rem 0.75rem; display: grid; gap: 0.25rem; }
 .devolucao__previa p { margin: 0.15rem 0; }
 .devolucao__acoes { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+/* ---------- Menu inferior no celular: faixa rolável, com o rótulo sempre inteiro ---------- */
+/* Com 8 áreas não cabem lado a lado: em vez de cortar os rótulos ("Dev…", "Co…"), cada item tem largura mínima e a faixa rola
+   na horizontal. O item seguinte aparece cortado na borda (indica que há mais) e a área ativa é levada para a vista (Layout.tsx). */
+@media (max-width: 47.99rem) {
+  .shell__nav { justify-content: flex-start; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 0.5rem; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .shell__nav::-webkit-scrollbar { display: none; }
+  .shell__nav button { flex: 1 0 auto; min-width: 4.6rem; padding: 0 0.5rem; scroll-snap-align: center; }
+  .shell__rotulo { overflow: visible; text-overflow: clip; }
+}
