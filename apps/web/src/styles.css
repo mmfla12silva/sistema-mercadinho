@@ -601,9 +601,8 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
 /* A cor da loja só garante contraste de texto sobre branco. Sobre o fundo de seleção/hover (a mesma cor, bem clara) ela chega a
    3,8:1 em cerca de 16% das cores válidas; o texto escuro fica acima de 13:1 em qualquer tema. Cabeçalho fica de fora (texto branco). */
 .shell__conteudo button:not(.botao-primario):not(.botao-perigo):not([type='submit']):hover:not(:disabled),
-.shell__nav button:hover:not(:disabled),
-.shell__nav button[aria-pressed='true'],
-.abas button[aria-pressed='true'] { color: var(--cor-texto); }
+.abas:not(.shell__nav) button[aria-pressed='true'] { color: var(--cor-texto); }
+/* O menu (lateral e inferior) é escuro no visual Floresta: ele define o próprio texto claro nos estados ativo e hover. */
 /* Painel do cliente no pagamento: já está dentro do cartão do painel, então separa por uma linha em vez de abrir outro cartão */
 .pdv__modal-caixa fieldset[data-testid] { border: 0; border-radius: 0; padding: 0; min-inline-size: 0; }
 .pdv__modal-caixa fieldset[data-testid] > legend { width: 100%; padding: var(--esp-3) 0 var(--esp-2); border-top: 1px solid var(--borda-suave); }
