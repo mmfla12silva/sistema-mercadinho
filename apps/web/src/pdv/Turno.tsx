@@ -116,12 +116,12 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
         <h2>Turno fechado</h2>
         <p>
           Esperado {reais(fechado.esperado)} · Contado {reais(fechado.contado)} ·{' '}
-          <strong data-testid="diferenca">Diferença {reais(fechado.diferenca)}</strong>
+          <strong data-testid="diferenca" className={fechado.diferenca === 0 ? 'diferenca diferenca--ok' : 'diferenca diferenca--alerta'}>Diferença {reais(fechado.diferenca)}</strong>
         </p>
         <p>
           Cartão débito {reais(fechado.totalCartaoDebito)} · crédito {reais(fechado.totalCartaoCredito)} · Pix {reais(fechado.totalPix)} (conferir com maquininha e extrato)
         </p>
-        <button type="button" onClick={aoFechar}>
+        <button type="button" className="botao-primario" onClick={aoFechar}>
           Concluir
         </button>
       </section>
@@ -132,7 +132,7 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
     <form className="entrada" onSubmit={(e) => void enviar(e)} aria-label="Fechar turno">
       <h2>Fechar turno · {turno.terminal}</h2>
       {conciliacao ? (
-        <ul>
+        <ul className="conferencia">
           <li>Fundo inicial: {reais(conciliacao.fundoInicial)}</li>
           <li>Vendas em dinheiro: {reais(conciliacao.totalVendas)}</li>
           <li>Suprimentos: {reais(conciliacao.totalSuprimentos)} · Sangrias: {reais(conciliacao.totalSangrias)}</li>

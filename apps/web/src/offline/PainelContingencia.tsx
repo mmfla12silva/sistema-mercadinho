@@ -106,7 +106,7 @@ export function PainelContingencia({ contingencia: c, online, turnoAberto, conta
         {r.fiscalComProblema > 0 ? ` · ${r.fiscalComProblema} com fiscal pendente de tratamento` : ''}
       </p>
       {online && (r.pendentes > 0 || r.comProblema > 0) && (
-        <button type="button" disabled={c.sincronizando} onClick={() => void c.sincronizar()}>
+        <button type="button" className="botao-primario" disabled={c.sincronizando} onClick={() => void c.sincronizar()}>
           {c.sincronizando ? 'Enviando…' : 'Enviar agora'}
         </button>
       )}
@@ -138,7 +138,7 @@ export function PainelContingencia({ contingencia: c, online, turnoAberto, conta
                     Tentar de novo
                   </button>
                   {podeDescartar && (
-                    <button type="button" onClick={() => setDescartando(v.chaveOperacao)}>
+                    <button type="button" className="botao-perigo" onClick={() => setDescartando(v.chaveOperacao)}>
                       Descartar com motivo
                     </button>
                   )}
@@ -153,7 +153,7 @@ export function PainelContingencia({ contingencia: c, online, turnoAberto, conta
                 <div className="contingencia__descarte">
                   <label htmlFor={`motivo-${v.chaveOperacao}`}>Motivo do descarte (fica no histórico, com o valor de {reais(v.totalCentavos)})</label>
                   <input id={`motivo-${v.chaveOperacao}`} value={motivo} onChange={(e) => setMotivo(e.target.value)} autoComplete="off" />
-                  <button type="button" onClick={() => void confirmarDescarte(v)}>
+                  <button type="button" className="botao-perigo botao-primario" onClick={() => void confirmarDescarte(v)}>
                     Confirmar descarte
                   </button>
                   <button type="button" onClick={() => setDescartando(null)}>

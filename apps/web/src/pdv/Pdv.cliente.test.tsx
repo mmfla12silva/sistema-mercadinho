@@ -60,6 +60,16 @@ async function identificar() {
 }
 
 describe('PDV: cliente identificado e fiado (CLI-01)', () => {
+  it('mantém o foco no painel ao escolher e ao remover o cliente, para Esc e as teclas 1–5 seguirem valendo', async () => {
+    montar(livre);
+    await ler();
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    await identificar();
+    expect(document.activeElement).toBe(painel());
+    fireEvent.click(screen.getByRole('button', { name: /Remover cliente/ }));
+    expect(document.activeElement).toBe(painel());
+  });
+
   it('venda a prazo: identifica o cliente cadastrado, escolhe o prazo e envia só o fiado, sem pagamento', async () => {
     const { vendas, clientes, imprimir } = montar(livre, { finalizar: vi.fn(async () => registrada(24.9)) });
     await ler();

@@ -428,6 +428,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     setAvisoCliente(null);
     try {
       const saldo = await clientes.fiado(c.id);
+      // O botão clicado some com a escolha: leva o foco ao painel para que Esc, Enter e 1–5 sigam valendo.
+      painelPagamento.current?.focus();
       setCliente(c);
       setSaldoCliente(saldo);
       setAchados(null);
@@ -439,6 +441,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   }
 
   function removerCliente() {
+    painelPagamento.current?.focus();
     setCliente(null);
     setSaldoCliente(null);
     setAvisoCliente(null);
@@ -973,7 +976,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
             </strong>
           )}
         </p>
-        <button type="button" onClick={abrirPagamento}>
+        <button type="button" className="botao-primario" onClick={abrirPagamento}>
           Pagamento (F2)
         </button>
         {vendas && (
@@ -1075,6 +1078,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 <div className="pdv__acoes">
                   <button
                     type="button"
+                    className="botao-primario"
                     onClick={confirmarForma}
                   >
                     Confirmar (Enter)
@@ -1144,7 +1148,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   </p>
                 )}
                 <div className="pdv__acoes">
-                  <button type="button" onClick={() => void confirmarVenda()} disabled={enviando}>
+                  <button type="button" className="botao-primario" onClick={() => void confirmarVenda()} disabled={enviando}>
                     {enviando ? 'Registrando…' : tentativa.current?.incerta ? 'Reenviar (Enter)' : 'Concluir venda (Enter)'}
                   </button>
                   <button type="button" onClick={() => setPainel('venda')} disabled={enviando}>
@@ -1168,7 +1172,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   O estoque e o caixa ainda não foram atualizados no servidor.
                 </p>
                 <div className="pdv__acoes">
-                  <button type="button" onClick={() => { setGuardada(null); setPainel('venda'); }}>
+                  <button type="button" className="botao-primario" onClick={() => { setGuardada(null); setPainel('venda'); }}>
                     Nova venda (Enter)
                   </button>
                 </div>
@@ -1197,7 +1201,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                       Reimprimir (F9)
                     </button>
                   )}
-                  <button type="button" onClick={() => setPainel('venda')}>
+                  <button type="button" className="botao-primario" onClick={() => setPainel('venda')}>
                     Nova venda (Enter)
                   </button>
                 </div>
@@ -1207,7 +1211,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 <h2>Limpar o carrinho?</h2>
                 <p>{resumo.linhas} linha(s), {formatarMoeda(total)}. Enter confirma, Esc volta.</p>
                 <div className="pdv__acoes">
-                  <button type="button" onClick={limparCarrinho}>
+                  <button type="button" className="botao-primario botao-perigo" onClick={limparCarrinho}>
                     Limpar (Enter)
                   </button>
                   <button type="button" onClick={() => setPainel('venda')}>
