@@ -333,13 +333,13 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const pendenciasContingencia = conting ? conting.resumo.pendentes + conting.resumo.comProblema : 0;
   const pendenciasContagem = sync ? sync.pendentes + sync.comProblema : 0;
   const itensMenu: ItemMenu[] = [
-    ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒' }] : []),
-    ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
-    ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
-    ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
-    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '🏷' }] : []),
-    ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑' }] : []),
-    ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨' }] : []),
+    ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒', grupo: 'Operação' }] : []),
+    ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', grupo: 'Operação', contagem: pendenciasContingencia }] : []),
+    ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨', grupo: 'Operação' }] : []),
+    ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', grupo: 'Operação', contagem: pendenciasContagem }] : []),
+    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
+    ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
+    ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
 

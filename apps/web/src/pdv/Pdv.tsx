@@ -13,6 +13,7 @@ import {
   type clienteBalanca,
   type clienteCatalogo,
 } from '@mercadinho/contracts';
+import { coresDoTexto } from '../layout/cores';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
   carrinhoVazio,
@@ -34,6 +35,7 @@ import {
   formatarMoeda,
   formatarQuantidade,
   lerQuantidade,
+  unidadeInteira,
 } from './dinheiro';
 
 export type CatalogoPdv = Pick<ReturnType<typeof clienteCatalogo>, 'porCodigo' | 'buscar'>;
@@ -249,6 +251,19 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     return true;
   }
 
+  // Produtos de toque (modelo 2 do PDV): os ativos do catálogo, só de unidade contável (peso entra pela balança ou pelo código).
+  const [rapidos, setRapidos] = useState<Produto[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    Promise.resolve(catalogo.buscar({ limite: 24 })).then(
+      (lista) => vivo && setRapidos((lista ?? []).filter((p) => p.ativo && !p.pesavel && unidadeInteira(p.unidade))),
+      () => vivo && setRapidos([]),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [catalogo, online]);
+
   function adicionar(produto: Produto, quantidade: string | null) {
     if (travado()) return;
     if (!produto.ativo) {
@@ -371,11 +386,17 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     alterar({ tipo: 'definirQuantidade', produtoId: itemSelecionado.produtoId, quantidadeMilesimos: nova });
   }
 
+  /** Remove a linha `i` do carrinho (botão da linha ou tecla Delete na linha selecionada). */
+  function removerLinha(i: number) {
+    const item = carrinho.itens[i];
+    if (!item || travado()) return;
+    alterar({ tipo: 'remover', produtoId: item.produtoId });
+    setSelecionado(Math.max(i <= indiceValido ? indiceValido - 1 : indiceValido, 0));
+    setAviso({ nivel: 'info', texto: `Removido: ${item.descricao}.` });
+  }
+
   function remover() {
-    if (!itemSelecionado || travado()) return;
-    alterar({ tipo: 'remover', produtoId: itemSelecionado.produtoId });
-    setSelecionado(Math.max(indiceValido - 1, 0));
-    setAviso({ nivel: 'info', texto: `Removido: ${itemSelecionado.descricao}.` });
+    removerLinha(indiceValido);
   }
 
   function abrirPagamento() {
@@ -845,6 +866,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         )}
       </header>
 
+      <div className="pdv__esq">
       <section className="pdv__entrada" aria-label="Leitura e busca">
         <label htmlFor="pdv-busca">Código de barras, SKU ou descrição</label>
         <input
@@ -885,6 +907,37 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         )}
       </section>
 
+      {rapidos.length > 0 && (
+        <section className="pdv__grade" aria-label="Produtos para toque">
+          <h2>Produtos</h2>
+          <div className="pdv__produtos">
+            {rapidos.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="pdv__produto"
+                disabled={painel !== 'venda'}
+                onClick={() => {
+                  adicionar(p, null);
+                  busca.current?.focus();
+                }}
+              >
+                <span className="pdv__foto" aria-hidden="true" style={coresDoTexto(p.descricao)}>
+                  {p.descricao.trim().charAt(0).toUpperCase()}
+                </span>
+                <b>{p.descricao}</b>
+                <span className="pdv__preco">{formatarMoeda(Math.round(p.preco * 100))}</span>
+                <span className="pdv__mais" aria-hidden="true">
+                  +
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      </div>
+
+      <div className="pdv__dir">
       <section className="pdv__carrinho" aria-label="Carrinho">
         <table>
           <caption>
@@ -896,12 +949,15 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
               <th scope="col" className="num">Qtd.</th>
               <th scope="col" className="num">Unit.</th>
               <th scope="col" className="num">Total</th>
+              <th scope="col" className="pdv__acao">
+                <span className="pdv__so-leitor">Remover</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {carrinho.itens.length === 0 && (
               <tr>
-                <td colSpan={4}>Carrinho vazio. Passe o leitor ou digite um código.</td>
+                <td colSpan={5}>Carrinho vazio. Passe o leitor ou digite um código.</td>
               </tr>
             )}
             {carrinho.itens.map((item, i) => (
@@ -945,6 +1001,11 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   ) : (
                     formatarMoeda(totalItem(item))
                   )}
+                </td>
+                <td className="pdv__acao">
+                  <button type="button" className="pdv__remover" aria-label={`Remover ${item.descricao}`} title="Remover item" onClick={() => removerLinha(i)}>
+                    <span aria-hidden="true">✕</span>
+                  </button>
                 </td>
               </tr>
             ))}
@@ -992,6 +1053,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           </button>
         )}
       </footer>
+      </div>
 
       {painel !== 'venda' && (
         <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : painel === 'recebimento' ? 'Recebimento' : painel === 'comprovante' ? 'Comprovante' : 'Limpar carrinho'}>
