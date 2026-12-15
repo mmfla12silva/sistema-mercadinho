@@ -3,6 +3,7 @@ import {
   clienteBalanca,
   clienteCatalogo,
   clienteClientes,
+  clienteDevolucoes,
   clientePromocoes,
   clienteVendas,
   consultarSaude,
@@ -38,6 +39,7 @@ import { carregarPromocoes, type PromocoesDoPdv } from './offline/promocoes';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
 import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
+import { Devolucao, type ServicoDevolucaoPdv } from './pdv/Devolucao';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
@@ -260,7 +262,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
+type Aba = 'pdv' | 'devolucao' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -304,9 +306,19 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   ) as ReturnType<typeof clienteCatalogo>;
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
+  const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
+  const servicoDevolucao = useMemo<ServicoDevolucaoPdv>(() => {
+    const vendas = clienteVendas(sessao.loja.id, token, API_URL);
+    const devolucoes = clienteDevolucoes(sessao.loja.id, token, API_URL);
+    return {
+      vendas: () => vendas.vendas(),
+      elegibilidade: (id) => devolucoes.elegibilidadeDevolucao(id),
+      devolver: (id, d) => devolucoes.devolver(id, d),
+    };
+  }, [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -316,6 +328,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const pendenciasContagem = sync ? sync.pendentes + sync.comProblema : 0;
   const itensMenu: ItemMenu[] = [
     ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒' }] : []),
+    ...(podeDevolver ? [{ id: 'devolucao', rotulo: 'Devolução', icone: '↩' }] : []),
     ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
     ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
@@ -374,6 +387,14 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         </p>
       )}
       {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
+      {aba === 'devolucao' && podeDevolver &&
+        (online ? (
+          <Devolucao servico={servicoDevolucao} turnoId={turnoAtual?.id ?? null} />
+        ) : (
+          <p role="status" className="estado estado--alerta">
+            ⚠ Sem conexão: a devolução só é confirmada pelo servidor. Volte quando a rede voltar; nada foi registrado.
+          </p>
+        ))}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia
