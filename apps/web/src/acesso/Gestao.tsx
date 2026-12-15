@@ -1,7 +1,8 @@
-import { ErroApi, type PerfilDaLoja, type PermissaoDescrita, type UsuarioDaLoja } from '@mercadinho/contracts';
+import { ErroApi, type FiltroAuditoria, type PerfilDaLoja, type PermissaoDescrita, type RegistroAuditoria, type UsuarioDaLoja } from '@mercadinho/contracts';
 import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Auditoria } from './Auditoria';
 
 export interface ServicoGestaoAcesso {
   permissoes: () => Promise<PermissaoDescrita[]>;
@@ -12,6 +13,7 @@ export interface ServicoGestaoAcesso {
   perfis: () => Promise<PerfilDaLoja[]>;
   criarPerfil: (p: { nome: string; permissoes: string[] }) => Promise<PerfilDaLoja>;
   atualizarPerfil: (id: string, p: { nome: string; permissoes: string[] }) => Promise<PerfilDaLoja>;
+  auditoria?: (filtro?: FiltroAuditoria) => Promise<RegistroAuditoria[]>;
 }
 
 const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.');
@@ -21,8 +23,9 @@ const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'N�
  * tela só mostra o que o perfil do operador permite e a API continua decidindo (só concede permissão que o próprio
  * operador tem e nunca deixa a loja sem administrador). Exige conexão.
  */
-export function Gestao({ servico, podeUsuarios, podePerfis, usuarioAtualId }: { servico: ServicoGestaoAcesso; podeUsuarios: boolean; podePerfis: boolean; usuarioAtualId?: string }) {
-  const [parte, setParte] = useState<'usuarios' | 'perfis'>(podeUsuarios ? 'usuarios' : 'perfis');
+export function Gestao({ servico, podeUsuarios, podePerfis, podeAuditoria = false, usuarioAtualId }: { servico: ServicoGestaoAcesso; podeUsuarios: boolean; podePerfis: boolean; podeAuditoria?: boolean; usuarioAtualId?: string }) {
+  const verAuditoria = podeAuditoria && servico.auditoria !== undefined;
+  const [parte, setParte] = useState<'usuarios' | 'perfis' | 'auditoria'>(podeUsuarios ? 'usuarios' : podePerfis ? 'perfis' : 'auditoria');
   return (
     <section className="gestao" aria-label="Acesso">
       <h2>Acesso</h2>
@@ -37,9 +40,15 @@ export function Gestao({ servico, podeUsuarios, podePerfis, usuarioAtualId }: { 
             Perfis e permissões
           </button>
         )}
+        {verAuditoria && (
+          <button role="tab" type="button" aria-selected={parte === 'auditoria'} onClick={() => setParte('auditoria')}>
+            Auditoria
+          </button>
+        )}
       </div>
       {parte === 'usuarios' && podeUsuarios && <Usuarios servico={servico} podePerfis={podePerfis} usuarioAtualId={usuarioAtualId} />}
       {parte === 'perfis' && podePerfis && <Perfis servico={servico} />}
+      {parte === 'auditoria' && verAuditoria && <Auditoria servico={{ auditoria: servico.auditoria!, ...(podeUsuarios ? { usuarios: servico.usuarios } : {}) }} />}
     </section>
   );
 }
@@ -283,6 +292,7 @@ function Perfis({ servico }: { servico: ServicoGestaoAcesso }) {
     }
   }
 
+  const matriz = <MatrizPermissoes perfis={perfis} catalogo={catalogo} />;
   const protegido = escolhido !== null && escolhido !== 'novo' && escolhido.protegido;
 
   return (
@@ -344,6 +354,51 @@ function Perfis({ servico }: { servico: ServicoGestaoAcesso }) {
           </form>
         )}
       </div>
+      {matriz}
     </div>
+  );
+}
+
+const MODULOS_PERMISSAO: Record<string, string> = {
+  USUARIO: 'Usuários', PERFIL: 'Perfis', AUDITORIA: 'Auditoria', AJUSTE: 'Estoque', ESTOQUE: 'Estoque', CONTAGEM: 'Estoque', DESCONTO: 'PDV', ESTORNO: 'PDV', PDV: 'PDV',
+  CATALOGO: 'Catálogo', CAIXA: 'Caixa', RELATORIO: 'Relatórios', LOJA: 'Loja', ALCADA: 'Loja', COMPRA: 'Compras', CONCILIACAO: 'Financeiro', FINANCEIRO: 'Financeiro',
+  FECHAMENTO: 'Financeiro', RECEBIVEL: 'Financeiro', CLIENTE: 'Clientes', PRIVACIDADE: 'Privacidade',
+};
+export const moduloDaPermissao = (codigo: string): string => MODULOS_PERMISSAO[codigo.split('_')[0] ?? ''] ?? 'Outros';
+
+/** Visão somente leitura: cada permissão (módulo e ação) contra cada perfil da loja, com texto além do símbolo. */
+function MatrizPermissoes({ perfis, catalogo }: { perfis: PerfilDaLoja[] | null; catalogo: PermissaoDescrita[] }) {
+  if (!perfis || catalogo.length === 0) return null;
+  const ordenado = [...catalogo].sort((a, b) => moduloDaPermissao(a.codigo).localeCompare(moduloDaPermissao(b.codigo), 'pt-BR') || a.codigo.localeCompare(b.codigo));
+  return (
+    <section className="gestao__rolagem" aria-label="Matriz de permissões" style={{ gridColumn: '1 / -1' }}>
+      <h3>Matriz de permissões por módulo e ação</h3>
+      <table className="gestao__tabela">
+        <thead>
+          <tr>
+            <th scope="col">Módulo</th>
+            <th scope="col">Ação</th>
+            {perfis.map((p) => (
+              <th key={p.id} scope="col">
+                {p.nome}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ordenado.map((c) => (
+            <tr key={c.codigo}>
+              <td>{moduloDaPermissao(c.codigo)}</td>
+              <th scope="row" title={c.descricao}>
+                {c.codigo}
+              </th>
+              {perfis.map((p) => (
+                <td key={p.id}>{p.permissoes.includes(c.codigo) ? '✔ Sim' : '— Não'}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }

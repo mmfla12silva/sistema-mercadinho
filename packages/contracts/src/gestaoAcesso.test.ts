@@ -25,6 +25,17 @@ describe('clienteGestaoAcesso', () => {
     expect(JSON.parse(chamadas[2]![1].body as string)).toEqual({ perfilId: 'p2' });
   });
 
+  it('auditoria envia só os filtros informados, codificados, com o token', async () => {
+    const f = vi.fn(async () => resposta([]));
+    const c = clienteGestaoAcesso('l1', 'tok', '', f as unknown as typeof fetch);
+    await c.auditoria();
+    await c.auditoria({ modulo: 'PERFIL', acao: '', de: '2026-12-01T00:00:00Z', operadorId: 'u 1', limite: 100 });
+    const chamadas = f.mock.calls as unknown as [string, RequestInit][];
+    expect(chamadas[0]![0]).toBe('/api/v1/lojas/l1/auditoria');
+    expect(chamadas[1]![0]).toBe('/api/v1/lojas/l1/auditoria?modulo=PERFIL&de=2026-12-01T00%3A00%3A00Z&operadorId=u+1&limite=100');
+    expect((chamadas[1]![1].headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
   it('revogar aceita 204 sem corpo e repassa o erro da API', async () => {
     const ok = clienteGestaoAcesso('l1', 't', '', (async () => resposta(undefined, 204)) as unknown as typeof fetch);
     await expect(ok.revogar('u1')).resolves.toBeUndefined();

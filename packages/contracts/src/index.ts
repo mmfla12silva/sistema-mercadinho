@@ -379,6 +379,32 @@ export interface NovoUsuarioDaLoja {
   perfilId: string;
 }
 
+/** Registro da trilha de auditoria (`GET /lojas/{id}/auditoria`). Nunca traz senha, token nem hash. */
+export interface RegistroAuditoria {
+  id: string;
+  lojaId: string | null;
+  operadorId: string | null;
+  operadorNome: string | null;
+  operadorEmail: string | null;
+  acao: string;
+  /** Tipo do alvo da ação (USUARIO, PERFIL, VENDA...): é o "módulo" do filtro. */
+  alvoTipo: string | null;
+  alvoId: string | null;
+  detalhe: string | null;
+  requisicaoId: string | null;
+  criadaEm: string;
+}
+
+/** Filtros opcionais; `de` inclusive e `ate` exclusivo, em ISO-8601. */
+export interface FiltroAuditoria {
+  operadorId?: string;
+  acao?: string;
+  modulo?: string;
+  de?: string;
+  ate?: string;
+  limite?: number;
+}
+
 /**
  * Cliente HTTP da gestão de acesso. Usuários exigem USUARIO_GERENCIAR; perfis, PERFIL_GERENCIAR. A API só deixa
  * conceder permissões que o próprio operador tem e nunca deixa a loja sem administrador.
@@ -407,6 +433,13 @@ export function clienteGestaoAcesso(lojaId: string, token: string, baseUrl = '',
     perfis: () => chamar<PerfilDaLoja[]>(`${loja}/perfis`),
     criarPerfil: (perfil: { nome: string; permissoes: string[] }) => chamar<PerfilDaLoja>(`${loja}/perfis`, 'POST', perfil),
     atualizarPerfil: (perfilId: string, perfil: { nome: string; permissoes: string[] }) => chamar<PerfilDaLoja>(`${loja}/perfis/${id(perfilId)}`, 'PUT', perfil),
+    /** Trilha de auditoria da loja (AUDITORIA_CONSULTAR), mais recentes primeiro. */
+    auditoria: (filtro: FiltroAuditoria = {}) => {
+      const consulta = new URLSearchParams();
+      for (const [chave, valor] of Object.entries(filtro)) if (valor !== undefined && valor !== '') consulta.set(chave, String(valor));
+      const texto = consulta.toString();
+      return chamar<RegistroAuditoria[]>(`${loja}/auditoria${texto ? `?${texto}` : ''}`);
+    },
   };
 }
 
