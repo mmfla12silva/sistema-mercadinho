@@ -494,3 +494,9 @@ body:not(:has(.shell)) .entrada { margin: 3rem auto; max-width: 24rem; }
   .pdv__dir .pdv__total button:first-of-type { min-height: 3.5rem; }
   .pdv__dir .pdv__carrinho { scrollbar-width: thin; scrollbar-color: #b8b09a transparent; }
 }
+
+/* Topo do carrinho fixo: o título e os cabeçalhos das colunas ficam parados enquanto os itens rolam. */
+@media (min-width: 56rem) {
+  .pdv__dir caption { position: sticky; top: 0; z-index: 3; box-sizing: border-box; height: 3rem; padding-top: 0; padding-bottom: 0; line-height: 3rem; }
+  .pdv__dir thead th { position: sticky; top: 3rem; z-index: 2; background: var(--fl-papel); box-shadow: 0 1px 0 var(--fl-linha); }
+}
