@@ -89,6 +89,20 @@ describe('PDV: carrinho por teclado', () => {
     expect(total()).toBe('R$ 0,00');
   });
 
+  it('remove um item pelo botão da linha, sem teclado (toque), e mantém os demais', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    await ler('7891000200202');
+    expect(total()).toBe('R$ 33,40');
+    fireEvent.click(screen.getByRole('button', { name: 'Remover Arroz 5kg' }));
+    expect(total()).toBe('R$ 8,50');
+    expect(screen.queryByRole('button', { name: 'Remover Arroz 5kg' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/Removido: Arroz 5kg/);
+    fireEvent.click(screen.getByRole('button', { name: 'Remover Feijão 1kg' }));
+    expect(total()).toBe('R$ 0,00');
+    expect(screen.getByText(/Carrinho vazio/)).toBeTruthy();
+  });
+
   it('F2 abre o pagamento por teclado; carrinho vazio não abre; F8 limpa com confirmação', async () => {
     render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
     fireEvent.keyDown(campo(), { key: 'F2' });
