@@ -34,6 +34,12 @@ mercadinho:
     # simulado: emissor de homologação sem valor fiscal; nunca usar em produção.
     emissor: ${MERCADINHO_FISCAL_EMISSOR:desativado}
     envio-timeout-segundos: ${MERCADINHO_FISCAL_ENVIO_TIMEOUT:60}
+  maquininha:
+    # desativado (padrão): recusa a cobrança até a loja homologar equipamento, adquirente e modalidade (#92); o registro
+    # manual autorizado do cartão segue valendo. simulado: terminal de homologação; nunca usar em produção.
+    provedor: ${MERCADINHO_MAQUININHA_PROVEDOR:desativado}
+    # Parcelas máximas do crédito. 1 até a loja aprovar o parcelamento do piloto.
+    parcelas-maximas: ${MERCADINHO_MAQUININHA_PARCELAS_MAXIMAS:1}
   seguranca:
     # Duração da sessão em horas. A API revalida a sessão, o usuário, a loja e o perfil a cada requisição.
     sessao-horas: ${SESSAO_HORAS:12}
