@@ -1,5 +1,6 @@
 import { ESTADOS_SEMANTICOS } from '@mercadinho/contracts';
 import { useEffect, useState, type ReactNode } from 'react';
+import { Icone } from './Icones';
 import { Marca } from './Marca';
 
 export interface ItemMenu {
@@ -151,7 +152,7 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
         {itens.map((i) => (
           <button key={i.id} type="button" aria-pressed={ativo === i.id} aria-current={ativo === i.id ? 'page' : undefined} onClick={() => aoSelecionar(i.id)}>
             <span className="shell__icone" aria-hidden="true">
-              {i.icone}
+              <Icone id={i.id} alternativo={i.icone} />
             </span>
             <span className="shell__rotulo">
               {i.rotulo}
