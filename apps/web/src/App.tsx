@@ -35,6 +35,7 @@ import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Clientes, type ServicoClientes } from './clientes/Clientes';
 import { Contagem } from './estoque/Contagem';
+import { Conciliacao, type ServicoConciliacao } from './financeiro/Conciliacao';
 import { ContasReceber, type ServicoContasReceber } from './financeiro/ContasReceber';
 import { Painel, type PeriodoPainel } from './painel/Painel';
 import { RelatorioOrigem } from './painel/RelatorioOrigem';
@@ -281,7 +282,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'clientes' | 'receber' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'clientes' | 'receber' | 'conciliacao' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -356,6 +357,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const podeAuditoria = temPermissao(sessao, 'AUDITORIA_CONSULTAR');
   const podeAcesso = podeUsuarios || podePerfis || podeAuditoria;
   const podeReceber = temPermissao(sessao, 'RECEBIVEL_RECEBER') || temPermissao(sessao, 'FINANCEIRO_GERENCIAR');
+  const podeConciliacaoGerenciar = temPermissao(sessao, 'CONCILIACAO_GERENCIAR');
+  const podeConciliacao = podeConciliacaoGerenciar || temPermissao(sessao, 'RELATORIO_CONSULTAR');
   const podeVerReceber = podeReceber || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') || temPermissao(sessao, 'RELATORIO_CONSULTAR');
   const podeFinanceiro = (['FINANCEIRO_CONSULTAR', 'RELATORIO_CONSULTAR', 'FECHAMENTO_FINANCEIRO'] as Permissao[]).some((p) => temPermissao(sessao, p));
   const servicoFinanceiro = useMemo<ServicoFinanceiro>(() => {
@@ -369,15 +372,17 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     const cli = clienteClientes(sessao.loja.id, token, API_URL);
     const vendas = clienteVendas(sessao.loja.id, token, API_URL);
     const conc = clienteConciliacao(sessao.loja.id, token, API_URL);
+    const lerCadastroClientes = temPermissao(sessao, 'CLIENTE_CADASTRAR') || temPermissao(sessao, 'CLIENTE_GERENCIAR') || temPermissao(sessao, 'PDV_OPERAR');
     const consultaConciliacao = temPermissao(sessao, 'CONCILIACAO_GERENCIAR') || temPermissao(sessao, 'RELATORIO_CONSULTAR');
     return {
       ...cr,
       faixasDeAtraso: () => cr.faixasDeAtraso(),
-      nomeCliente: async (id) => (await cli.cliente(id)).nome,
+      ...(lerCadastroClientes ? { nomeCliente: async (id: string) => (await cli.cliente(id)).nome } : {}),
       vendasPorReferencia: (referencia) => vendas.vendas({ referenciaPagamento: referencia }),
       ...(consultaConciliacao ? { transacoesConciliadas: async (vendaId: string) => (await conc.transacoes({ status: 'CONCILIADA' })).filter((t) => t.vendaId === vendaId) } : {}),
     };
   }, [sessao.loja.id, token]);
+  const servicoConciliacao = useMemo<ServicoConciliacao>(() => clienteConciliacao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoClientes = useMemo<ServicoClientes>(() => clienteClientes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
@@ -412,7 +417,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'conciliacao' ? podeConciliacao : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -430,6 +435,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeClientes ? [{ id: 'clientes', rotulo: 'Clientes', icone: '👥', grupo: 'Cadastros' }] : []),
     ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
     ...(podeVerReceber ? [{ id: 'receber', rotulo: 'A receber', icone: '🧾', grupo: 'Gestão' }] : []),
+    ...(podeConciliacao ? [{ id: 'conciliacao', rotulo: 'Conciliação', icone: '🔁', grupo: 'Gestão' }] : []),
     ...(podeFinanceiro ? [{ id: 'financeiro', rotulo: 'Financeiro', icone: '💰', grupo: 'Gestão' }] : []),
     ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊', grupo: 'Gestão' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
@@ -498,6 +504,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
       {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
       {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
+      {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
       {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
