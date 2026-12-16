@@ -32,6 +32,7 @@ import {
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Entrada } from './acesso/Entrada';
+import { cofreDeSessao } from './acesso/cofreSessao';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
@@ -538,7 +539,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} documentos={servicoDocumentos} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} permissoesDocumentos={{ registrar: temPermissao(sessao, 'COMPRA_GERENCIAR'), conferir: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR'), obrigacao: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), devolver: temPermissao(sessao, 'COMPRA_GERENCIAR') && temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
       {aba === 'pagar' && podeVerPagar && (online ? <ContasPagar servico={servicoPagar} permissoes={{ gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), estornar: temPermissao(sessao, 'ESTORNO_APROVAR') }} /> : <SemRede />)}
       {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
-      {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} /> : <SemRede />)}
+      {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} usuarioId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
       {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
@@ -622,8 +623,8 @@ export function App() {
   const [retorno, setRetorno] = useState<{ usuarioId: string; lojaId: string; aba: Aba } | null>(null);
   /** Verdadeiro enquanto a sessão em uso veio do instantâneo guardado e a API ainda não a confirmou. */
   const [semRevalidar, setSemRevalidar] = useState(false);
-  // No Desktop há uma sessão guardada (cifrada) a recuperar; na Web/PWA o token vive só em memória.
-  const [recuperacao, setRecuperacao] = useState<Recuperacao>(window.mercadinho ? 'verificando' : 'nenhuma');
+  // Há uma sessão guardada a recuperar: no Desktop, o cofre cifrado do terminal; na Web/PWA, a da aba (sobrevive ao F5).
+  const [recuperacao, setRecuperacao] = useState<Recuperacao>(cofreDeSessao() ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
   // O tema vale já na tela de entrada (última loja do aparelho) e passa a ser o da loja da sessão.
   const tema = useTema({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });
@@ -634,7 +635,7 @@ export function App() {
    * e pede nova entrada; sem rede ou API fora do ar, nenhum acesso é concedido até conseguir verificar.
    */
   const recuperarSessao = useCallback(async () => {
-    const cofre = window.mercadinho?.sessao;
+    const cofre = cofreDeSessao();
     if (!cofre) return setRecuperacao('nenhuma');
     setRecuperacao('verificando');
     const guardada = await cofre.ler().catch(() => null);
@@ -678,7 +679,7 @@ export function App() {
     setRetorno((r) => (r && r.usuarioId === novo.sessao.usuario.id && r.lojaId === novo.sessao.loja.id ? r : null));
     // Aparelho compartilhado: o que ficou de outro usuário ou loja sai daqui (as pendências dele continuam só dele).
     void limparEscoposAlheios(armazenamento, { lojaId: novo.sessao.loja.id, usuarioId: novo.sessao.usuario.id }).catch(() => undefined);
-    void window.mercadinho?.sessao.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
+    void cofreDeSessao()?.guardar({ token: novo.token, expiraEm: novo.expiraEm, sessao: novo.sessao }).catch(() => undefined);
   }, []);
 
   /** A API confirmou a sessão: adota o perfil e as permissões atuais e atualiza o instantâneo guardado. */
@@ -689,7 +690,7 @@ export function App() {
       const mudouEscopo = atual.usuario.id !== anterior.sessao.usuario.id || atual.loja.id !== anterior.sessao.loja.id;
       if (mudouEscopo) return anterior; // token de outro usuário ou loja: não adota; o erro de sessão é tratado abaixo
       if (mesmasPermissoes(atual.permissoes, anterior.sessao.permissoes) && atual.perfil.id === anterior.sessao.perfil.id) return anterior;
-      void window.mercadinho?.sessao.guardar({ token: anterior.token, expiraEm: anterior.expiraEm, sessao: atual }).catch(() => undefined);
+      void cofreDeSessao()?.guardar({ token: anterior.token, expiraEm: anterior.expiraEm, sessao: atual }).catch(() => undefined);
       return { ...anterior, sessao: atual };
     });
   }, []);
@@ -701,7 +702,7 @@ export function App() {
       setLogin(null);
       setRetorno(anterior && motivo === 'expirada' ? { usuarioId: anterior.sessao.usuario.id, lojaId: anterior.sessao.loja.id, aba: abaAtual.current } : null);
       setAviso(AVISO[motivo]);
-      await window.mercadinho?.sessao.limpar().catch(() => undefined);
+      await cofreDeSessao()?.limpar().catch(() => undefined);
       // O aparelho esquece o que é do usuário que saiu; só ficam as pendências de envio, isoladas por loja e usuário.
       if (anterior) {
         const limpeza = await limparDadosLocais(armazenamento, {
@@ -724,7 +725,7 @@ export function App() {
   useSessaoInvalida(login?.token ?? null, () => encerrarEmSegundoPlano('expirada'));
 
   async function entrarComOutraConta() {
-    await window.mercadinho?.sessao.limpar().catch(() => undefined);
+    await cofreDeSessao()?.limpar().catch(() => undefined);
     setAviso(null);
     setRecuperacao('nenhuma');
   }

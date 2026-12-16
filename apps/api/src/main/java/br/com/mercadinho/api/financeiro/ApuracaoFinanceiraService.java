@@ -261,23 +261,13 @@ public class ApuracaoFinanceiraService {
                 comprasRecebidas, obrigacoesCompra);
 
         // ---------- custo histórico, margem e perdas ----------
-        BigDecimal custo = null;
-        BigDecimal perdasTotal = null;
-        List<Valor> perdas = new ArrayList<>();
-        List<Produto> produtos = new ArrayList<>();
-        boolean custoCompleto = true;
-        if (criterio != null) {
-            ResultadoCusto rc = custos(j, criterio);
-            custo = rc.custo();
-            perdas = rc.perdas();
-            produtos = rc.produtos();
-            custoCompleto = rc.semCusto() == 0;
-            conferir(conferencias, "ITENS_SEM_CUSTO", "Linhas de venda, devolução, perda ou ajuste sem custo conhecido "
-                    + "(saldo sem recebimento anterior); a margem fica incompleta", BigDecimal.ZERO, BigDecimal.valueOf(rc.semCusto()));
-        } else {
-            pendencias.add(new Pendencia("CRITERIO_CUSTO_NAO_DEFINIDO",
-                    "Defina com o responsável da loja o critério de custo (CUSTO_MEDIO ou ULTIMA_COMPRA): sem ele a margem não é calculada."));
-        }
+        ResultadoCusto rc = custos(j, criterio);
+        BigDecimal custo = rc.custo();
+        List<Valor> perdas = rc.perdas();
+        List<Produto> produtos = rc.produtos();
+        boolean custoCompleto = rc.semCusto() == 0;
+        conferir(conferencias, "ITENS_SEM_CUSTO", "Linhas de venda, devolução, perda ou ajuste sem custo conhecido "
+                + "(saldo sem recebimento anterior); a margem fica incompleta", BigDecimal.ZERO, BigDecimal.valueOf(rc.semCusto()));
 
         // ---------- despesas classificadas e ajustes ----------
         Map<String, String> classes = new TreeMap<>();
@@ -342,21 +332,15 @@ public class ApuracaoFinanceiraService {
         List<Valor> despesas = new ArrayList<>();
         despesaPorClasse.forEach((classe, valor) -> despesas.add(new Valor(classe, "Despesa " + classe.toLowerCase(), m(valor))));
         BigDecimal totalDespesas = despesas.stream().map(Valor::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal custoTotal = null;
-        BigDecimal lucro = null;
-        BigDecimal contribuicao = null;
-        BigDecimal resultado = null;
-        if (criterio != null) {
-            custoTotal = m(custo.add(ajusteCusto));
-            if (ajustePerda.signum() != 0) {
-                perdas = new ArrayList<>(perdas);
-                perdas.add(new Valor("AJUSTE_POSTERIOR", "Ajuste auditado de perdas", m(ajustePerda)));
-            }
-            perdasTotal = perdas.stream().map(Valor::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
-            lucro = receitaLiquida.subtract(custoTotal);
-            contribuicao = lucro.subtract(taxasTotal).subtract(perdasTotal);
-            resultado = contribuicao.subtract(totalDespesas);
+        BigDecimal custoTotal = m(custo.add(ajusteCusto));
+        if (ajustePerda.signum() != 0) {
+            perdas = new ArrayList<>(perdas);
+            perdas.add(new Valor("AJUSTE_POSTERIOR", "Ajuste auditado de perdas", m(ajustePerda)));
         }
+        BigDecimal perdasTotal = perdas.stream().map(Valor::valor).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal lucro = receitaLiquida.subtract(custoTotal);
+        BigDecimal contribuicao = lucro.subtract(taxasTotal).subtract(perdasTotal);
+        BigDecimal resultado = contribuicao.subtract(totalDespesas);
         Competencia competencia = new Competencia(m(vendas), m(devolucoes), m(ajusteReceita), receitaLiquida, custoTotal,
                 lucro, percentual(lucro, receitaLiquida), taxasTotal, perdas, perdasTotal, contribuicao,
                 percentual(contribuicao, receitaLiquida), despesas, m(totalDespesas), resultado);

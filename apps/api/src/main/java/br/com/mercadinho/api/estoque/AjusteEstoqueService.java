@@ -191,6 +191,12 @@ public class AjusteEstoqueService {
             throw new NegocioException(HttpStatus.FORBIDDEN, "ALCADA_SUPERIOR_NECESSARIA",
                     "Este ajuste passa da alçada da loja e só pode ser aprovado por quem tem alçada superior.");
         }
+        // Segregação (decisão padrão da loja): quem pediu o ajuste não o aprova, salvo com alçada superior (autoaprovação auditada).
+        boolean autoaprovado = ator.usuarioId().equals(a.solicitanteId());
+        if (autoaprovado && !ator.permissoes().contains(Permissao.ALCADA_SUPERIOR)) {
+            throw new NegocioException(HttpStatus.FORBIDDEN, "APROVACAO_PROPRIA_PROIBIDA",
+                    "Quem pediu o ajuste não pode aprová-lo. Peça a outra pessoa com permissão de aprovar, ou a quem tem alçada superior.");
+        }
         // Garante a linha do saldo e a trava: vendas e recebimentos do produto esperam até a transação acabar.
         jdbc.sql("insert into estoque_saldo (produto_id, loja_id, quantidade) values (:p, :l, 0) on conflict (produto_id) do nothing")
                 .param("p", a.produtoId()).param("l", lojaId).update();
@@ -227,7 +233,8 @@ public class AjusteEstoqueService {
         auditoria.registrar(lojaId, ator.usuarioId(), "AJUSTE_ESTOQUE_APROVADO", "AJUSTE_ESTOQUE", a.id().toString(),
                 "tipo=" + a.tipo() + " produto=" + a.produtoId() + " variacao=" + a.variacao().toPlainString()
                         + " saldoAntes=" + antes.toPlainString() + " saldoDepois=" + depois.toPlainString()
-                        + " movimento=" + movimentoId + " solicitante=" + a.solicitanteId());
+                        + " movimento=" + movimentoId + " solicitante=" + a.solicitanteId()
+                        + (autoaprovado ? " autoaprovado=true" : ""));
         return new Resultado(obter(lojaId, a.id()), false);
     }
 

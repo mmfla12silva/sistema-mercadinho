@@ -43,5 +43,5 @@ export default defineConfig({
     proxy: { '/api': process.env.VITE_API_PROXY ?? 'http://localhost:8080' },
   },
   // O CI divide a CPU entre os jobs: testes de interface assíncronos passam de 5 s (padrão) sem ser defeito.
-  test: { environment: 'jsdom', globals: false, testTimeout: 20_000 },
+  test: { environment: 'jsdom', globals: false, testTimeout: 20_000, setupFiles: ['./src/testes/limparSessao.ts'] },
 });
