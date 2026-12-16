@@ -316,6 +316,15 @@ main:has(.pdv) { max-width: 92rem; }
 .gestao__cartoes > li { min-width: 0; }
 .gestao__cartao--fixo, .gestao__cartao { min-width: 0; overflow-wrap: anywhere; box-sizing: border-box; }
 .gestao__cartao--fixo select { max-width: 100%; }
+/* Perfis: o cartão inteiro abre o perfil (o botão com o nome estica sobre o cartão, sem aninhar controles) */
+.gestao__cartao--perfil { position: relative; cursor: pointer; }
+.gestao__cartao--perfil:hover, .gestao__cartao--perfil[data-selecionado='true'] { border-color: var(--cor-primaria); }
+.gestao__cartao--perfil[data-selecionado='true'] { box-shadow: 0 0 0 2px var(--cor-primaria); }
+.gestao__cartao-nome { color: var(--cor-texto); text-decoration: none; text-align: left; font-weight: 700; font-size: 1rem; padding: 0; min-height: 0; }
+.gestao__cartao-nome::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.shell__conteudo .gestao__cartao-nome, .shell__conteudo .gestao__cartao-nome:hover:not(:disabled) { background: transparent; border: 0; }
+.gestao__cartao-nome:focus-visible { outline: none; }
+.gestao__cartao-nome:focus-visible::after { outline: 3px solid var(--cor-foco); outline-offset: 2px; }
 
 /* ---------- PDV visual moderno (modelo 1 · claro) ---------- */
 .pdv__entrada input { min-height: 3.4rem; padding-left: 2.9rem; font-size: 1.05rem; border: 2px solid #e2e8f0; border-radius: 0.9rem; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 0.9rem center / 1.3rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); }

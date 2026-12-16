@@ -308,19 +308,27 @@ function Perfis({ servico }: { servico: ServicoGestaoAcesso }) {
             ✖ {erro}
           </p>
         )}
-        <button type="button" onClick={() => abrir('novo')}>
-          Novo perfil
-        </button>
+        <div className="gestao__barra">
+          <button type="button" onClick={() => abrir('novo')}>
+            Novo perfil
+          </button>
+        </div>
         {perfis === null ? (
           <p>Carregando perfis…</p>
         ) : (
-          <ul className="gestao__lista">
+          <ul className="gestao__cartoes" aria-label="Lista de perfis">
             {perfis.map((p) => (
               <li key={p.id}>
-                <button type="button" className="gestao__link" onClick={() => abrir(p)}>
-                  {p.nome}
-                </button>{' '}
-                · {p.permissoes.length} permissões{p.protegido ? ' · 🔒 protegido' : ''}
+                <div className="gestao__cartao--fixo gestao__cartao--perfil" data-selecionado={escolhido !== null && escolhido !== 'novo' && escolhido.id === p.id ? 'true' : undefined}>
+                  <span className="gestao__foto gestao__foto--pessoa" aria-hidden="true" style={coresDoTexto(p.nome)}>
+                    {p.nome.trim().charAt(0).toUpperCase()}
+                  </span>
+                  <button type="button" className="gestao__link gestao__cartao-nome" onClick={() => abrir(p)}>
+                    {p.nome}
+                  </button>
+                  <span className="gestao__etiqueta">{p.permissoes.length === 1 ? '1 permissão' : `${p.permissoes.length} permissões`}</span>
+                  {p.protegido && <span className="gestao__etiqueta">🔒 Protegido</span>}
+                </div>
               </li>
             ))}
           </ul>
