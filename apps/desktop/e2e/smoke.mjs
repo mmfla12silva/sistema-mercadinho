@@ -85,6 +85,12 @@ async function ate(ev, expr, rotulo, t = 15000) {
   while (Date.now() - ini < t) { if (await ev(expr)) return true; await espera(300); }
   throw new Error('Timeout: ' + rotulo);
 }
+/** Espera uma condição do lado do teste (arquivo, estado do servidor falso) em vez de uma pausa fixa. */
+async function esperarQue(cond, rotulo, t = 15000) {
+  const ini = Date.now();
+  while (Date.now() - ini < t) { if (await cond()) return true; await espera(100); }
+  throw new Error('Timeout: ' + rotulo);
+}
 async function parar() {
   try {
     const v = await (await fetch(`http://localhost:${PORTA_DEBUG}/json/version`)).json();
@@ -155,8 +161,7 @@ try {
   await ev(clicar('Trocar operador'));
   await ate(ev, `document.body.innerText.includes('Informe o próximo operador')`, 'troca');
   ok(!(await ev(`document.body.innerText.includes('Ana Operadora')`)), 'troca de operador limpa a tela da sessão anterior');
-  await ate(ev, `true`, 'x');
-  await espera(500);
+  await esperarQue(() => revogado && !fs.existsSync(path.join(userData, 'sessao.bin')), 'logout no servidor e sessão apagada');
   ok(!fs.existsSync(path.join(userData, 'sessao.bin')), 'troca de operador apaga a sessão guardada');
   ok(revogado, 'sessão revogada no servidor');
 
