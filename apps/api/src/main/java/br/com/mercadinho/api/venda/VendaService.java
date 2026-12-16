@@ -12,6 +12,7 @@ import br.com.mercadinho.api.catalogo.Unidade;
 import br.com.mercadinho.api.cliente.ClienteService;
 import br.com.mercadinho.api.comum.NegocioException;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService;
+import br.com.mercadinho.api.maquininha.MaquininhaService;
 import br.com.mercadinho.api.contingencia.ContingenciaService;
 import br.com.mercadinho.api.estoque.LoteService;
 import br.com.mercadinho.api.financeiro.ContaReceberService;
@@ -162,11 +163,13 @@ public class VendaService {
     private final ClienteService clientes;
     private final ContaReceberService contas;
     private final PromocaoService promocoes;
+    private final MaquininhaService maquininha;
     private final boolean permitirSaldoNegativo;
 
     public VendaService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa, LoginService login,
                         ConfiguracaoService configuracao, LoteService lotes, ContingenciaService contingencia,
                         ClienteService clientes, ContaReceberService contas, PromocaoService promocoes,
+                        MaquininhaService maquininha,
                         @Value("${mercadinho.estoque.permitir-saldo-negativo:true}") boolean permitirSaldoNegativo) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
@@ -178,6 +181,7 @@ public class VendaService {
         this.clientes = clientes;
         this.contas = contas;
         this.promocoes = promocoes;
+        this.maquininha = maquininha;
         this.permitirSaldoNegativo = permitirSaldoNegativo;
     }
 
@@ -413,6 +417,11 @@ public class VendaService {
                         "Esta transação de pagamento já está registrada em uma venda desta loja.");
             }
         }
+        // Cartão da maquininha integrada (PDV-05): a aprovação do terminal liga-se a esta venda, com o valor exato e uma
+        // única vez; cartão sem transação integrada é registro manual e só passa autorizado e sem tentativa em aberto.
+        maquininha.vincularAVenda(ator, turnoId, vendaId, origemContingencia != null, pagamentos.stream()
+                .filter(pg -> pg.meio() != Meio.DINHEIRO && pg.meio() != Meio.PIX && pg.referenciaExterna() != null)
+                .map(pg -> new MaquininhaService.PagamentoCartao(pg.meio(), pg.valor(), pg.referenciaExterna())).toList());
         if (fiado != null) {
             // Título de fiado na mesma transação: sob o bloqueio do cliente já tomado, recusa o que passar do total.
             contas.gerarFiado(ator, vendaId, clienteId, "venda-fiado-" + vendaId, fiado.valor(), fiado.prazoDias());

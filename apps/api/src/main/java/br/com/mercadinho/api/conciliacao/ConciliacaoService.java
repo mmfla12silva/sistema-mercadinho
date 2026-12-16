@@ -66,10 +66,19 @@ public class ConciliacaoService {
                                       BigDecimal valor) {
     }
 
+    /**
+     * Tentativa de cartão da maquininha (PDV-05) ainda sem desfecho (INICIADA ou PENDENTE): o terminal pode ter
+     * cobrado sem a venda registrada. Fica aqui até ser consultada ou resolvida.
+     */
+    public record TentativaCartaoPendente(UUID id, String terminal, Meio meio, BigDecimal valor, String status,
+                                          String motivo, java.time.OffsetDateTime criadaEm) {
+    }
+
     /** `recebimentoLiquido` = vendas líquidas menos estornos líquidos, no período e por data da transação. */
     public record Resumo(LocalDate de, LocalDate ate, BigDecimal bruto, BigDecimal taxas, BigDecimal estornos,
                          BigDecimal recebimentoLiquido, int conciliadas, int pendentes, int resolvidas,
-                         List<TotalMeio> porMeio, List<PagamentoSemRetorno> pagamentosSemRetorno) {
+                         List<TotalMeio> porMeio, List<PagamentoSemRetorno> pagamentosSemRetorno,
+                         List<TentativaCartaoPendente> tentativasCartaoPendentes) {
     }
 
     public record Reprocessamento(int avaliadas, int conciliadas, int pendentes) {
@@ -298,8 +307,15 @@ public class ConciliacaoService {
                 """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fuso.getId())
                 .query(PagamentoSemRetorno.class).list();
 
+        List<TentativaCartaoPendente> tentativas = jdbc.sql("""
+                select id, terminal, meio, valor, status, motivo, criada_em
+                from cartao_transacao where loja_id = :l and status in ('INICIADA', 'PENDENTE')
+                order by criada_em, id
+                """).param("l", lojaId).query(TentativaCartaoPendente.class).list();
+
         return new Resumo(de, ate, bruto, taxas, estornos, liquido, contagens.getOrDefault("CONCILIADA", 0),
-                contagens.getOrDefault("PENDENTE", 0), contagens.getOrDefault("RESOLVIDA", 0), totais, semRetorno);
+                contagens.getOrDefault("PENDENTE", 0), contagens.getOrDefault("RESOLVIDA", 0), totais, semRetorno,
+                tentativas);
     }
 
     // ---------- reprocessamento e resolução ----------

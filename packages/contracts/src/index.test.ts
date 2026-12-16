@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMigracao, clienteRelatorios, clienteSaldosAbertura, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
+import { clienteBalanca, clienteCaixa, clienteCatalogo, clienteClientes, clienteCompras, clienteConciliacao, clienteConfiguracao, clienteContasReceber, clienteContingencia, clienteDevolucoes, clienteDocumentosCompra, clienteEstoque, clienteFechamento, clienteFinanceiro, clienteFiscal, clienteMaquininha, clienteMigracao, clienteRelatorios, clienteSaldosAbertura, clienteVendas, consultarSaude, consultarSessao, entrar, ErroApi, sair, temPermissao } from './index';
 
 const resposta = (status: number, corpo: unknown) =>
   (async () => new Response(JSON.stringify(corpo), { status })) as unknown as typeof fetch;
@@ -925,5 +925,51 @@ describe('clienteDocumentosCompra', () => {
     await expect(
       c.devolverAoFornecedor({ chaveOperacao: 'k', documentoId: 'd', motivo: 'EXCESSO', itens: [] }),
     ).rejects.toMatchObject({ codigo: 'QUANTIDADE_ACIMA_DO_RECEBIDO' });
+  });
+});
+
+describe('clienteMaquininha', () => {
+  const chamadas: { url: string; init?: RequestInit }[] = [];
+  const f = (corpo: unknown, status = 200) =>
+    (async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, init });
+      return new Response(JSON.stringify(corpo), { status });
+    }) as unknown as typeof fetch;
+
+  it('cobra com a chave de operação, o turno e o token Bearer', async () => {
+    chamadas.length = 0;
+    await clienteMaquininha('loja 1', 'tok', 'http://api', f({ id: 't1', status: 'APROVADA' })).cobrar({
+      chaveOperacao: 'c-1',
+      turnoId: 'turno',
+      meio: 'CARTAO_CREDITO',
+      valor: 10,
+      parcelas: 2,
+    });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/loja%201/maquininha/transacoes');
+    expect(chamadas[0]?.init?.method).toBe('POST');
+    expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(chamadas[0]?.init?.body))).toMatchObject({ chaveOperacao: 'c-1', valor: 10, parcelas: 2 });
+  });
+
+  it('consulta, cancela, estorna e resolve pela transação original', async () => {
+    chamadas.length = 0;
+    const c = clienteMaquininha('l', 'tok', '', f({}));
+    await c.consultar('a/b');
+    await c.cancelar('t1', 'cliente desistiu');
+    await c.estornar('t1', { chaveOperacao: 'e-1', valor: 4, motivo: 'devolução parcial' });
+    await c.resolverManualmente('t1', { acao: 'NAO_COBRADA', motivo: 'terminal sem rede' });
+    expect(chamadas.map((x) => x.url)).toEqual([
+      '/api/v1/lojas/l/maquininha/transacoes/a%2Fb/consulta',
+      '/api/v1/lojas/l/maquininha/transacoes/t1/cancelamento',
+      '/api/v1/lojas/l/maquininha/transacoes/t1/estorno',
+      '/api/v1/lojas/l/maquininha/transacoes/t1/resolucao-manual',
+    ]);
+    expect(chamadas.every((x) => x.init?.method === 'POST')).toBe(true);
+  });
+
+  it('lista as pendências em aberto para a conciliação', async () => {
+    chamadas.length = 0;
+    await clienteMaquininha('l', 'tok', '', f([])).transacoes({ apenasEmAberto: true, turnoId: 't' });
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/maquininha/transacoes?turnoId=t&apenasEmAberto=true');
   });
 });

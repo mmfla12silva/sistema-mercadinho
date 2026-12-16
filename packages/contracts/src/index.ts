@@ -3390,6 +3390,16 @@ export interface ResumoConciliacao {
     referenciaExterna: string;
     valor: number;
   }[];
+  /** Tentativas da maquininha (PDV-05) ainda sem desfecho: o terminal pode ter cobrado sem venda registrada. */
+  tentativasCartaoPendentes: {
+    id: string;
+    terminal: string;
+    meio: MeioPagamento;
+    valor: number;
+    status: 'INICIADA' | 'PENDENTE';
+    motivo: string | null;
+    criadaEm: string;
+  }[];
 }
 
 /**
@@ -3724,5 +3734,114 @@ export function clienteLogo(lojaId: string, token: string, baseUrl = '', fetchIm
     async restaurarPadrao(versao: number): Promise<LogoDaLoja> {
       return lerJson<LogoDaLoja>(await fetchImpl(`${raiz}?versao=${encodeURIComponent(String(versao))}`, { method: 'DELETE', headers: cabecalho }));
     },
+  };
+}
+
+/** Situação da tentativa de cobrança no terminal. INICIADA e PENDENTE estão em aberto e bloqueiam nova cobrança no terminal. */
+export type SituacaoCartao = 'INICIADA' | 'PENDENTE' | 'APROVADA' | 'RECUSADA' | 'CANCELADA' | 'ESTORNADA';
+
+/** Tentativa de cobrança no terminal. Nunca traz PAN, CVV ou segredo: só bandeira e os quatro últimos dígitos. */
+export interface TransacaoCartao {
+  id: string;
+  turnoId: string;
+  terminal: string;
+  operadorId: string;
+  chaveOperacao: string;
+  provedor: string;
+  meio: 'CARTAO_DEBITO' | 'CARTAO_CREDITO';
+  valor: number;
+  parcelas: number;
+  status: SituacaoCartao;
+  /** NSU ou autorização do provedor: vai em `referenciaExterna` do pagamento da venda. */
+  referenciaProvedor: string | null;
+  bandeira: string | null;
+  ultimosDigitos: string | null;
+  motivo: string | null;
+  resolucaoManual: boolean;
+  valorEstornado: number;
+  vendaId: string | null;
+  criadaEm: string;
+  atualizadaEm: string;
+}
+
+export interface EventoCartao {
+  id: string;
+  tipo: 'INICIO' | 'RETORNO' | 'CONSULTA' | 'CANCELAMENTO' | 'ESTORNO' | 'RESOLUCAO_MANUAL' | 'VINCULO_VENDA';
+  status: SituacaoCartao;
+  valor: number | null;
+  chaveOperacao: string | null;
+  operadorId: string | null;
+  referencia: string | null;
+  detalhe: string | null;
+  criadoEm: string;
+}
+
+export interface NovaCobrancaCartao {
+  /** Gerada uma vez por tentativa e reutilizada no reenvio: reenviar nunca cobra de novo. */
+  chaveOperacao: string;
+  turnoId: string;
+  meio: 'CARTAO_DEBITO' | 'CARTAO_CREDITO';
+  valor: number;
+  /** Só crédito; limitado pela configuração da loja (1 até o parcelamento do piloto ser aprovado). */
+  parcelas?: number;
+}
+
+/**
+ * Cliente HTTP da maquininha de cartão (PDV-05). A API grava a tentativa antes de falar com o terminal e valida loja,
+ * permissão e turno; os métodos só repassam o token. Fluxo do PDV: `cobrar` → com `APROVADA`, finalizar a venda em
+ * `clienteVendas` com `referenciaExterna = referenciaProvedor` e o mesmo valor; com `PENDENTE` (sem retorno), `consultar`
+ * antes de qualquer nova cobrança. Erros: MAQUININHA_NAO_CONFIGURADA, TRANSACAO_CARTAO_PENDENTE,
+ * CHAVE_OPERACAO_REUTILIZADA, PARCELAS_INVALIDAS, VALOR_INVALIDO, MAQUININHA_INDISPONIVEL (503, nada muda).
+ */
+export function clienteMaquininha(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/maquininha/transacoes`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = (transacaoId: string) => encodeURIComponent(transacaoId);
+
+  return {
+    /** Envia o valor exato ao terminal (PDV_OPERAR, operador do turno aberto). Reenviar a mesma chave devolve a original. */
+    cobrar: (cobranca: NovaCobrancaCartao) => chamar<TransacaoCartao>('', 'POST', cobranca),
+    /** Pendências para a conciliação: `apenasEmAberto` traz INICIADA e PENDENTE. */
+    transacoes(filtro: { turnoId?: string; situacao?: SituacaoCartao; apenasEmAberto?: boolean } = {}) {
+      const p = new URLSearchParams();
+      if (filtro.turnoId) p.set('turnoId', filtro.turnoId);
+      if (filtro.situacao) p.set('situacao', filtro.situacao);
+      if (filtro.apenasEmAberto) p.set('apenasEmAberto', 'true');
+      return chamar<TransacaoCartao[]>(p.size > 0 ? `?${p.toString()}` : '');
+    },
+    transacao: (transacaoId: string) =>
+      chamar<{ transacao: TransacaoCartao; eventos: EventoCartao[] }>(`/${id(transacaoId)}`),
+    /** Consulta o terminal pela tentativa original, sem cobrar. Use após timeout, queda ou reinício. */
+    consultar: (transacaoId: string) => chamar<TransacaoCartao>(`/${id(transacaoId)}/consulta`, 'POST'),
+    /** Cancela a tentativa em aberto; desfazer aprovação sem venda exige também ESTORNO_APROVAR. */
+    cancelar: (transacaoId: string, motivo: string) =>
+      chamar<TransacaoCartao>(`/${id(transacaoId)}/cancelamento`, 'POST', { motivo }),
+    /** Estorno total ou parcial de aprovação já ligada a venda (ESTORNO_APROVAR). `referenciaEstorno` vai na restituição da devolução. */
+    estornar: (transacaoId: string, estorno: { chaveOperacao: string; valor?: number; motivo: string }) =>
+      chamar<{ transacao: TransacaoCartao; referenciaEstorno: string; repetido: boolean }>(
+        `/${id(transacaoId)}/estorno`,
+        'POST',
+        estorno,
+      ),
+    /** Registro manual autorizado (CAIXA_AUTORIZAR) para queda de internet ou falha do terminal (#30). */
+    resolverManualmente: (
+      transacaoId: string,
+      resolucao: { acao: 'COBRADA' | 'NAO_COBRADA'; referencia?: string; motivo: string },
+    ) => chamar<TransacaoCartao>(`/${id(transacaoId)}/resolucao-manual`, 'POST', resolucao),
   };
 }
