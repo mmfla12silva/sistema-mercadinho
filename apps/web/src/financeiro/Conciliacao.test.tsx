@@ -9,6 +9,7 @@ const pendente = {
   id: 't1', arquivoId: 'a1', linha: 2, tipo: 'VENDA', meio: 'PIX', referenciaExterna: 'TX-77', dataTransacao: '2026-12-10', dataCredito: '2026-12-11',
   valorBruto: 50, taxa: 0.5, valorLiquido: 49.5, status: 'PENDENTE', divergencia: 'VALOR_DIFERENTE', valorSistema: 45, vendaId: 'v1', resolucaoAcao: null, resolucaoMotivo: null,
 } as unknown as TransacaoConciliacao;
+const semRegistro = { ...pendente, id: 't3', referenciaExterna: 'TX-99', divergencia: 'SEM_REGISTRO', valorSistema: null, vendaId: null } as unknown as TransacaoConciliacao;
 const resolvida = { ...pendente, id: 't2', referenciaExterna: 'TX-78', status: 'RESOLVIDA', divergencia: null, resolucaoAcao: 'ACEITAR_DIVERGENCIA', resolucaoMotivo: 'Taxa combinada por telefone' } as unknown as TransacaoConciliacao;
 const resumo: ResumoConciliacao = {
   de: '2026-12-01', ate: '2026-12-16', bruto: 150, taxas: 1.5, estornos: 0, recebimentoLiquido: 148.5, conciliadas: 3, pendentes: 1, resolvidas: 1,
@@ -94,11 +95,26 @@ describe('Conciliação', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Resolver TX-77' }));
     fireEvent.submit(screen.getByRole('form', { name: 'Resolver pendência' }));
     expect(screen.getByRole('alert').textContent).toMatch(/motivo/);
-    preencher('Decisão', 'ESTORNADA_EXTERNAMENTE');
+    expect(screen.queryByRole('option', { name: 'Estornada fora do sistema' })).toBeNull();
     preencher('Motivo', 'Cliente pediu estorno no app do banco');
     fireEvent.submit(screen.getByRole('form', { name: 'Resolver pendência' }));
     await screen.findByText(/Pendência TX-77 resolvida/);
-    expect(servico.resolver).toHaveBeenCalledWith('t1', 'ESTORNADA_EXTERNAMENTE', 'Cliente pediu estorno no app do banco');
+    expect(servico.resolver).toHaveBeenCalledWith('t1', 'ACEITAR_DIVERGENCIA', 'Cliente pediu estorno no app do banco');
+  });
+
+  it('estorno fora do sistema só é oferecido para transação sem registro no PDV', async () => {
+    montar(true, { transacoes: vi.fn(async () => [pendente, semRegistro]) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Resolver TX-77' }));
+    expect(screen.queryByRole('option', { name: 'Estornada fora do sistema' })).toBeNull();
+    expect(screen.getByText(/só vale para transação sem registro/)).toBeTruthy();
+    cleanup();
+    const servico = montar(true, { transacoes: vi.fn(async () => [semRegistro]) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Resolver TX-99' }));
+    expect(screen.getByRole('option', { name: 'Estornada fora do sistema' })).toBeTruthy();
+    preencher('Decisão', 'ESTORNADA_EXTERNAMENTE');
+    preencher('Motivo', 'Estornada no app do banco');
+    fireEvent.submit(screen.getByRole('form', { name: 'Resolver pendência' }));
+    await waitFor(() => expect(servico.resolver).toHaveBeenCalledWith('t3', 'ESTORNADA_EXTERNAMENTE', 'Estornada no app do banco'));
   });
 
   it('reprocessa as pendências', async () => {

@@ -353,6 +353,8 @@ function ResolverPendencia({
   aoResolver: (texto: string) => void;
 }) {
   const [acao, setAcao] = useState<AcaoResolucao>('ACEITAR_DIVERGENCIA');
+  // A API só aceita ESTORNADA_EXTERNAMENTE para transação sem registro no PDV.
+  const acoesPermitidas = (Object.keys(ACOES) as AcaoResolucao[]).filter((a) => a !== 'ESTORNADA_EXTERNAMENTE' || transacao.divergencia === 'SEM_REGISTRO');
   const [motivo, setMotivo] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -383,12 +385,13 @@ function ResolverPendencia({
         <label>
           Decisão
           <select value={acao} onChange={(e) => setAcao(e.target.value as AcaoResolucao)}>
-            {(Object.keys(ACOES) as AcaoResolucao[]).map((a) => (
+            {acoesPermitidas.map((a) => (
               <option key={a} value={a}>
                 {ACOES[a]}
               </option>
             ))}
           </select>
+          {acoesPermitidas.length === 1 && <span className="gestao__dica">Estorno fora do sistema só vale para transação sem registro no PDV.</span>}
         </label>
         <label>
           Motivo
