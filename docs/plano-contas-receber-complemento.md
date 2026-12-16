@@ -15,7 +15,7 @@ Regras mantidas: a API valida permissão, loja, saldo e duplicidade; a tela só 
 
 ## 2. Passos
 
-1. Serviço: ampliar `ServicoContasReceber` com `pagamentosPorReferencia`, `gerarDePagamento`, `registrarDivergencia`, `resolverDivergencia` e `transacoesConciliadas` (os três últimos opcionais onde a permissão faltar).
+1. Serviço: ampliar `ServicoContasReceber` com `vendasPorReferencia`, `gerarDePagamento`, `registrarDivergencia`, `resolverDivergencia` e `transacoesConciliadas` (`transacoesConciliadas` é opcional: só existe com permissão de consulta à conciliação).
 2. Tela: janela de novo título, bloco de divergências no detalhe, seletor de transação conciliada no recebimento.
 3. Permissões: `gerenciar` (FINANCEIRO_GERENCIAR) separado de `receber` e `estornar`.
 4. Testes automatizados para cada fluxo e para as validações no cliente.
