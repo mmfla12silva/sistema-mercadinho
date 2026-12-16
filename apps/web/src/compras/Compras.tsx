@@ -13,6 +13,7 @@ import {
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useChavePorConteudo } from '../financeiro/ContasReceber';
+import { CreditoFornecedor, Documentos, type PermissoesDocumentos, type ServicoDocumentosCompra } from './Documentos';
 import { Janela } from '../layout/Janela';
 import { formatarMoeda, lerQuantidade, unidadeInteira } from '../pdv/dinheiro';
 
@@ -60,13 +61,24 @@ function lerCusto(texto: string): number | null {
 const campoCusto = (n: number) => String(n).replace('.', ',');
 const somaMilesimos = (qMil: number, custo: number) => Math.round((qMil / 1000) * custo * 100) / 100;
 
-type Aba = 'pedidos' | 'fornecedores';
+type Aba = 'pedidos' | 'documentos' | 'fornecedores';
 
 /**
  * Compras (COM-01): pedidos (rascunho, aprovação, entrega total ou parcial, cancelamento) e fornecedores. A API é a
  * autoridade: situação, justificativa de divergência, reenvio idempotente e permissões são validados lá. Exige conexão.
  */
-export function Compras({ servico, permissoes }: { servico: ServicoCompras; permissoes: PermissoesCompras }) {
+export function Compras({
+  servico,
+  permissoes,
+  documentos,
+  permissoesDocumentos,
+}: {
+  servico: ServicoCompras;
+  permissoes: PermissoesCompras;
+  /** Documentos de compra e crédito do fornecedor; sem o serviço a aba não aparece. */
+  documentos?: ServicoDocumentosCompra;
+  permissoesDocumentos?: PermissoesDocumentos;
+}) {
   const [aba, setAba] = useState<Aba>('pedidos');
   return (
     <section className="gestao" aria-label="Compras">
@@ -75,11 +87,20 @@ export function Compras({ servico, permissoes }: { servico: ServicoCompras; perm
         <button type="button" role="tab" aria-selected={aba === 'pedidos'} onClick={() => setAba('pedidos')}>
           Pedidos
         </button>
+        {documentos && (
+          <button type="button" role="tab" aria-selected={aba === 'documentos'} onClick={() => setAba('documentos')}>
+            Documentos
+          </button>
+        )}
         <button type="button" role="tab" aria-selected={aba === 'fornecedores'} onClick={() => setAba('fornecedores')}>
           Fornecedores
         </button>
       </div>
-      {aba === 'pedidos' ? <Pedidos servico={servico} permissoes={permissoes} /> : <Fornecedores servico={servico} gerenciar={permissoes.gerenciar} />}
+      {aba === 'pedidos' && <Pedidos servico={servico} permissoes={permissoes} />}
+      {aba === 'documentos' && documentos && (
+        <Documentos servico={documentos} permissoes={permissoesDocumentos ?? { registrar: false, conferir: false, obrigacao: false, devolver: false }} />
+      )}
+      {aba === 'fornecedores' && <Fornecedores servico={servico} gerenciar={permissoes.gerenciar} creditos={documentos} />}
     </section>
   );
 }
@@ -685,7 +706,8 @@ function FormPedido({ servico, pedido, aoFechar, aoSalvar }: { servico: ServicoC
 
 // ---------- fornecedores ----------
 
-function Fornecedores({ servico, gerenciar }: { servico: ServicoCompras; gerenciar: boolean }) {
+function Fornecedores({ servico, gerenciar, creditos }: { servico: ServicoCompras; gerenciar: boolean; creditos?: ServicoDocumentosCompra }) {
+  const [verCredito, setVerCredito] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [lista, setLista] = useState<Fornecedor[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -743,17 +765,23 @@ function Fornecedores({ servico, gerenciar }: { servico: ServicoCompras; gerenci
               <strong>{f.nome}</strong>
               <span className="gestao__sku">{[f.documento, f.contato, f.telefone, f.email].filter(Boolean).join(' · ') || 'sem contato cadastrado'}</span>
               <span className={f.ativo ? 'gestao__etiqueta gestao__etiqueta--ok' : 'gestao__etiqueta'}>{f.ativo ? 'Ativo' : 'Inativo'}</span>
-              {gerenciar && (
-                <div className="gestao__acoes">
+              <div className="gestao__acoes">
+                {gerenciar && (
                   <button type="button" onClick={() => setEditando(f)}>
                     Editar {f.nome}
                   </button>
-                </div>
-              )}
+                )}
+                {creditos && (
+                  <button type="button" onClick={() => setVerCredito(f.id)}>
+                    Crédito de {f.nome}
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
       )}
+      {verCredito && creditos && <CreditoFornecedor servico={creditos} fornecedorId={verCredito} aoFechar={() => setVerCredito(null)} />}
       {editando && (
         <FormFornecedor
           servico={servico}

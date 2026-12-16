@@ -4,6 +4,7 @@ import {
   clienteCatalogo,
   clienteCompras,
   clienteContasReceber,
+  clienteDocumentosCompra,
   clienteClientes,
   clienteDashboard,
   clienteDevolucoes,
@@ -37,6 +38,7 @@ import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Clientes, type ServicoClientes } from './clientes/Clientes';
 import { AprovacaoAjustes, type ServicoAjustes } from './estoque/AprovacaoAjustes';
 import { Compras, type ServicoCompras } from './compras/Compras';
+import type { ServicoDocumentosCompra } from './compras/Documentos';
 import { Contagem } from './estoque/Contagem';
 import { Conciliacao, type ServicoConciliacao } from './financeiro/Conciliacao';
 import { ContasPagar, type ServicoContasPagar } from './financeiro/ContasPagar';
@@ -371,6 +373,18 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     const cat = clienteCatalogo(sessao.loja.id, token, API_URL);
     return { ...c, produtos: (q) => cat.buscar({ q, limite: 8 }) };
   }, [sessao.loja.id, token]);
+  const servicoDocumentos = useMemo<ServicoDocumentosCompra>(() => {
+    const c = clienteCompras(sessao.loja.id, token, API_URL);
+    const d = clienteDocumentosCompra(sessao.loja.id, token, API_URL);
+    const cat = clienteCatalogo(sessao.loja.id, token, API_URL);
+    return {
+      ...d,
+      fornecedores: () => c.fornecedores(),
+      pedidosEmAberto: async (fornecedorId) => (await Promise.all([c.pedidos({ fornecedorId, status: 'APROVADO' }), c.pedidos({ fornecedorId, status: 'PARCIAL' })])).flat(),
+      pedido: c.pedido,
+      produtos: (q) => cat.buscar({ q, limite: 8 }),
+    };
+  }, [sessao.loja.id, token]);
   const podeVerPagar = temPermissao(sessao, 'FINANCEIRO_GERENCIAR') || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') || temPermissao(sessao, 'RELATORIO_CONSULTAR');
   const servicoPagar = useMemo<ServicoContasPagar>(() => clienteFinanceiro(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeVerReceber = podeReceber || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') || temPermissao(sessao, 'RELATORIO_CONSULTAR');
@@ -521,7 +535,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         ))}
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
       {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
-      {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
+      {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} documentos={servicoDocumentos} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} permissoesDocumentos={{ registrar: temPermissao(sessao, 'COMPRA_GERENCIAR'), conferir: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR'), obrigacao: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), devolver: temPermissao(sessao, 'COMPRA_GERENCIAR') && temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
       {aba === 'pagar' && podeVerPagar && (online ? <ContasPagar servico={servicoPagar} permissoes={{ gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), estornar: temPermissao(sessao, 'ESTORNO_APROVAR') }} /> : <SemRede />)}
       {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
       {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} /> : <SemRede />)}
