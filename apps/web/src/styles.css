@@ -61,7 +61,7 @@ label { font-weight: 600; font-size: var(--t-sm); }
 .pdv__opcoes { list-style: none; margin: 0; padding: 0; border: 2px solid var(--borda); border-radius: var(--raio); background: var(--superficie); box-shadow: var(--sombra-2); overflow: hidden; }
 .pdv__opcoes li { padding: 0.6rem 0.75rem; cursor: pointer; }
 .pdv__opcoes li.is-ativo, tr.is-ativo { background: var(--ativo); box-shadow: inset 4px 0 0 var(--foco); }
-.pdv__carrinho { overflow-x: auto; background: var(--superficie); border: 1px solid var(--borda-suave); border-radius: var(--raio-g); box-shadow: var(--sombra-1); }
+.pdv__carrinho { position: relative; overflow-x: auto; background: var(--superficie); border: 1px solid var(--borda-suave); border-radius: var(--raio-g); box-shadow: var(--sombra-1); }
 table { width: 100%; border-collapse: collapse; }
 caption { text-align: left; font-weight: 650; padding: var(--esp-3) var(--esp-3) var(--esp-1); }
 th, td { padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--borda-suave); text-align: left; }
@@ -678,4 +678,13 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
   .shell__nav::-webkit-scrollbar { display: none; }
   .shell__nav button { flex: 1 0 auto; min-width: 4.6rem; padding: 0 0.5rem; scroll-snap-align: center; }
   .shell__rotulo { overflow: visible; text-overflow: clip; }
+}
+
+/* Celular estreito (360–400 px): marca + Trocar operador + Trocar de loja + Sair não cabiam e alargavam a página.
+   Botões mais compactos e nome da loja truncado (nome completo no title). */
+@media (max-width: 25rem) {
+  .shell__cabecalho { gap: 0.25rem; padding-left: calc(0.5rem + env(safe-area-inset-left)); padding-right: calc(0.5rem + env(safe-area-inset-right)); }
+  .shell__cabecalho button { padding: 0 0.3rem; font-size: 0.7rem; }
+  .shell__cabecalho .operador { gap: 0.2rem; }
+  .shell__marca-compacta .shell__loja { display: inline-block; max-width: 3.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 }

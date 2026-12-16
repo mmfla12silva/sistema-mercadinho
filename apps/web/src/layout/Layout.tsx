@@ -125,7 +125,7 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
           </span>
           <span className="shell__marca-compacta">
             <Marca variante="compacta" />
-            <strong className="shell__loja">{loja}</strong>
+            <strong className="shell__loja" title={loja}>{loja}</strong>
           </span>
         </div>
         <div className="operador">
