@@ -90,9 +90,15 @@ jobs:
           BOOTSTRAP_ADMIN_SENHA: ci-senha-descartavel-${{ github.run_id }}
         run: |
           # A API sobe junto para aplicar as migrações Flyway: o ensaio precisa de um banco com esquema.
+          # No pwsh um comando externo que falha não interrompe o passo: cada um é conferido, para o job falhar
+          # na causa (build da API, subida, saúde) e não adiante, no backup, com um erro enganoso.
           docker compose up -d --build --wait
+          if ($LASTEXITCODE -ne 0) { throw 'A pilha do compose não subiu (build ou saúde dos serviços).' }
           curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/v1/saude
+          if ($LASTEXITCODE -ne 0) { throw 'A API não respondeu em /api/v1/saude.' }
           ./ops/ensaio-restauracao.ps1 -Ambiente 'CI (descartável)' -SemRegistro
+      - if: failure()
+        run: docker compose --profile ops logs --no-color --tail 200
       - if: always()
         run: docker compose --profile ops down -v
 
