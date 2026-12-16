@@ -14,9 +14,22 @@ export interface ApiCatalogo {
 
 const TAMANHO_PAGINA = 200;
 
-/** Erro de transporte (sem resposta da API): é o que autoriza o uso do catálogo local. */
-export function ehFalhaDeRede(erro: unknown): boolean {
-  return !(erro instanceof ErroApi);
+/**
+ * Falha de transporte, que autoriza o uso do catálogo local: sem resposta HTTP, ou gateway/proxy dizendo que a
+ * API está fora (502, 503, 504). A 500 só conta com `jaOffline` (o app já está em modo offline): uma API parada
+ * atrás de proxy pode responder 500, mas com a API no ar ela é erro real. 401, 403 e 404 nunca contam.
+ */
+export function ehFalhaDeRede(erro: unknown, jaOffline = false): boolean {
+  if (!(erro instanceof ErroApi)) return true;
+  if (erro.status === 502 || erro.status === 503 || erro.status === 504) return true;
+  return jaOffline && erro.status === 500;
+}
+
+export interface OpcoesReserva {
+  /** Informa se o app já está em modo offline (habilita a 500 do proxy como falha de rede). */
+  jaOffline?: () => boolean;
+  /** Avisado quando uma falha de rede foi detectada na chamada (marca o app como offline sem esperar a sonda). */
+  aoFalharRede?: () => void;
 }
 
 export const lerCatalogo = (arm: Armazenamento, escopo: Escopo) => lerJson<CatalogoSalvo>(arm, escopo, 'catalogo');
@@ -74,7 +87,13 @@ export function catalogoComReserva(
   arm: Armazenamento,
   escopo: Escopo,
   aoUsarLocal: (atualizadoEm: string) => void = () => undefined,
+  opcoes: OpcoesReserva = {},
 ): ApiCatalogo {
+  const caiParaLocal = (e: unknown): boolean => {
+    if (!ehFalhaDeRede(e, opcoes.jaOffline?.() ?? false)) return false;
+    opcoes.aoFalharRede?.();
+    return true;
+  };
   const local = async (termo: string, exato: boolean): Promise<Produto[]> => {
     const salvo = await lerCatalogo(arm, escopo);
     if (!salvo) throw new SemCatalogoLocal();
@@ -87,7 +106,7 @@ export function catalogoComReserva(
       try {
         return await api.porCodigo(codigo);
       } catch (e) {
-        if (!ehFalhaDeRede(e)) throw e;
+        if (!caiParaLocal(e)) throw e;
         const [produto] = await local(codigo, true);
         if (!produto) throw new ErroApi(404, 'PRODUTO_NAO_ENCONTRADO', 'Produto não encontrado no catálogo salvo');
         return produto;
@@ -97,7 +116,7 @@ export function catalogoComReserva(
       try {
         return await api.buscar(filtro);
       } catch (e) {
-        if (!ehFalhaDeRede(e)) throw e;
+        if (!caiParaLocal(e)) throw e;
         return (await local(filtro.q ?? '', false)).slice(0, filtro.limite ?? 20);
       }
     },

@@ -65,6 +65,48 @@ describe('catálogo offline', () => {
     await expect(cat.buscar({ q: 'arroz' })).rejects.toMatchObject({ status: 401 });
   });
 
+  it.each([502, 503, 504])('gateway %i (API parada atrás de proxy) usa o catálogo salvo e avisa a falha de rede', async (status) => {
+    const arm = armazenamentoMemoria();
+    await sincronizarCatalogo({ porCodigo: vi.fn(), buscar: async () => [arroz, feijao] }, arm, escopo);
+    const erro = () => new ErroApi(status, 'GATEWAY', 'API indisponível');
+    const api: ApiCatalogo = { porCodigo: async () => { throw erro(); }, buscar: async () => { throw erro(); } };
+    const aoFalharRede = vi.fn();
+    const cat = catalogoComReserva(api, arm, escopo, undefined, { aoFalharRede });
+    expect(await cat.porCodigo('789002')).toEqual(feijao);
+    expect(await cat.buscar({ q: 'arroz' })).toEqual([arroz]);
+    expect(aoFalharRede).toHaveBeenCalledTimes(2);
+  });
+
+  it('500 só usa o catálogo salvo quando o app já está offline', async () => {
+    const arm = armazenamentoMemoria();
+    await sincronizarCatalogo({ porCodigo: vi.fn(), buscar: async () => [arroz] }, arm, escopo);
+    const api: ApiCatalogo = {
+      porCodigo: async () => { throw new ErroApi(500, 'ERRO', 'API respondeu 500'); },
+      buscar: async () => { throw new ErroApi(500, 'ERRO', 'API respondeu 500'); },
+    };
+    const aoFalharRede = vi.fn();
+    const online = catalogoComReserva(api, arm, escopo, undefined, { jaOffline: () => false, aoFalharRede });
+    await expect(online.buscar({ q: 'arroz' })).rejects.toMatchObject({ status: 500 });
+    await expect(catalogoComReserva(api, arm, escopo).buscar({ q: 'arroz' })).rejects.toMatchObject({ status: 500 });
+    expect(aoFalharRede).not.toHaveBeenCalled();
+    const offline = catalogoComReserva(api, arm, escopo, undefined, { jaOffline: () => true, aoFalharRede });
+    expect(await offline.buscar({ q: 'arroz' })).toEqual([arroz]);
+    expect(await offline.porCodigo('789001')).toEqual(arroz);
+  });
+
+  it('401, 403 e 404 não usam o catálogo salvo nem com o app offline', async () => {
+    const arm = armazenamentoMemoria();
+    await sincronizarCatalogo({ porCodigo: vi.fn(), buscar: async () => [arroz] }, arm, escopo);
+    for (const status of [401, 403, 404]) {
+      const falha = async (): Promise<never> => { throw new ErroApi(status, 'X', 'negado'); };
+      const aoFalharRede = vi.fn();
+      const cat = catalogoComReserva({ porCodigo: falha, buscar: falha }, arm, escopo, undefined, { jaOffline: () => true, aoFalharRede });
+      await expect(cat.porCodigo('789001')).rejects.toMatchObject({ status });
+      await expect(cat.buscar({ q: 'arroz' })).rejects.toMatchObject({ status });
+      expect(aoFalharRede).not.toHaveBeenCalled();
+    }
+  });
+
   it('busca local ignora acentos e prioriza código exato', () => {
     expect(buscarLocal([arroz, feijao], 'FEIJAO')).toEqual([feijao]);
     expect(buscarLocal([arroz, feijao], '789001')).toEqual([arroz]);
