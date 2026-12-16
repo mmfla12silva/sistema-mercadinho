@@ -37,12 +37,13 @@ public class AjusteEstoqueService {
     public static final Set<String> TIPOS = Set.of("CONTAGEM", "PERDA", "AJUSTE");
     public static final Set<String> STATUS = Set.of("PENDENTE", "APROVADO", "REJEITADO", "SEM_DIVERGENCIA");
 
-    /** `saldoAtual` é o saldo no momento da consulta; `saldoSistema`, o do registro da contagem. */
+    /** `saldoAtual` é o saldo no momento da consulta; `saldoSistema`, o do registro da contagem.
+     * `exigeAlcadaSuperior` é a regra guardada no registro; `solicitanteNome`, o nome de quem pediu. */
     public record Ajuste(UUID id, String chaveOperacao, String tipo, String status, UUID produtoId, String sku,
                          String descricao, Unidade unidade, BigDecimal saldoSistema, BigDecimal quantidadeContada,
                          BigDecimal variacao, BigDecimal saldoAtual, String motivo, UUID solicitanteId,
                          OffsetDateTime criadoEm, UUID decisorId, OffsetDateTime decididoEm, String decisaoMotivo,
-                         UUID movimentoId, boolean exigeAlcadaSuperior) {
+                         UUID movimentoId, boolean exigeAlcadaSuperior, String solicitanteNome) {
     }
 
     /** `repetido` é verdadeiro quando o reenvio devolve o pedido já registrado (registro) ou já decidido. */
@@ -67,9 +68,10 @@ public class AjusteEstoqueService {
             select a.id, a.chave_operacao, a.tipo, a.status, a.produto_id, p.sku, p.descricao, p.unidade,
                    a.saldo_sistema, a.quantidade_contada, a.variacao, coalesce(s.quantidade, 0) as saldo_atual,
                    a.motivo, a.solicitante_id, a.criado_em, a.decisor_id, a.decidido_em, a.decisao_motivo,
-                   a.movimento_id, a.exige_alcada_superior
+                   a.movimento_id, a.exige_alcada_superior, u.nome as solicitante_nome
             from ajuste_estoque a
             join produto p on p.id = a.produto_id
+            left join usuario u on u.id = a.solicitante_id
             left join estoque_saldo s on s.produto_id = a.produto_id
             """;
 

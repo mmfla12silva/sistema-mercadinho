@@ -86,7 +86,9 @@ class AjusteEstoqueIntegracaoTest {
         JsonNode pedido = corpo(registrar(estoquista, loja1, "c1", "CONTAGEM", arroz, "7", "Contagem do corredor 3")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDENTE"))
                 .andExpect(jsonPath("$.saldoSistema").value(10)).andExpect(jsonPath("$.quantidadeContada").value(7))
-                .andExpect(jsonPath("$.variacao").value(-3)));
+                .andExpect(jsonPath("$.variacao").value(-3))
+                .andExpect(jsonPath("$.exigeAlcadaSuperior").value(false))
+                .andExpect(jsonPath("$.solicitanteNome").isNotEmpty()));
         String id = pedido.get("id").asText();
 
         // pedido pendente não mexe no saldo nem no razão
@@ -369,6 +371,22 @@ class AjusteEstoqueIntegracaoTest {
     }
 
     // ---------- loja e permissão ----------
+
+    @Test
+    void ajusteAcimaDaAlcadaSaiMarcadoEExigeAlcadaSuperiorParaAprovar() throws Exception {
+        jdbc.update("""
+                insert into loja_politica (loja_id, versao, desconto_limite_percentual, sangria_limite, ajuste_limite,
+                                           fiado_prazo_dias, exigir_terminal_cadastrado, atualizada_por)
+                values (?, 1, 10, 100, 0.01, 15, false, ?)
+                """, loja1, gerenteId);
+        receber(arroz, "10", "r1");
+        JsonNode pedido = corpo(registrar(estoquista, loja1, "c1", "CONTAGEM", arroz, "7", "Contagem do corredor 3")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.exigeAlcadaSuperior").value(true)));
+        String id = pedido.get("id").asText();
+        aprovar(gerente, loja1, id).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ALCADA_SUPERIOR_NECESSARIA"));
+        assertThat(saldo(arroz)).isEqualByComparingTo("10");
+    }
 
     @Test
     void estoquistaRegistraMasNaoAprovaNemRejeita() throws Exception {
