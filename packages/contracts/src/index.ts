@@ -3686,8 +3686,22 @@ export function clienteFechamento(
 
 // ---------- Tema da loja (UX-02) ----------
 
+/**
+ * Cliente do dashboard gerencial (REL-02; exige RELATORIO_CONSULTAR na loja da sessão). `de` e `ate` são datas
+ * inclusivas (AAAA-MM-DD) no fuso da loja; período inválido responde PERIODO_INVALIDO e outra loja, ACESSO_NEGADO.
+ */
+export function clienteDashboard(lojaId: string, token: string, baseUrl = '', fetchImpl: typeof fetch = fetch) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/dashboard`;
+  return {
+    consultar: async (de: string, ate: string): Promise<DashboardGerencial> =>
+      lerJson<DashboardGerencial>(await fetchImpl(`${raiz}?${new URLSearchParams({ de, ate }).toString()}`, { headers: { Authorization: `Bearer ${token}` } })),
+  };
+}
+
 export * from './tema';
+export * from './dashboard';
 export * from './logo';
+import type { DashboardGerencial } from './dashboard';
 import type { Tema as TemaDaLoja } from './tema';
 import type { Logo as LogoDaLoja, LogoTipo } from './logo';
 

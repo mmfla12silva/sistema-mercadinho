@@ -51,6 +51,12 @@ const TRACOS: Record<string, ReactNode> = {
       <path d="M6.5 9.5v.01M17.5 14.5v.01" />
     </>
   ),
+  painel: (
+    <>
+      <path d="M4 20V4M4 20h16" />
+      <path d="M8 16v-4M12 16V8M16 16v-6" />
+    </>
+  ),
   acesso: (
     <>
       <circle cx="8" cy="12" r="3.5" />

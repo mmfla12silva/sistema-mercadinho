@@ -3,10 +3,15 @@ import {
   clienteBalanca,
   clienteCatalogo,
   clienteClientes,
+  clienteContasReceber,
+  clienteDashboard,
   clienteDevolucoes,
+  clienteEstoque,
   clienteFechamento,
   clienteFinanceiro,
   clienteGestaoAcesso,
+  clienteRelatorios,
+  type RelatorioOrigem as OrigemRelatorio,
   clientePromocoes,
   clienteVendas,
   consultarSaude,
@@ -28,6 +33,9 @@ import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Contagem } from './estoque/Contagem';
+import { Painel, type PeriodoPainel } from './painel/Painel';
+import { RelatorioOrigem } from './painel/RelatorioOrigem';
+import type { FontesOrigem } from './painel/origem';
 import { Financeiro, type ServicoFinanceiro } from './financeiro/Financeiro';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
@@ -269,7 +277,14 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
+
+/** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
+function periodoPadrao(): PeriodoPainel {
+  const hoje = new Date();
+  const iso = (d: Date) => d.toLocaleDateString('sv-SE');
+  return { de: iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ate: iso(hoje) };
+}
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -345,9 +360,29 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
+  const podePainel = temPermissao(sessao, 'RELATORIO_CONSULTAR');
+  const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(periodoPadrao);
+  const [origemAberta, setOrigemAberta] = useState<OrigemRelatorio | null>(null);
+  const painelApi = useMemo(() => clienteDashboard(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const consultarPainel = useCallback((de: string, ate: string) => painelApi.consultar(de, ate), [painelApi]);
+  const fontesOrigem = useMemo<FontesOrigem>(() => {
+    const rel = clienteRelatorios(sessao.loja.id, token, API_URL);
+    const est = clienteEstoque(sessao.loja.id, token, API_URL);
+    const fin = clienteFinanceiro(sessao.loja.id, token, API_URL);
+    const rec = clienteContasReceber(sessao.loja.id, token, API_URL);
+    const fec = clienteFechamento(sessao.loja.id, token, API_URL);
+    return {
+      vendas: rel.vendas,
+      fechamentos: rel.fechamentos,
+      apuracao: fec.apurar,
+      alertasEstoque: () => est.alertas(),
+      fluxoPagar: (de, ate) => fin.fluxoCaixa({ de, ate }),
+      faixasReceber: () => rec.faixasDeAtraso(),
+    };
+  }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
-  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : 'contagem');
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
     aoMudarAba(a);
@@ -363,6 +398,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
     ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
     ...(podeFinanceiro ? [{ id: 'financeiro', rotulo: 'Financeiro', icone: '💰', grupo: 'Gestão' }] : []),
+    ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊', grupo: 'Gestão' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
@@ -455,6 +491,23 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           <p role="alert" className="estado estado--erro">
             ✖ O perfil {sessao.perfil.nome} não pode registrar contagens.
           </p>
+        ))}
+      {aba === 'painel' &&
+        podePainel &&
+        (origemAberta ? (
+          <RelatorioOrigem origem={origemAberta} de={periodoPainel.de} ate={periodoPainel.ate} fontes={fontesOrigem} online={online} aoVoltar={() => setOrigemAberta(null)} />
+        ) : (
+          <Painel
+            loja={sessao.loja.nome}
+            online={online}
+            periodo={periodoPainel}
+            aoMudarPeriodo={setPeriodoPainel}
+            consultar={consultarPainel}
+            aoAbrirOrigem={(origem, periodo) => {
+              setPeriodoPainel(periodo);
+              setOrigemAberta(origem);
+            }}
+          />
         ))}
       {aba === 'aparencia' && podeAparencia && (
         <Aparencia
