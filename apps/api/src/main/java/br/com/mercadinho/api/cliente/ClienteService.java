@@ -17,7 +17,10 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Cadastro de clientes da loja (CLI-01). Dados mínimos: nome e documento (CPF ou CNPJ válido, só dígitos); telefone
@@ -72,11 +75,17 @@ public class ClienteService {
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final ContaReceberService contas;
+    /** Transação própria para consultar o cadastro existente depois que o banco abortou a transação do pedido. */
+    private final TransactionTemplate consultaIndependente;
 
-    public ClienteService(JdbcClient jdbc, AuditoriaService auditoria, ContaReceberService contas) {
+    public ClienteService(JdbcClient jdbc, AuditoriaService auditoria, ContaReceberService contas,
+                          PlatformTransactionManager transacoes) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.contas = contas;
+        this.consultaIndependente = new TransactionTemplate(transacoes);
+        this.consultaIndependente.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.consultaIndependente.setReadOnly(true);
     }
 
     // ---------- cadastro ----------
@@ -97,7 +106,7 @@ public class ClienteService {
                     """).param("id", id).param("l", lojaId).param("n", nome).param("nn", normalizar(nome))
                     .param("d", documento).param("t", telefone).param("e", email).param("u", ator.usuarioId()).update();
         } catch (DuplicateKeyException e) {
-            throw duplicado(buscarDuplicado(lojaId, null, normalizar(nome), documento, telefone));
+            throw duplicadoAposConflito(lojaId, null, nome, documento, telefone);
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "CLIENTE_CADASTRADO", "CLIENTE", id.toString(),
                 "documento=" + mascara(documento) + (telefone == null ? "" : " telefone=informado"));
@@ -148,7 +157,7 @@ public class ClienteService {
                     .param("e", email).param("a", ativo).param("u", ator.usuarioId()).param("id", clienteId)
                     .param("l", lojaId).update();
         } catch (DuplicateKeyException e) {
-            throw duplicado(buscarDuplicado(lojaId, clienteId, normalizar(nome), documento, telefone));
+            throw duplicadoAposConflito(lojaId, clienteId, nome, documento, telefone);
         }
         List<String> mudancas = new ArrayList<>();
         if (!nome.equals(atual.nome())) {
@@ -368,6 +377,17 @@ public class ClienteService {
         if (dup != null) {
             throw duplicado(dup);
         }
+    }
+
+    /**
+     * Violação de unicidade pega no insert/update: o PostgreSQL já abortou a transação do pedido (25P02 em qualquer
+     * comando seguinte), então o cadastro existente é lido em transação própria. A violação só é sinalizada depois que a
+     * outra transação confirmou, de modo que o cadastro concorrente já é visível.
+     */
+    private NegocioException duplicadoAposConflito(UUID lojaId, UUID proprioId, String nome, String documento, String telefone) {
+        UUID existente = consultaIndependente.execute(
+                status -> buscarDuplicado(lojaId, proprioId, normalizar(nome), documento, telefone));
+        return duplicado(existente);
     }
 
     private static NegocioException duplicado(UUID existente) {
