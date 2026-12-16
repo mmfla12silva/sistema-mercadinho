@@ -171,7 +171,6 @@ function NovoProdutoForm({ servico, aoCriar, aoCancelar }: { servico: ServicoPro
 
   return (
     <form className="gestao__form" onSubmit={(e) => void enviar(e)} aria-label="Novo produto">
-      <h3>Novo produto</h3>
       <label>
         SKU
         <input value={sku} onChange={(e) => setSku(e.target.value)} maxLength={40} autoComplete="off" />

@@ -104,7 +104,7 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
         }),
       );
     } catch (falha) {
-      setErro(falha instanceof ErroApi && falha.codigo === 'JUSTIFICATIVA_OBRIGATORIA' ? 'A diferença exige justificativa: explique no campo abaixo.' : mensagem(falha));
+      setErro(falha instanceof ErroApi && falha.codigo === 'JUSTIFICATIVA_OBRIGATORIA' ? 'A diferença exige justificativa: preencha a justificativa da diferença.' : mensagem(falha));
     } finally {
       setEnviando(false);
     }

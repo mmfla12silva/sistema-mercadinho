@@ -1091,8 +1091,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   )}
                 </fieldset>
                 {clientes && vendas && (
-                  <fieldset data-testid="cliente-venda">
-                    <legend>Cliente (obrigatório no fiado)</legend>
+                  <details className="pdv__cliente" data-testid="cliente-venda" open={forma === 'FIADO' || !!cliente || !!avisoCliente}>
+                    <summary>{forma === 'FIADO' ? 'Cliente (obrigatório no fiado)' : 'Identificar cliente (opcional)'}</summary>
                     {cliente && saldoCliente ? (
                       <>
                         <p>
@@ -1135,7 +1135,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                         {avisoCliente}
                       </p>
                     )}
-                  </fieldset>
+                  </details>
                 )}
                 <div className="pdv__acoes">
                   <button
