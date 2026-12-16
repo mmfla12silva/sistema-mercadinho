@@ -234,10 +234,21 @@ public class ApuracaoFinanceiraService {
         BigDecimal comprasRecebidas = m(um("""
                 select coalesce(sum(i.quantidade * i.custo_unitario), 0) from recebimento_item i
                 join recebimento r on r.id = i.recebimento_id and r.loja_id = i.loja_id
-                where r.loja_id = :l and r.confirmado_em >= :ini and r.confirmado_em < :fim""", j));
+                where r.loja_id = :l and r.confirmado_em >= :ini and r.confirmado_em < :fim
+                  and r.id not in (select recebimento_id from documento_compra where loja_id = :l and recebimento_id is not null)""", j));
         BigDecimal obrigacoesCompra = um("""
                 select coalesce(sum(valor_total), 0) from conta_pagar
-                where loja_id = :l and origem = 'COMPRA' and criado_em >= :ini and criado_em < :fim""", j);
+                where loja_id = :l and origem = 'COMPRA' and criado_em >= :ini and criado_em < :fim
+                  and id not in (select conta_pagar_id from documento_compra where loja_id = :l and conta_pagar_id is not null)""", j);
+        // Documento de compra: a entrega é conferida e justificada no próprio documento (frete, entrega menor, devolução),
+        // então o que se confere aqui é o total do documento contra a obrigação gerada por ele (#125).
+        BigDecimal documentosConferidos = um("""
+                select coalesce(sum(valor_total), 0) from documento_compra
+                where loja_id = :l and status = 'CONFERIDO' and conferido_em >= :ini and conferido_em < :fim""", j);
+        BigDecimal obrigacoesDeDocumentos = um("""
+                select coalesce(sum(c.valor_total), 0) from documento_compra d
+                join conta_pagar c on c.id = d.conta_pagar_id and c.loja_id = d.loja_id
+                where d.loja_id = :l and d.status = 'CONFERIDO' and d.conferido_em >= :ini and d.conferido_em < :fim""", j);
 
         conferir(conferencias, "VENDA_MEIOS", "Total das vendas contra a soma dos meios de pagamento (dinheiro líquido do troco, cartão, Pix e fiado)",
                 vendas, dinheiroVendas.add(cartaoPix).add(fiado));
@@ -257,8 +268,10 @@ public class ApuracaoFinanceiraService {
                 saldoReceber.a(), saldoReceber.b());
         conferir(conferencias, "SALDO_TITULOS_PAGAR", "Pago nas parcelas contra as baixas das contas a pagar",
                 saldoPagar.a(), saldoPagar.b());
-        conferir(conferencias, "COMPRAS_OBRIGACOES", "Compras recebidas contra as obrigações a pagar geradas",
+        conferir(conferencias, "COMPRAS_OBRIGACOES", "Compras recebidas por pedido contra as obrigações a pagar geradas dos pedidos",
                 comprasRecebidas, obrigacoesCompra);
+        conferir(conferencias, "DOCUMENTOS_OBRIGACOES", "Documentos de compra conferidos contra as obrigações a pagar geradas por eles "
+                + "(diferença: documento conferido sem obrigação gerada)", documentosConferidos, obrigacoesDeDocumentos);
 
         // ---------- custo histórico, margem e perdas ----------
         ResultadoCusto rc = custos(j, criterio);
@@ -278,6 +291,7 @@ public class ApuracaoFinanceiraService {
                 select coalesce(lower(trim(categoria)), '') as categoria, coalesce(sum(valor_total), 0) as valor
                 from conta_pagar
                 where loja_id = :l and origem = 'DESPESA'
+                  and id not in (select conta_pagar_id from documento_compra where loja_id = :l and conta_pagar_id is not null)
                   and coalesce(competencia, (criado_em at time zone :fuso)::date) between :de and :ate
                 group by 1 order by 1
                 """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fuso.getId())

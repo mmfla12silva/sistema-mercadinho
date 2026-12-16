@@ -229,7 +229,7 @@ def conteudo():
         ['Compras', 'Fornecedores, pedidos, entrega e documentos de compra com conferência', 'Telas disponíveis, percorridas com a API real'],
         ['A pagar', 'Lançar despesa em parcelas; pagar parcela; estornar pagamento', 'Telas disponíveis, percorridas com a API real'],
         ['Conciliação', 'Importar extrato de cartão/Pix, ver pendências e resolvê-las', 'Tela disponível; sem maquininha real'],
-        ['Financeiro e Painel', 'Resultado por competência com custo médio e fluxo de caixa; painel gerencial', 'Funciona; veja a observação abaixo'],
+        ['Financeiro e Painel', 'Resultado por competência com custo médio e fluxo de caixa; painel gerencial', 'Funciona'],
         ['Sem rede', 'Queda real da API na contagem: busca no catálogo salvo, fila local e envio ao voltar', 'Funciona só na contagem'],
         ['Celular', 'PDV, cabeçalho e menu inferior em telas de 360 a 375 px', 'Ajustado e conferido'],
     ], [3.0, 9.0, 5.0])
@@ -240,9 +240,6 @@ def conteudo():
         ['Maquininha de cartão e Pix', 'Não integrado; no teste só dinheiro foi exercitado'],
         ['Emissão fiscal', 'Depende da homologação do cenário fiscal da loja'],
         ['Venda sem rede (contingência) e fechamento com pendências', 'Ainda não repetido com queda real'],
-        ['Conferência “compras recebidas × obrigações a pagar” no Painel',
-         'Na demonstração, o Painel apontou diferença quando a obrigação veio de um documento de compra. A equipe vai analisar antes do piloto; '
-         'as demais conferências fecharam.'],
         ['Piloto assistido na loja', 'Ainda não realizado'],
     ], [7.0, 10.0])
 
@@ -437,7 +434,8 @@ def conteudo():
           passos(['Abra <b>Financeiro</b> para ver o resultado por competência (vendas, devoluções, receita líquida, custo da mercadoria, lucro bruto e '
                   'despesas), o fluxo realizado de caixa e as despesas por categoria.',
                   'Abra <b>Painel</b> para ver vendas líquidas, número de vendas, tíquete médio, dinheiro esperado e fiado a receber.',
-                  'Os dois usam as mesmas fontes. Se uma conferência automática entre elas não fechar, o Painel mostra um aviso com a diferença.',
+                  'Os dois usam as mesmas fontes. Se uma conferência automática entre elas não fechar, o Painel mostra um aviso com a diferença. '
+                  'Um documento de compra conferido que ainda não gerou a obrigação em A pagar aparece assim.',
                   'O custo da mercadoria usa o <b>custo médio</b>. Vendas sem custo conhecido (produto sem entrada anterior) deixam a margem incompleta e '
                   'aparecem como aviso.']),
           figuras(('27_financeiro', 'Financeiro: resultado por competência.'), ('27b_financeiro_resultado', 'Fluxo realizado de caixa e despesas por categoria.')),

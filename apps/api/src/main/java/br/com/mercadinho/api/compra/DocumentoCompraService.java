@@ -421,8 +421,8 @@ public class DocumentoCompraService {
         String chave = "DOC-OBR-" + documentoId;
         ResultadoConta r = doc.pedidoCompraId() != null
                 ? contas.gerarDeCompra(ator, doc.pedidoCompraId(), chave, descricao, categoria, ref, parcelas)
-                : contas.gerarDespesa(ator, doc.fornecedorId(), chave, descricao,
-                        categoria == null || categoria.isBlank() ? "COMPRA" : categoria, ref, null, parcelas);
+                : contas.gerarDeDocumento(ator, doc.fornecedorId(), chave, descricao,
+                        categoria == null || categoria.isBlank() ? "COMPRA" : categoria, ref, parcelas);
         jdbc.sql("update documento_compra set conta_pagar_id = :c where id = :id and loja_id = :l")
                 .param("c", r.conta().id()).param("id", documentoId).param("l", lojaId).update();
         auditoria.registrar(lojaId, ator.usuarioId(), "DOCUMENTO_COMPRA_OBRIGACAO", "DOCUMENTO_COMPRA",
