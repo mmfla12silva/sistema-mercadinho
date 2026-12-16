@@ -1,0 +1,64 @@
+# Sistema Mercadinho: demonstração da versão Web/PWA
+
+**Rascunho para envio ao cliente.** Este material apresenta o que já funciona para você avaliar. Ele **não** é uma entrega final nem uma autorização de produção.
+
+## O que você vai ver
+
+A versão Web/PWA (navegador no computador ou no celular), conectada a um sistema de teste com dados fictícios. O percurso que foi executado de ponta a ponta, com o sistema completo no ar (API, banco de dados e tela):
+
+1. Entrar no sistema com um usuário administrador.
+2. Cadastrar um produto, com preço e código de barras.
+3. Abrir o caixa com um fundo inicial.
+4. Vender pelo leitor de código de barras (por exemplo, `2*código` para duas unidades) e receber em dinheiro, com cálculo de troco.
+5. Fechar o turno: o sistema calcula o dinheiro esperado (fundo + vendas), recebe o valor contado e **exige uma justificativa quando há diferença**.
+6. Consultar o resultado nas telas **Financeiro** e **Painel gerencial**, que mostram os mesmos números (entradas de caixa, vendas, tíquete médio).
+
+Depois disso, também foram percorridos com o sistema real:
+
+7. **Venda a prazo (fiado):** identificar a cliente, escolher prazo de 15 ou 30 dias e concluir. Nada entra no caixa na hora. A cliente com saldo em aberto fica **bloqueada** para novas vendas, na tela e na API. Recebimento parcial mantém o bloqueio, a quitação libera e o estorno reabre o saldo e restabelece o bloqueio.
+8. **Devolução:** devolver itens de uma venda com motivo e destino (volta ao estoque ou descarte), com restituição em dinheiro que sai do caixa do turno. Devolver de novo o que já foi devolvido é recusado. Na venda a prazo, a devolução abate primeiro o saldo em aberto.
+9. **Contagem de estoque:** registrar a quantidade contada. O sistema calcula a divergência e a deixa **aguardando aprovação**. Depois de aprovada, o saldo passa a ser o contado.
+10. **Caixa e Painel:** o dinheiro esperado do turno, o Painel e o Financeiro seguem os mesmos números depois de venda, fiado, recebimento e devolução. As conferências automáticas entre as fontes fecham com diferença zero.
+
+As demais telas (contingência do caixa, cadastro de produtos, gestão de usuários e perfis, aparência) foram revisadas visualmente, mas não operadas de ponta a ponta.
+
+## Como usar no celular
+
+O PDV, o cabeçalho e o menu inferior foram ajustados para telas de 360 a 375 px (celulares comuns). O menu inferior rola para os lados quando há mais áreas do que cabem na tela.
+
+## O que ainda NÃO foi validado
+
+| Item | Situação |
+|---|---|
+| Aplicativo Mobile (estoque) | Não avaliado nesta demonstração |
+| Aplicativo Desktop com periféricos (leitor, impressora, balança, gaveta) | Não testado com os equipamentos reais da loja |
+| Maquininha de cartão e Pix | Não integrado; no teste só dinheiro foi exercitado |
+| Emissão fiscal | Depende da homologação do cenário fiscal da loja |
+| Telas de cadastro de cliente, contas a receber (baixa e estorno) e aprovação de ajuste de estoque | A regra foi validada pela API, mas **ainda não há tela** na versão Web para essas ações |
+| Compras, entrada de mercadoria e contas a pagar | Não percorridos; também sem tela na Web |
+| Devolução de venda a prazo com valor acima do saldo em aberto | O sistema recusa até a loja definir a política do excedente |
+| Venda sem rede (contingência do caixa) | Não repetida com queda real; só a contagem de estoque foi validada sem rede (veja a observação abaixo) |
+| Piloto assistido na loja | Ainda não realizado |
+| Margem e lucro | Aparecem como "indisponível" até a loja definir o critério de custo |
+
+### Observação sobre o uso sem rede
+
+Numa queda real da API, o sistema passou para "Sem conexão (modo offline)" na hora, buscou o produto no catálogo salvo no aparelho e guardou a contagem numa fila local, com aviso de pendência na barra e no menu. Ao voltar a API, a contagem foi enviada sozinha, uma única vez, e o sistema calculou a divergência para aprovação. A volta ao normal levou até cerca de 20 segundos depois do retorno da API.
+
+Este teste de queda foi feito só na contagem de estoque. A venda sem rede (contingência do caixa) e o fechamento de turno com pendências não foram repetidos neste teste.
+
+## O que precisamos que a loja decida
+
+1. **Sessão ao recarregar a página.** Hoje, apertar F5 no navegador volta para a tela de entrada, e o operador precisa entrar de novo. Isso protege o acesso, mas atrapalha no balcão. A loja prefere manter a sessão por um período?
+2. **Contagem do dinheiro no fechamento.** O campo "Valor contado" já vem preenchido com o valor esperado. Isso agiliza, mas pode levar o operador a confirmar sem contar. A loja prefere o campo vazio, para contagem às cegas?
+3. **Critério de custo da mercadoria** (custo médio ou última compra), necessário para calcular margem e lucro.
+4. **Quando identificar o cliente** nas vendas que não são fiado (sempre, só acima de certo valor ou nunca).
+5. **Referência de vencimento do fiado e dias sem expediente**, para calcular prazos de 15 e 30 dias.
+
+## Como dar retorno
+
+Anote, durante o uso, o que foi difícil de entender, o que faltou e o que não combina com a rotina da loja. Prints e a descrição do que você estava tentando fazer ajudam bastante.
+
+---
+
+*Dados de teste são fictícios. Nenhum dado real da loja foi usado nesta demonstração.*
