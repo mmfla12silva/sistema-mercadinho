@@ -87,7 +87,7 @@ public class VendaService {
         if (minimo == null || clienteId != null || total.compareTo(minimo) < 0) {
             return;
         }
-        String valor = "R$ " + minimo.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString();
+        String valor = "R$ " + String.format(java.util.Locale.forLanguageTag("pt-BR"), "%,.2f", minimo);
         if (contingencia) {
             throw new NegocioException(HttpStatus.CONFLICT, "CONTINGENCIA_CLIENTE_NAO_PERMITIDO",
                     "Vendas a partir de " + valor + " exigem cliente identificado, e sem conexão o cadastro não pode ser verificado.");

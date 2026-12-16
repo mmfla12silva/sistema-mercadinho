@@ -425,7 +425,8 @@ class ClienteFiadoIntegracaoTest {
         // abaixo do valor a venda avulsa segue; no valor ou acima exige cliente identificado
         vender(caixa, "id-1", null, null, "[" + pagamento("DINHEIRO", "10.00", null) + "]", 1).andExpect(status().isCreated());
         vender(caixa, "id-2", null, null, dinheiro, 5).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.codigo").value("CLIENTE_OBRIGATORIO_POR_VALOR"));
+                .andExpect(jsonPath("$.codigo").value("CLIENTE_OBRIGATORIO_POR_VALOR"))
+                .andExpect(jsonPath("$.mensagem").value("Vendas a partir de R$ 50,00 exigem cliente identificado."));
         vender(caixa, "id-3", cliente, null, dinheiro, 5).andExpect(status().isCreated()).andExpect(jsonPath("$.clienteId").value(cliente));
         mvc.perform(get("/api/v1/lojas/{l}/configuracao/politica-identificacao", loja1).header("Authorization", "Bearer " + caixa))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.valorMinimo").value(50.00));
