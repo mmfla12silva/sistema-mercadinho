@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -116,6 +117,46 @@ class AuditoriaConsultaTest {
                         .header("Authorization", "Bearer " + tokenAna))
                 .andExpect(jsonPath("$", hasSize(0)));
         assertThat(ana).isNotNull();
+    }
+
+    @Test
+    void filtraPorModuloEMantemIsolamentoEPermissaoNoAcessoDireto() throws Exception {
+        UUID loja = novaLoja("Loja A");
+        UUID outra = novaLoja("Loja B");
+        criarUsuario("ana5@teste.local", "Ana", loja, PerfisPadrao.ADMINISTRADOR);
+        criarUsuario("bia5@teste.local", "Bia", outra, PerfisPadrao.ADMINISTRADOR);
+        criarUsuario("caixa5@teste.local", "Caixa", loja, PerfisPadrao.OPERADOR_CAIXA);
+        String tokenAna = entrar("ana5@teste.local", loja, null);
+        String tokenBia = entrar("bia5@teste.local", outra, null);
+        String tokenCaixa = entrar("caixa5@teste.local", loja, null);
+
+        // uma alteração de perfil gera registro do módulo PERFIL, na loja da Ana
+        UUID perfilCaixa = jdbc.queryForObject("select id from perfil where loja_id = ? and nome = ?", UUID.class, loja, PerfisPadrao.OPERADOR_CAIXA);
+        mvc.perform(put("/api/v1/lojas/{l}/perfis/{p}", loja, perfilCaixa).header("Authorization", "Bearer " + tokenAna)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"Operador de Caixa\",\"permissoes\":[\"PDV_OPERAR\",\"CAIXA_OPERAR\"]}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja).param("modulo", "PERFIL")
+                        .header("Authorization", "Bearer " + tokenAna))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].acao").value("PERFIL_ALTERADO"))
+                .andExpect(jsonPath("$[?(@.alvoTipo != 'PERFIL')]", hasSize(0)))
+                .andExpect(jsonPath("$[0].lojaId").value(loja.toString()));
+
+        // sem AUDITORIA_CONSULTAR: recusado (e o acesso direto é auditado)
+        mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja).header("Authorization", "Bearer " + tokenCaixa))
+                .andExpect(status().isForbidden());
+        // sem sessão
+        mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja)).andExpect(status().is4xxClientError());
+        // administrador de outra loja não lê a trilha desta
+        mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja).header("Authorization", "Bearer " + tokenBia))
+                .andExpect(status().isForbidden());
+        // e a consulta da outra loja não contém registros da primeira
+        mvc.perform(get("/api/v1/lojas/{l}/auditoria", outra).param("modulo", "PERFIL")
+                        .header("Authorization", "Bearer " + tokenBia))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 
     @Test

@@ -57,7 +57,9 @@ export function Login({ aviso, aoEntrar }: Props) {
   return (
     <SafeAreaView style={estilos.tela}>
       <ScrollView contentContainerStyle={[estilos.conteudo, { maxWidth: 480, width: '100%', alignSelf: 'center' }]} keyboardShouldPersistTaps="handled">
-        <Marca variante="completa" tamanho={40} />
+        <View style={estilos.centro}>
+          <Marca variante="completa" tamanho={40} />
+        </View>
         <Text style={estilos.titulo} accessibilityRole="header">Estoque</Text>
         {aviso && <Text style={estilos.erro} accessibilityLiveRegion="polite">{aviso}</Text>}
         <TextInput style={estilos.campo} placeholder="E-mail" accessibilityLabel="E-mail" autoCapitalize="none" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} />

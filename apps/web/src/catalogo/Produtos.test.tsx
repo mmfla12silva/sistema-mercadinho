@@ -1,0 +1,89 @@
+import { ErroApi, type Produto } from '@mercadinho/contracts';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Produtos, type ServicoProdutos } from './Produtos';
+
+afterEach(cleanup);
+
+const arroz = { id: 'p1', sku: 'ARR1', descricao: 'Arroz 5kg', unidade: 'UN', preco: 25.9, ativo: true, codigos: [{ id: 'c1', codigo: '7891' }] } as Produto;
+
+function montar(extra: Partial<ServicoProdutos> = {}) {
+  const servico: ServicoProdutos = {
+    buscar: vi.fn(async () => [arroz]),
+    criar: vi.fn(async (p) => ({ ...arroz, id: 'p2', sku: p.sku, descricao: p.descricao })),
+    atualizar: vi.fn(async (_id, d) => ({ ...arroz, ...d })),
+    alterarPreco: vi.fn(async (_id, preco) => ({ ...arroz, preco })),
+    historicoPrecos: vi.fn(async () => []),
+    adicionarCodigo: vi.fn(async () => arroz),
+    removerCodigo: vi.fn(async () => ({ ...arroz, codigos: [] })),
+    ...extra,
+  };
+  render(<Produtos servico={servico} />);
+  return servico;
+}
+const preencher = (rotulo: RegExp | string, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
+
+describe('Produtos', () => {
+  it('lista os produtos e busca por texto incluindo inativos', async () => {
+    const servico = montar();
+    expect(await screen.findByText('Arroz 5kg')).toBeTruthy();
+    expect(screen.getByText('R$ 25,90')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Mostrar inativos/));
+    preencher(/Buscar/, 'arroz');
+    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: 'arroz', incluirInativos: true, limite: 100 }));
+  });
+
+  it('cadastra produto com códigos e valida antes de chamar a API', async () => {
+    const servico = montar();
+    await screen.findByText('Arroz 5kg');
+    fireEvent.click(screen.getByRole('button', { name: 'Novo produto' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/SKU/);
+    preencher('SKU', 'FEI1');
+    preencher('Descrição', 'Feijão 1kg');
+    preencher('Preço (R$)', 'abc');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/Preço inválido/);
+    preencher('Preço (R$)', '8,50');
+    preencher(/Códigos de barras/, '111, 222 111');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/FEI1 cadastrado/));
+    expect(servico.criar).toHaveBeenCalledWith({ sku: 'FEI1', descricao: 'Feijão 1kg', unidade: 'UN', preco: 8.5, codigos: ['111', '222'] });
+  });
+
+  it('mostra o erro da API, como SKU duplicado, e mantém o formulário', async () => {
+    montar({ criar: vi.fn().mockRejectedValue(new ErroApi(409, 'SKU_DUPLICADO', 'Já existe produto com este SKU.')) });
+    await screen.findByText('Arroz 5kg');
+    fireEvent.click(screen.getByRole('button', { name: 'Novo produto' }));
+    preencher('SKU', 'ARR1');
+    preencher('Descrição', 'x');
+    preencher('Preço (R$)', '1');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Já existe produto com este SKU/));
+    expect(screen.getByRole('form', { name: 'Novo produto' })).toBeTruthy();
+  });
+
+  it('altera o preço com motivo, recusa preço igual e gerencia códigos', async () => {
+    const servico = montar();
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Preço do produto' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/preço vigente/);
+    preencher('Novo preço (R$)', '27,00');
+    preencher(/Motivo/, 'reajuste do fornecedor');
+    fireEvent.submit(screen.getByRole('form', { name: 'Preço do produto' }));
+    await waitFor(() => expect(servico.alterarPreco).toHaveBeenCalledWith('p1', 27, 'reajuste do fornecedor'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remover código 7891' }));
+    await waitFor(() => expect(servico.removerCodigo).toHaveBeenCalledWith('p1', 'c1'));
+    preencher('Adicionar código', '999');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo código' }));
+    await waitFor(() => expect(servico.adicionarCodigo).toHaveBeenCalledWith('p1', '999'));
+  });
+
+  it('inativa o produto pelos dados', async () => {
+    const servico = montar();
+    fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
+    fireEvent.click(screen.getByLabelText(/Ativo/));
+    fireEvent.submit(screen.getByRole('form', { name: 'Dados do produto' }));
+    await waitFor(() => expect(servico.atualizar).toHaveBeenCalledWith('p1', { descricao: 'Arroz 5kg', unidade: 'UN', ativo: false, pesavel: false }));
+  });
+});

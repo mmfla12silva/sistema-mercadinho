@@ -5,9 +5,11 @@ import {
   clienteClientes,
   clienteContasReceber,
   clienteDashboard,
+  clienteDevolucoes,
   clienteEstoque,
   clienteFechamento,
   clienteFinanceiro,
+  clienteGestaoAcesso,
   clienteRelatorios,
   type RelatorioOrigem as OrigemRelatorio,
   clientePromocoes,
@@ -19,6 +21,7 @@ import {
   sair,
   temPermissao,
   type LoginResposta,
+  type Permissao,
   type SaudeResposta,
   type SessaoResposta,
   type TurnoCaixa,
@@ -27,10 +30,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Entrada } from './acesso/Entrada';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
+import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
+import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Contagem } from './estoque/Contagem';
 import { Painel, type PeriodoPainel } from './painel/Painel';
 import { RelatorioOrigem } from './painel/RelatorioOrigem';
 import type { FontesOrigem } from './painel/origem';
+import { Financeiro, type ServicoFinanceiro } from './financeiro/Financeiro';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
@@ -48,6 +54,7 @@ import { carregarPromocoes, type PromocoesDoPdv } from './offline/promocoes';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
 import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
+import { Devolucao, type ServicoDevolucaoPdv } from './pdv/Devolucao';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
@@ -270,7 +277,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'painel';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -287,6 +294,14 @@ const AVISO: Record<MotivoEncerramento, string> = {
   loja: 'Informe a loja para a nova sessão.',
   expirada: 'Sua sessão expirou ou foi revogada. Entre novamente.',
 };
+
+function SemRede() {
+  return (
+    <p role="status" className="estado estado--alerta">
+      ⚠ Sem conexão: cadastros só são confirmados pelo servidor. Volte quando a rede voltar; nada foi alterado.
+    </p>
+  );
+}
 
 /** Área autenticada: abas por permissão, sincronização do aparelho e avisos de conexão. */
 function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFalharRede, aoRevalidar, aoEncerrar, avisosGerais, tema, logo }: {
@@ -321,6 +336,29 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   ) as ReturnType<typeof clienteCatalogo>;
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');
   const podeContar = temPermissao(sessao, 'CONTAGEM_REGISTRAR');
+  const podeProdutos = temPermissao(sessao, 'CATALOGO_GERENCIAR');
+  const podeUsuarios = temPermissao(sessao, 'USUARIO_GERENCIAR');
+  const podePerfis = temPermissao(sessao, 'PERFIL_GERENCIAR');
+  const podeAuditoria = temPermissao(sessao, 'AUDITORIA_CONSULTAR');
+  const podeAcesso = podeUsuarios || podePerfis || podeAuditoria;
+  const podeFinanceiro = (['FINANCEIRO_CONSULTAR', 'RELATORIO_CONSULTAR', 'FECHAMENTO_FINANCEIRO'] as Permissao[]).some((p) => temPermissao(sessao, p));
+  const servicoFinanceiro = useMemo<ServicoFinanceiro>(() => {
+    const fin = clienteFinanceiro(sessao.loja.id, token, API_URL);
+    const fech = clienteFechamento(sessao.loja.id, token, API_URL);
+    return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p) };
+  }, [sessao.loja.id, token]);
+  const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
+  const servicoDevolucao = useMemo<ServicoDevolucaoPdv>(() => {
+    const vendas = clienteVendas(sessao.loja.id, token, API_URL);
+    const devolucoes = clienteDevolucoes(sessao.loja.id, token, API_URL);
+    return {
+      vendas: () => vendas.vendas(),
+      elegibilidade: (id) => devolucoes.elegibilidadeDevolucao(id),
+      devolver: (id, d) => devolucoes.devolver(id, d),
+    };
+  }, [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
   const podePainel = temPermissao(sessao, 'RELATORIO_CONSULTAR');
   const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(periodoPadrao);
@@ -343,8 +381,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
-  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podePainel ? 'painel' : 'contagem');
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : a === 'painel' ? podePainel : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
     aoMudarAba(a);
@@ -352,12 +390,16 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const pendenciasContingencia = conting ? conting.resumo.pendentes + conting.resumo.comProblema : 0;
   const pendenciasContagem = sync ? sync.pendentes + sync.comProblema : 0;
   const itensMenu: ItemMenu[] = [
-    ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒' }] : []),
-    ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', contagem: pendenciasContingencia }] : []),
-    ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨' }] : []),
-    ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', contagem: pendenciasContagem }] : []),
-    ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊' }] : []),
-    ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨' }] : []),
+    ...(podePdv ? [{ id: 'pdv', rotulo: 'PDV', icone: '🛒', grupo: 'Operação' }] : []),
+    ...(podeDevolver ? [{ id: 'devolucao', rotulo: 'Devolução', icone: '↩', grupo: 'Operação' }] : []),
+    ...(podePdv ? [{ id: 'contingencia', rotulo: 'Contingência', icone: '⏳', grupo: 'Operação', contagem: pendenciasContingencia }] : []),
+    ...(podePdv && window.mercadinho ? [{ id: 'perifericos', rotulo: 'Periféricos', icone: '🖨', grupo: 'Operação' }] : []),
+    ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', grupo: 'Operação', contagem: pendenciasContagem }] : []),
+    ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
+    ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
+    ...(podeFinanceiro ? [{ id: 'financeiro', rotulo: 'Financeiro', icone: '💰', grupo: 'Gestão' }] : []),
+    ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊', grupo: 'Gestão' }] : []),
+    ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
 
@@ -412,6 +454,17 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         </p>
       )}
       {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
+      {aba === 'devolucao' && podeDevolver &&
+        (online ? (
+          <Devolucao servico={servicoDevolucao} turnoId={turnoAtual?.id ?? null} />
+        ) : (
+          <p role="status" className="estado estado--alerta">
+            ⚠ Sem conexão: a devolução só é confirmada pelo servidor. Volte quando a rede voltar; nada foi registrado.
+          </p>
+        ))}
+      {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
+      {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
+      {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
         (conting ? (
           <PainelContingencia

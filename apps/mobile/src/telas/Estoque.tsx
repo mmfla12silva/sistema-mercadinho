@@ -9,6 +9,7 @@ import { escopoDe, revalidarSessao, type SessaoLocal } from '../dominio/sessao';
 import { API_URL, armazenamentoLocal, armazenamentoSeguro, novaChaveOperacao } from '../plataforma';
 import { useLayout, useTemaVisual } from '../tema';
 import { LeitorCamera } from './Camera';
+import { Icone } from './Icones';
 import { Marca } from './Marca';
 
 type Modo = 'CONTAGEM' | 'RECEBIMENTO';
@@ -263,7 +264,7 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
       {operacoes.map((o) => {
         const problema = o.estado === 'REJEITADA' || o.estado === 'CONFLITO' || o.estado === 'SEM_PERMISSAO';
         return (
-          <View key={o.chaveOperacao} style={{ borderTopWidth: 1, borderTopColor: cores.borda, paddingTop: 8, gap: 4 }}>
+          <View key={o.chaveOperacao} style={[estilos.operacao, problema ? estilos.operacaoProblema : o.estado === 'ENVIADA' ? estilos.operacaoOk : estilos.operacaoPendente]}>
             <Text style={estilos.texto}>{o.descricao}</Text>
             <Text style={{ fontSize: 13, color: problema ? cores.erro : o.estado === 'ENVIADA' ? cores.ok : cores.aviso }}>
               {problema ? '⚠ ' : o.estado === 'ENVIADA' ? '✔ ' : '⏳ '}{ROTULO_ESTADO[o.estado]} · {quando(o.criadoEm)}
@@ -277,8 +278,8 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
                     <Text style={estilos.botaoSecundarioTexto}>Tentar de novo</Text>
                   </Pressable>
                 )}
-                <Pressable accessibilityRole="button" style={estilos.botaoSecundario} onPress={() => Alert.alert('Descartar', 'Descartar esta operação? Ela não será enviada.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Descartar', style: 'destructive', onPress: () => void fila.descartar(o.chaveOperacao).then(() => redesenhar((n) => n + 1)) }])}>
-                  <Text style={estilos.botaoSecundarioTexto}>Descartar</Text>
+                <Pressable accessibilityRole="button" style={[estilos.botaoSecundario, estilos.botaoPerigo]} onPress={() => Alert.alert('Descartar', 'Descartar esta operação? Ela não será enviada.', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Descartar', style: 'destructive', onPress: () => void fila.descartar(o.chaveOperacao).then(() => redesenhar((n) => n + 1)) }])}>
+                  <Text style={estilos.botaoPerigoTexto}>Descartar</Text>
                 </Pressable>
               </View>
             )}
@@ -300,24 +301,24 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
 
   return (
     <SafeAreaView style={estilos.tela}>
-      <View style={[estilos.linha, { paddingHorizontal: 12, paddingVertical: 8, minHeight: 52, justifyContent: 'space-between', backgroundColor: cores.cabecalho }]}>
+      <View style={[estilos.linha, estilos.cabecalho]}>
         <View style={[estilos.linha, { flexShrink: 1 }]}>
           <Marca variante="compacta" tamanho={30} />
           <View style={{ flexShrink: 1 }}>
-            <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 15 }} accessibilityRole="header" numberOfLines={1}>{sessao.sessao.loja.nome}</Text>
-            <Text style={{ color: '#cbd5e1', fontSize: 12 }} numberOfLines={1}>{sessao.sessao.usuario.nome} · {sessao.sessao.perfil.nome}</Text>
+            <Text style={estilos.cabecalhoTitulo} accessibilityRole="header" numberOfLines={1}>{sessao.sessao.loja.nome}</Text>
+            <Text style={estilos.cabecalhoSub} numberOfLines={1}>{sessao.sessao.usuario.nome} · {sessao.sessao.perfil.nome}</Text>
           </View>
         </View>
         <View style={estilos.linha}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Trocar de loja" style={[estilos.botaoSecundario, { minHeight: 40, borderColor: '#ffffff' }]} onPress={() => sair(true)}>
-            <Text style={[estilos.botaoSecundarioTexto, { color: '#ffffff' }]}>Trocar loja</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Trocar de loja" style={[estilos.botaoSecundario, estilos.cabecalhoBotao]} onPress={() => sair(true)}>
+            <Text style={estilos.cabecalhoBotaoTexto}>Trocar loja</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Sair" style={[estilos.botaoSecundario, { minHeight: 40, borderColor: '#ffffff' }]} onPress={() => sair()}>
-            <Text style={[estilos.botaoSecundarioTexto, { color: '#ffffff' }]}>Sair</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sair" style={[estilos.botaoSecundario, estilos.cabecalhoBotao]} onPress={() => sair()}>
+            <Text style={estilos.cabecalhoBotaoTexto}>Sair</Text>
           </Pressable>
         </View>
       </View>
-      <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: online === false ? '#fff3cd' : online ? '#e3f4ea' : cores.fundo }}>
+      <View accessibilityLiveRegion="polite" style={[estilos.faixaConexao, { backgroundColor: online === false ? cores.fundoAviso : online ? cores.fundoOk : cores.fundo }]}>
         <Text style={{ fontSize: 13, color: online === false ? cores.aviso : cores.ok }}>
           {estadoConexao}
           {pendencias}
@@ -335,7 +336,7 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
         {/* Barra inferior fixa, fora da rolagem: não encobre conteúdo e acompanha o teclado e a área segura. Na tarefa
             (produto escolhido) mostra a ação principal; fora dela, a navegação. */}
         {pronta && emTarefa ? (
-          <View style={[estilos.linha, { padding: 8, gap: 8, backgroundColor: cores.superficie, borderTopWidth: 2, borderTopColor: cores.primaria }]}>
+          <View style={[estilos.barraInferior, { padding: 8, gap: 8 }]}>
             <Pressable accessibilityRole="button" style={[estilos.botaoSecundario, { flex: 1 }]} onPress={() => setProduto(null)}>
               <Text style={estilos.botaoSecundarioTexto}>Cancelar</Text>
             </Pressable>
@@ -345,11 +346,11 @@ export function Estoque({ sessao, aoAtualizarSessao, aoExpirar, aoSair }: Props)
           </View>
         ) : (
           pronta && itensNav.length > 0 && (
-            <View accessibilityRole="tablist" style={[estilos.linha, { backgroundColor: cores.superficie, borderTopWidth: 2, borderTopColor: cores.primaria, gap: 0 }]}>
+            <View accessibilityRole="tablist" style={estilos.barraInferior}>
               {itensNav.map((i) => (
-                <Pressable key={i.id} accessibilityRole="tab" accessibilityState={{ selected: i.ativo }} accessibilityLabel={i.rotulo} onPress={i.aoPressionar} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: i.ativo ? cores.selecionado : 'transparent', borderTopWidth: 3, borderTopColor: i.ativo ? cores.primaria : 'transparent' }}>
-                  <Text style={{ fontSize: 18 }} importantForAccessibility="no">{i.icone}</Text>
-                  <Text style={{ fontSize: 12, color: cores.texto, fontWeight: i.ativo ? '700' : '400' }}>{i.rotulo}</Text>
+                <Pressable key={i.id} accessibilityRole="tab" accessibilityState={{ selected: i.ativo }} accessibilityLabel={i.rotulo} onPress={i.aoPressionar} style={[estilos.navItem, i.ativo && estilos.navItemAtivo]}>
+                  <Icone id={i.id} cor={i.ativo ? cores.primaria : cores.suave} alternativo={i.icone} />
+                  <Text style={[estilos.navRotulo, i.ativo && estilos.navRotuloAtivo]}>{i.rotulo}</Text>
                 </Pressable>
               ))}
             </View>

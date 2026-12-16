@@ -34,6 +34,28 @@ describe('Shell', () => {
     expect(screen.getByRole('button', { name: /Contagem \(2\)/ })).toBeTruthy();
   });
 
+  it('leva a área ativa para a vista na faixa de navegação (celular)', () => {
+    const rolar = vi.fn();
+    HTMLElement.prototype.scrollIntoView = rolar;
+    const { rerender } = render(
+      <Shell canal="web" loja="L" operador="A" perfil="P" itens={itens} ativo="pdv" aoSelecionar={vi.fn()}
+        status={{ online: true, pendencias: 0, comProblema: 0 }} aoTrocar={vi.fn()} aoSair={vi.fn()}>
+        <main>x</main>
+      </Shell>,
+    );
+    expect(rolar).toHaveBeenCalledTimes(1);
+    rerender(
+      <Shell canal="web" loja="L" operador="A" perfil="P" itens={itens} ativo="contagem" aoSelecionar={vi.fn()}
+        status={{ online: true, pendencias: 0, comProblema: 0 }} aoTrocar={vi.fn()} aoSair={vi.fn()}>
+        <main>x</main>
+      </Shell>,
+    );
+    expect(rolar).toHaveBeenCalledTimes(2);
+    expect(rolar).toHaveBeenLastCalledWith({ inline: 'center', block: 'nearest' });
+    expect(screen.getByRole('button', { name: /Contagem/ }).getAttribute('aria-pressed')).toBe('true');
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
   it('navega por botões e oferece atalho para o conteúdo', () => {
     const sel = montar();
     fireEvent.click(screen.getByRole('button', { name: /Contagem/ }));
