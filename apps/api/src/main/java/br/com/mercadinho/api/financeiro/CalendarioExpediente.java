@@ -5,7 +5,7 @@ import java.time.LocalDate;
 import java.util.Set;
 
 /**
- * Dias sem expediente da loja (recomendação padrão aprovada): domingos e feriados nacionais. O vencimento do fiado que
+ * Dias sem expediente da loja (recomendação padrão aprovada): domingos, feriados nacionais e o que a loja cadastrar (feriados municipais e dias da semana). O vencimento do fiado que
  * cai em um deles passa para o próximo dia com expediente. Só o vencimento muda; o prazo aplicado (15 ou 30 dias) é
  * gravado como está.
  */
@@ -17,7 +17,22 @@ public final class CalendarioExpediente {
     private CalendarioExpediente() {
     }
 
+    /** Dias sem expediente que a loja cadastrou: datas avulsas (feriado municipal, recesso) e dias da semana. */
+    public record Calendario(Set<LocalDate> datas, Set<DayOfWeek> diasSemana) {
+        public static final Calendario PADRAO = new Calendario(Set.of(), Set.of());
+    }
+
+    /** Teto de dias procurados; o cadastro da loja mantém um dia da semana aberto, então não é atingido na prática. */
+    private static final int LIMITE_BUSCA = 800;
+
     public static boolean semExpediente(LocalDate dia) {
+        return semExpediente(dia, Calendario.PADRAO);
+    }
+
+    public static boolean semExpediente(LocalDate dia, Calendario loja) {
+        if (loja.datas().contains(dia) || loja.diasSemana().contains(dia.getDayOfWeek())) {
+            return true;
+        }
         if (dia.getDayOfWeek() == DayOfWeek.SUNDAY) {
             return true;
         }
@@ -27,8 +42,16 @@ public final class CalendarioExpediente {
 
     /** O próprio dia, se houver expediente; senão o primeiro dia seguinte com expediente. */
     public static LocalDate proximoComExpediente(LocalDate dia) {
+        return proximoComExpediente(dia, Calendario.PADRAO);
+    }
+
+    /** Idem, somando os dias sem expediente cadastrados pela loja aos domingos e feriados nacionais. */
+    public static LocalDate proximoComExpediente(LocalDate dia, Calendario loja) {
         LocalDate d = dia;
-        while (semExpediente(d)) {
+        for (int i = 0; semExpediente(d, loja); i++) {
+            if (i >= LIMITE_BUSCA) {
+                throw new IllegalStateException("Calendário da loja sem dia com expediente a partir de " + dia);
+            }
             d = d.plusDays(1);
         }
         return d;

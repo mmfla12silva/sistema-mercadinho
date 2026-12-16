@@ -264,7 +264,7 @@ class FechamentoFinanceiroIntegracaoTest {
         // sem critério gravado vale o padrão aprovado pela loja (custo médio): a margem não fica indisponível
         assertThat(sem.get("criterioCusto").asText()).isEqualTo("CUSTO_MEDIO");
         assertThat(sem.get("competencia").get("custoMercadoria").isNull()).isFalse();
-        assertThat(codigos(sem.get("pendencias"))).doesNotContain("CRITERIO_CUSTO_NAO_DEFINIDO").contains("TURNO_ABERTO_NO_PERIODO",
+        assertThat(codigos(sem.get("pendencias"))).contains("TURNO_ABERTO_NO_PERIODO",
                 "DESPESAS_NAO_CLASSIFICADAS");
         fechar(gerente, hoje.minusDays(6), hoje.minusDays(2), "p-1", "Tentativa com pendências", true)
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.codigo").value("FECHAMENTO_COM_PENDENCIAS"));

@@ -358,6 +358,84 @@ class ClienteFiadoIntegracaoTest {
         assertThat(contagem("venda")).isZero();
     }
 
+    // ---------- calendário de expediente e identificação por valor (CFG-01) ----------
+
+    private ResultActions calendario(String token, String corpo) throws Exception {
+        return mvc.perform(put("/api/v1/lojas/{l}/configuracao/calendario-expediente", loja1)
+                .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(corpo));
+    }
+
+    @Test
+    void calendarioDaLojaDeslocaOVencimentoSoDosTitulosNovos() throws Exception {
+        String primeiro = clienteDe(corpo(cadastrar(caixa, "Cliente Calendario 1", CPF_A, null, null).andExpect(status().isCreated())));
+        String segundo = clienteDe(corpo(cadastrar(caixa, "Cliente Calendario 2", CPF_B, null, null).andExpect(status().isCreated())));
+        LocalDate alvo = FusoDeTeste.hoje().plusDays(15);
+
+        vender(caixa, "cal-1", primeiro, "{\"valor\":10.00}", "[]", 1).andExpect(status().isCreated());
+        LocalDate antes = LocalDate.parse(tituloDoCliente(primeiro, 0).get("vencimento").asText());
+        assertThat(antes).isEqualTo(CalendarioExpediente.proximoComExpediente(alvo));
+
+        // só gerente configura; o caixa não
+        calendario(caixa, "{\"datas\":[],\"diasSemana\":[]}").andExpect(status().isForbidden());
+        // feriado municipal no próprio vencimento e a loja fecha no dia da semana seguinte a ele
+        int diaSeguinte = antes.plusDays(1).getDayOfWeek().getValue();
+        String corpo = "{\"datas\":[{\"data\":\"" + antes + "\",\"descricao\":\"Feriado municipal\"}],\"diasSemana\":["
+                + (diaSeguinte == 7 ? "" : diaSeguinte) + "]}";
+        calendario(gerente, corpo).andExpect(status().isOk()).andExpect(jsonPath("$.datas[0].data").value(antes.toString()));
+        assertThat(auditorias("LOJA_CALENDARIO_EXPEDIENTE")).isEqualTo(1);
+
+        vender(caixa, "cal-2", segundo, "{\"valor\":10.00}", "[]", 1).andExpect(status().isCreated());
+        LocalDate depois = LocalDate.parse(tituloDoCliente(segundo, 0).get("vencimento").asText());
+        assertThat(depois).isAfter(antes);
+        assertThat(depois.getDayOfWeek().getValue()).isNotEqualTo(7).isNotEqualTo(diaSeguinte);
+        // o título já emitido mantém o vencimento gravado
+        assertThat(LocalDate.parse(tituloDoCliente(primeiro, 0).get("vencimento").asText())).isEqualTo(antes);
+    }
+
+    @Test
+    void calendarioRecusaDadosInvalidosEMantemUmDiaAberto() throws Exception {
+        calendario(gerente, "{\"datas\":[],\"diasSemana\":[1,2,3,4,5,6]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("CALENDARIO_INVALIDO"));
+        calendario(gerente, "{\"datas\":[],\"diasSemana\":[7]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("CALENDARIO_INVALIDO"));
+        calendario(gerente, "{\"datas\":[{\"data\":\"2026-12-18\",\"descricao\":\"A\"},{\"data\":\"2026-12-18\",\"descricao\":\"B\"}],\"diasSemana\":[]}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("CALENDARIO_INVALIDO"));
+        calendario(gerente, "{\"datas\":[{\"data\":\"2026-12-18\",\"descricao\":\"\"}],\"diasSemana\":[]}").andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/lojas/{l}/configuracao/calendario-expediente", loja1).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.datas").isEmpty()).andExpect(jsonPath("$.diasSemana").isEmpty());
+        // a loja é a da sessão: o gerente de outra loja não altera esta
+        mvc.perform(put("/api/v1/lojas/{l}/configuracao/calendario-expediente", loja1).header("Authorization", "Bearer " + outraLoja)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"datas\":[],\"diasSemana\":[1]}")).andExpect(status().is4xxClientError());
+    }
+
+    private ResultActions identificacao(String token, String valor) throws Exception {
+        return mvc.perform(put("/api/v1/lojas/{l}/configuracao/politica-identificacao", loja1).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"valorMinimo\":" + valor + "}"));
+    }
+
+    @Test
+    void identificacaoObrigatoriaPorValorValeParaVendasFuturasEAuditaAMudanca() throws Exception {
+        String cliente = clienteDe(corpo(cadastrar(caixa, "Cliente Identificado", CPF_A, null, null).andExpect(status().isCreated())));
+        String dinheiro = "[" + pagamento("DINHEIRO", "50.00", null) + "]";
+        identificacao(caixa, "50.00").andExpect(status().isForbidden());
+        identificacao(gerente, "0").andExpect(status().isBadRequest());
+        identificacao(gerente, "50.00").andExpect(status().isOk()).andExpect(jsonPath("$.valorMinimo").value(50.00));
+        assertThat(auditorias("LOJA_POLITICA_IDENTIFICACAO")).isEqualTo(1);
+
+        // abaixo do valor a venda avulsa segue; no valor ou acima exige cliente identificado
+        vender(caixa, "id-1", null, null, "[" + pagamento("DINHEIRO", "10.00", null) + "]", 1).andExpect(status().isCreated());
+        vender(caixa, "id-2", null, null, dinheiro, 5).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("CLIENTE_OBRIGATORIO_POR_VALOR"));
+        vender(caixa, "id-3", cliente, null, dinheiro, 5).andExpect(status().isCreated()).andExpect(jsonPath("$.clienteId").value(cliente));
+        mvc.perform(get("/api/v1/lojas/{l}/configuracao/politica-identificacao", loja1).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.valorMinimo").value(50.00));
+
+        // nulo volta ao padrão: identificação opcional
+        identificacao(gerente, "null").andExpect(status().isOk()).andExpect(jsonPath("$.valorMinimo").doesNotExist());
+        vender(caixa, "id-5", null, null, dinheiro, 5).andExpect(status().isCreated());
+        assertThat(auditorias("LOJA_POLITICA_IDENTIFICACAO")).isEqualTo(2);
+    }
+
     // ---------- devolução e cancelamento de venda com fiado (PDV-03) ----------
 
     @Test
@@ -540,6 +618,10 @@ class ClienteFiadoIntegracaoTest {
     }
 
     /** Vende `quantidade` de arroz (10,00 cada); `clienteId` e `fiado` (JSON) são opcionais. */
+    int auditorias(String acao) {
+        return jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = ?", Integer.class, loja1, acao);
+    }
+
     ResultActions vender(String token, String chave, String clienteId, String fiado, String pagamentos, int quantidade) throws Exception {
         String corpo = "{\"chaveOperacao\":\"" + chave + "\",\"turnoId\":\"" + turno + "\",\"itens\":[" + item(quantidade) + "]"
                 + ",\"pagamentos\":" + pagamentos + (clienteId == null ? "" : ",\"clienteId\":\"" + clienteId + "\"")

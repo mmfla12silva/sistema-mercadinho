@@ -77,6 +77,25 @@ public class VendaService {
     public record Contingencia(OffsetDateTime realizadaEm) {
     }
 
+    /**
+     * Identificação obrigatória por valor (política da loja): venda de total igual ou acima do valor mínimo exige
+     * cliente identificado. Sem rede o cliente não pode ser verificado, então a venda em contingência acima do valor é
+     * recusada (o PDV orienta a esperar a conexão).
+     */
+    private void exigirIdentificacaoPorValor(UUID lojaId, UUID clienteId, BigDecimal total, boolean contingencia) {
+        BigDecimal minimo = configuracao.identificacaoValorMinimo(lojaId);
+        if (minimo == null || clienteId != null || total.compareTo(minimo) < 0) {
+            return;
+        }
+        String valor = "R$ " + minimo.setScale(2, java.math.RoundingMode.UNNECESSARY).toPlainString();
+        if (contingencia) {
+            throw new NegocioException(HttpStatus.CONFLICT, "CONTINGENCIA_CLIENTE_NAO_PERMITIDO",
+                    "Vendas a partir de " + valor + " exigem cliente identificado, e sem conexão o cadastro não pode ser verificado.");
+        }
+        throw new NegocioException(HttpStatus.BAD_REQUEST, "CLIENTE_OBRIGATORIO_POR_VALOR",
+                "Vendas a partir de " + valor + " exigem cliente identificado.");
+    }
+
     /** Parte do total a prazo: valor e prazo em dias (15 ou 30; nulo usa o padrão da loja). Exige cliente identificado. */
     public record Fiado(BigDecimal valor, Integer prazoDias) {
     }
@@ -336,6 +355,7 @@ public class VendaService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "TOTAL_INVALIDO", "O total da venda deve ser maior que zero.");
         }
         // Só o desconto manual precisa de aprovação: o promocional foi autorizado ao cadastrar a promoção.
+        exigirIdentificacaoPorValor(lojaId, clienteId, total, origemContingencia != null);
         UUID aprovadorId = comDesconto ? aprovadorDoDesconto(ator, aprovacao, lojaId, subtotal, descontoManualTotal) : null;
 
         // Pagamento: cartão e Pix já vêm confirmados e somam no máximo o total; o dinheiro completa o resto e gera troco.

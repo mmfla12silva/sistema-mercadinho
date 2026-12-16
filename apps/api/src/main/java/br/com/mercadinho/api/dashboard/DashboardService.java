@@ -183,11 +183,7 @@ public class DashboardService {
         }
         ApuracaoFinanceiraService.Apuracao a = apuracao.dado();
         BigDecimal margem = a.competencia().margemBrutaPercentual();
-        if (a.criterioCusto() == null) {
-            ind.add(indisponivel("margem_bruta", "VENDAS", "Margem bruta", "PERCENTUAL",
-                    "A loja ainda não definiu o critério de custo; sem ele a margem não é calculada.", formulaMargem,
-                    fonteMargem, ref, origemMargem));
-        } else if (!a.custoCompleto() || margem == null) {
+        if (!a.custoCompleto() || margem == null) {
             ind.add(indisponivel("margem_bruta", "VENDAS", "Margem bruta", "PERCENTUAL",
                     "Há produtos vendidos sem custo conhecido; a margem ficaria incompleta e não é exibida.", formulaMargem,
                     fonteMargem, ref, origemMargem));

@@ -371,8 +371,10 @@ public class ContaReceberService {
         }
         int prazo = prazoDias != null ? prazoDias : configuracao.politica(lojaId).fiadoPrazoDias();
         LocalDate dataVenda = venda.criadoEm().atZoneSameInstant(fuso).toLocalDate();
-        // Dias corridos da venda; domingo e feriado nacional passam para o próximo dia com expediente (decisão da loja).
-        LocalDate vencimento = CalendarioExpediente.proximoComExpediente(dataVenda.plusDays(prazo));
+        // Dias corridos da venda; domingo, feriado nacional e os dias sem expediente cadastrados pela loja passam para o
+        // próximo dia com expediente (decisão da loja). Vale para títulos novos; os emitidos mantêm o vencimento.
+        LocalDate vencimento = CalendarioExpediente.proximoComExpediente(dataVenda.plusDays(prazo),
+                configuracao.calendarioExpediente(lojaId));
         List<ParcelaEntrada> parcelas = List.of(new ParcelaEntrada(vencimento, v, BigDecimal.ZERO.setScale(2)));
         UUID id = inserir(ator, FIADO, vendaId, null, clienteId, null, prazo, "Fiado - venda " + venda.numero(), chaveNorm,
                 impressao, parcelas, null);
