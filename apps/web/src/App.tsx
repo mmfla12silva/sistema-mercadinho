@@ -4,6 +4,8 @@ import {
   clienteCatalogo,
   clienteClientes,
   clienteDevolucoes,
+  clienteFechamento,
+  clienteFinanceiro,
   clienteGestaoAcesso,
   clientePromocoes,
   clienteVendas,
@@ -14,6 +16,7 @@ import {
   sair,
   temPermissao,
   type LoginResposta,
+  type Permissao,
   type SaudeResposta,
   type SessaoResposta,
   type TurnoCaixa,
@@ -25,6 +28,7 @@ import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Contagem } from './estoque/Contagem';
+import { Financeiro, type ServicoFinanceiro } from './financeiro/Financeiro';
 import { Shell, type ItemMenu } from './layout/Layout';
 import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
@@ -265,7 +269,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia';
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -322,6 +326,12 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const podePerfis = temPermissao(sessao, 'PERFIL_GERENCIAR');
   const podeAuditoria = temPermissao(sessao, 'AUDITORIA_CONSULTAR');
   const podeAcesso = podeUsuarios || podePerfis || podeAuditoria;
+  const podeFinanceiro = (['FINANCEIRO_CONSULTAR', 'RELATORIO_CONSULTAR', 'FECHAMENTO_FINANCEIRO'] as Permissao[]).some((p) => temPermissao(sessao, p));
+  const servicoFinanceiro = useMemo<ServicoFinanceiro>(() => {
+    const fin = clienteFinanceiro(sessao.loja.id, token, API_URL);
+    const fech = clienteFechamento(sessao.loja.id, token, API_URL);
+    return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p) };
+  }, [sessao.loja.id, token]);
   const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
@@ -336,8 +346,8 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   }, [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
-  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeAcesso ? 'acesso' : 'contagem');
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' ? podeProdutos : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'aparencia' ? podeAparencia : false;
+  const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
     aoMudarAba(a);
@@ -352,6 +362,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', grupo: 'Operação', contagem: pendenciasContagem }] : []),
     ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
     ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
+    ...(podeFinanceiro ? [{ id: 'financeiro', rotulo: 'Financeiro', icone: '💰', grupo: 'Gestão' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
@@ -416,6 +427,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           </p>
         ))}
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
+      {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
         (conting ? (
