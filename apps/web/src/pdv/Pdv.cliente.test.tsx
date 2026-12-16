@@ -66,7 +66,10 @@ describe('PDV: cliente identificado e fiado (CLI-01)', () => {
     fireEvent.keyDown(campo(), { key: 'F2' });
     await identificar();
     expect(document.activeElement).toBe(painel());
+    // com o cliente escolhido o título deixa de dizer "opcional"
+    expect(screen.getByText('Cliente identificado')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Remover cliente/ }));
+    expect(screen.getByText('Identificar cliente (opcional)')).toBeTruthy();
     expect(document.activeElement).toBe(painel());
   });
 
@@ -94,6 +97,8 @@ describe('PDV: cliente identificado e fiado (CLI-01)', () => {
     expect(corpo.pagamentos).toEqual([]);
     expect(corpo).toMatchObject({ clienteId: 'cli-1', fiado: { valor: 24.9, prazoDias: 30 } });
     expect(await screen.findByText(/Venda 12 registrada/)).toBeTruthy();
+    // venda toda a prazo: nada foi pago agora; o comprovante mostra a parte a prazo
+    expect(screen.getByText(/Total R\$\s24,90 · Pago R\$\s0,00 · A prazo \(fiado\) R\$\s24,90/)).toBeTruthy();
     // o comprovante leva o fiado e o nome do cliente
     await waitFor(() => expect(imprimir).toHaveBeenCalled());
     expect(imprimir).toHaveBeenCalledWith(expect.objectContaining({ pagamentos: [], fiado: { valor: 24.9, cliente: 'Maria da Silva' } }), expect.anything());

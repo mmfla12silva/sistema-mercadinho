@@ -1092,7 +1092,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 </fieldset>
                 {clientes && vendas && (
                   <details className="pdv__cliente" data-testid="cliente-venda" open={forma === 'FIADO' || !!cliente || !!avisoCliente}>
-                    <summary>{forma === 'FIADO' ? 'Cliente (obrigatório no fiado)' : 'Identificar cliente (opcional)'}</summary>
+                    <summary>{forma === 'FIADO' ? 'Cliente (obrigatório no fiado)' : cliente ? 'Cliente identificado' : 'Identificar cliente (opcional)'}</summary>
                     {cliente && saldoCliente ? (
                       <>
                         <p>
@@ -1243,7 +1243,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
               <>
                 <h2>Venda {concluida.venda.numero} registrada</h2>
                 <p>
-                  Total {formatarMoeda(Math.round(concluida.venda.total * 100))} · Pago {formatarMoeda(Math.round(concluida.venda.totalPago * 100))}
+                  Total {formatarMoeda(Math.round(concluida.venda.total * 100))} · Pago {formatarMoeda(Math.round(concluida.venda.totalPago * 100) - Math.round((concluida.venda.fiado ?? 0) * 100))}
+                  {(concluida.venda.fiado ?? 0) > 0 && <> · A prazo (fiado) {formatarMoeda(Math.round(concluida.venda.fiado * 100))}</>}
                 </p>
                 {concluida.venda.troco > 0 && (
                   <p>
