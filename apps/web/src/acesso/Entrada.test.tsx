@@ -141,6 +141,8 @@ describe('App: sessão nos canais Web/PWA', () => {
       '/api/v1/saude': saude,
       'POST /api/v1/auth/login': () => json(login),
       'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }),
+      // a sincronização revalida a sessão ao montar: sem esta rota o 404 vira "sem conexão" e a tela de abrir turno some no meio do teste
+      'GET /api/v1/auth/sessao': () => json(sessaoApi),
       ...extra,
     });
     render(<App />);
