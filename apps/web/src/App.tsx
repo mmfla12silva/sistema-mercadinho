@@ -331,8 +331,16 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     void lerTurnoGuardado(armazenamento, escopo).then(setTurnoAtual).catch(() => setTurnoAtual(null));
   }, [escopo, conting?.vendas.length, online]);
   const [usouLocalEm, setUsouLocalEm] = useState<string | undefined>();
+  const onlineAtual = useRef(online);
+  onlineAtual.current = online;
+  const aoFalharRedeAtual = useRef(aoFalharRede);
+  aoFalharRedeAtual.current = aoFalharRede;
   const catalogo = useMemo(
-    () => catalogoComReserva(clienteCatalogo(sessao.loja.id, token, API_URL), armazenamento, escopo, setUsouLocalEm),
+    () =>
+      catalogoComReserva(clienteCatalogo(sessao.loja.id, token, API_URL), armazenamento, escopo, setUsouLocalEm, {
+        jaOffline: () => !onlineAtual.current,
+        aoFalharRede: () => aoFalharRedeAtual.current?.(),
+      }),
     [sessao.loja.id, token, escopo],
   ) as ReturnType<typeof clienteCatalogo>;
   const podePdv = temPermissao(sessao, 'PDV_OPERAR');

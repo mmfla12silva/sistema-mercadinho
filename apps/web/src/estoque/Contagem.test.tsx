@@ -1,6 +1,7 @@
 import { ErroApi, type AjusteEstoque, type Produto } from '@mercadinho/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { catalogoComReserva } from '../offline/catalogo';
 import { armazenamentoMemoria } from '../offline/armazenamento';
 import { useSincronizacao } from '../offline/sincronizacao';
 import { Contagem, lerContagem } from './Contagem';
@@ -79,6 +80,47 @@ describe('Contagem offline', () => {
     expect(registrarAjuste.mock.calls[0]?.[0]).toMatchObject({ chaveOperacao: expect.stringMatching(/^chave-\d+$/), produtoId: 'p1', quantidade: 7, tipo: 'CONTAGEM' });
     expect(screen.getByText(/aguardando aprovação/)).toBeTruthy();
     expect(screen.getByText(/0 pendente\(s\)/)).toBeTruthy();
+  });
+
+  it.each([502, 503, 504])('com a API parada (%i) busca no catálogo salvo e a contagem entra na fila local', async (status) => {
+    const { Tela, registrarAjuste, clientes, arm } = cenario();
+    // Com rede: carrega o catálogo no aparelho.
+    const primeira = render(<Tela online />);
+    await waitFor(() => expect(screen.getByText(/catálogo de \d/)).toBeTruthy());
+    primeira.unmount();
+
+    const falha = async (): Promise<never> => { throw new ErroApi(status, 'GATEWAY', `API respondeu ${status}`); };
+    const aoFalharRede = vi.fn();
+    const parada = catalogoComReserva({ porCodigo: falha, buscar: falha }, arm, escopo, undefined, { aoFalharRede });
+    function TelaParada() {
+      const sync = useSincronizacao({ arm, escopo, token: 't', apiUrl: '', online: false, clientes });
+      return sync ? <Contagem catalogo={parada} arm={arm} escopo={escopo} online={false} sync={sync} gerarChave={() => 'chave-x'} /> : <p>…</p>;
+    }
+    render(<TelaParada />);
+    await contar('ARROZ5', '7');
+    expect(screen.queryByText(/API respondeu/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar contagem offline' }));
+    expect(await screen.findByText(/Pendente de envio/)).toBeTruthy();
+    expect(registrarAjuste).not.toHaveBeenCalled();
+    expect(aoFalharRede).toHaveBeenCalled();
+  });
+
+  it('401, 403 e 404 na busca não usam o catálogo salvo', async () => {
+    const { Tela, arm, clientes } = cenario();
+    const primeira = render(<Tela online />);
+    await waitFor(() => expect(screen.getByText(/catálogo de \d/)).toBeTruthy());
+    primeira.unmount();
+    const negado = async (): Promise<never> => { throw new ErroApi(403, 'ACESSO_NEGADO', 'Sem permissão'); };
+    const cat = catalogoComReserva({ porCodigo: negado, buscar: negado }, arm, escopo, undefined, { jaOffline: () => true });
+    function TelaNegada() {
+      const sync = useSincronizacao({ arm, escopo, token: 't', apiUrl: '', online: false, clientes });
+      return sync ? <Contagem catalogo={cat} arm={arm} escopo={escopo} online={false} sync={sync} gerarChave={() => 'chave-y'} /> : <p>…</p>;
+    }
+    render(<TelaNegada />);
+    fireEvent.change(await screen.findByLabelText(/Produto \(/), { target: { value: 'ARROZ5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }));
+    expect(await screen.findByText(/Sem permissão/)).toBeTruthy();
+    expect(screen.queryByText(/Contando: Arroz 5kg/)).toBeNull();
   });
 
   it('sessão revogada ao reconectar não envia e mantém a contagem pendente', async () => {
