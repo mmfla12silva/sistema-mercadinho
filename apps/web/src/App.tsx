@@ -222,7 +222,8 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   }
   if (!rascunho) return <p>Carregando carrinho…</p>;
   const podeCaixa = temPermissao(sessao, 'CAIXA_OPERAR');
-  if (turno === null && online && podeCaixa) {
+  // acesso negado (403) na consulta do turno: mostra a mensagem em vez do formulário, que só levaria a outro 403
+  if (turno === null && online && podeCaixa && !acessoNegado) {
     return (
       <AbrirTurno
         abrir={(a) => caixa.abrirTurno(a)}
