@@ -48,7 +48,9 @@ export type Permissao =
   | 'CONCILIACAO_GERENCIAR'
   | 'CLIENTE_CADASTRAR'
   | 'CLIENTE_GERENCIAR'
-  | 'FINANCEIRO_CONSULTAR';
+  | 'FINANCEIRO_CONSULTAR'
+  | 'FINANCEIRO_GERENCIAR'
+  | 'RECEBIVEL_RECEBER';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
