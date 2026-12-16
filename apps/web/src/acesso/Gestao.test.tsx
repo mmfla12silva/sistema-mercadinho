@@ -74,6 +74,18 @@ describe('Gestao de perfis', () => {
     expect(servico.criarPerfil).toHaveBeenCalledWith({ nome: 'Fiscal', permissoes: ['CATALOGO_GERENCIAR'] });
   });
 
+  it('lista os perfis em cartões com a contagem de permissões (singular e plural) e a marca de protegido', async () => {
+    montar({}, false, true);
+    const lista = await screen.findByRole('list', { name: 'Lista de perfis' });
+    const itens = Array.from(lista.querySelectorAll('li')).map((li) => li.textContent);
+    expect(itens[0]).toContain('Administrador');
+    expect(itens[0]).toContain('2 permissões');
+    expect(itens[0]).toContain('Protegido');
+    expect(itens[1]).toContain('Operador de Caixa');
+    expect(itens[1]).toContain('1 permissão');
+    expect(itens[1]).not.toContain('Protegido');
+  });
+
   it('mostra o Administrador protegido, sem permitir salvar', async () => {
     montar({}, false, true);
     fireEvent.click(await screen.findByRole('button', { name: 'Administrador' }));
