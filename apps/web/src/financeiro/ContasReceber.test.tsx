@@ -228,6 +228,29 @@ describe('Contas a receber: título de cartão e Pix, divergência e conciliaç�
     expect(vi.mocked(servico.faixasDeAtraso).mock.calls.length).toBeGreaterThan(1);
   });
 
+  it('aceita título sem taxa (0,00) e recusa taxa em branco ou inválida', async () => {
+    const gerarDePagamento = vi.fn(async () => conta({ id: 'cr9', numero: 9, origem: 'PIX', vendaNumero: 9 }));
+    montar(gerente, 't1', { vendasPorReferencia: vi.fn(async () => [vendaPix]), gerarDePagamento });
+    await screen.findByText(/Título 3 · Fiado/);
+    fireEvent.click(screen.getByRole('button', { name: 'Novo título de cartão ou Pix' }));
+    preencher(/Referência do pagamento/, 'TX-30');
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    await screen.findByRole('form', { name: 'Dados do título' });
+    preencher(/Intermediário/, 'Banco X');
+    for (const invalida of ['', 'abc', '-1']) {
+      preencher('Taxa total (R$)', invalida);
+      fireEvent.submit(screen.getByRole('form', { name: 'Dados do título' }));
+      expect(screen.getByRole('alert').textContent).toMatch(/Taxa inválida/);
+    }
+    expect(gerarDePagamento).not.toHaveBeenCalled();
+    preencher('Taxa total (R$)', '0,00');
+    fireEvent.submit(screen.getByRole('form', { name: 'Dados do título' }));
+    await screen.findByText(/Título 9 gerado para a venda 9/);
+    expect(gerarDePagamento).toHaveBeenCalledWith(
+      expect.objectContaining({ parcelas: [expect.objectContaining({ valorBruto: 30, taxa: 0 })] }),
+    );
+  });
+
   it('crédito em 3 parcelas divide o bruto e a taxa sem perder centavos e soma os vencimentos por mês', async () => {
     const gerarDePagamento = vi.fn(async () => conta());
     montar(gerente, 't1', { vendasPorReferencia: vi.fn(async () => [vendaCredito]), gerarDePagamento });

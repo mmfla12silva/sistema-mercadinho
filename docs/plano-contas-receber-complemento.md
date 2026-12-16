@@ -35,4 +35,13 @@ Regras mantidas: a API valida permissão, loja, saldo e duplicidade; a tela só 
 - Divergência registrada na parcela do fiado (saldo inalterado) e resolvida com a decisão.
 - Quitação integral do fiado em dinheiro; a cliente voltou a poder comprar a prazo.
 - Perfil só com FINANCEIRO_CONSULTAR: lista e detalhe visíveis, sem botões de recebimento, divergência ou novo título. O nome do cliente aparece como "Cliente" (o cadastro exige outra permissão; a API responde 403 nessa consulta).
-- Não verificado no navegador: título de cartão de crédito parcelado (coberto por teste automatizado) e baixa por conciliação com valor menor que o líquido.
+- Pendente na época: título de cartão de crédito parcelado e baixa por conciliação com valor menor que o líquido. Fechado na seção 5.
+
+## 5. Verificação complementar (API real, pilha isolada, 16/12/2026)
+
+Pilha `docker compose -p mercadinho-revisao` com dados sintéticos, já encerrada. Duas vendas no crédito (R$ 100,00 e R$ 20,00).
+
+- **Cartão de crédito parcelado.** Título gerado pela referência da venda de R$ 100,00, em 3 parcelas, taxa total R$ 3,01, primeiro vencimento em 15/01/2027. O quadro mostrou "A receber R$ 96,99 · 3 parcela(s)" e o detalhe, três parcelas de R$ 32,33 vencendo em 15/01, 15/02 e 15/03/2027, líquido R$ 96,99 e saldo igual, com "Receber" e "Divergência" por parcela.
+- **Baixa por conciliação menor que o líquido.** Título de R$ 20,00 com taxa de R$ 0,01 (líquido R$ 19,99). Extrato importado pela tela de Conciliação (1 linha, 1 conciliada, líquido R$ 19,20). No recebimento em cartão de crédito, o seletor "Transação conciliada" listou "NSU-CN · líquido R$ 19,20"; ao escolhê-la a tela preencheu valor R$ 19,20 e referência NSU-CN. Resultado: "Recebimento 1 · R$ 19,20 · Cartão de crédito (NSU-CN)", título "Parcialmente recebida" com saldo R$ 0,79.
+- **Defeito encontrado e corrigido.** A janela "Novo título" respondia "Taxa inválida" para taxa 0 (`0` ou `0,00`), embora a API aceite título sem taxa. A tela agora aceita zero; vazio, texto e negativo continuam recusados. Teste novo em `ContasReceber.test.tsx`.
+- **Não verificado no navegador:** tentativa de receber além do líquido da transação (`VALOR_ACIMA_DA_TRANSACAO`, coberta por `ContaReceberIntegracaoTest`) e a homologação com a loja (baixa em outro turno ou terminal real, Pix no meio correto).
