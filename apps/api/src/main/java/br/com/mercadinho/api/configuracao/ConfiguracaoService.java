@@ -102,10 +102,13 @@ public class ConfiguracaoService {
                 null, null);
     }
 
-    /** Política aprovada para o excedente da devolução de fiado parcialmente pago; nulo = ainda não aprovada. */
+    /** Política padrão aprovada pela loja para o excedente da devolução de fiado: restituir ao cliente. */
+    public static final String EXCEDENTE_FIADO_PADRAO = "RESTITUIR";
+
+    /** Política do excedente da devolução de fiado parcialmente pago; sem outra gravada, vale {@code RESTITUIR}. */
     public String excedenteDevolucaoFiado(UUID lojaId) {
         return jdbc.sql("select excedente from loja_politica_devolucao_fiado where loja_id = :l").param("l", lojaId)
-                .query(String.class).optional().orElse(null);
+                .query(String.class).optional().orElse(EXCEDENTE_FIADO_PADRAO);
     }
 
     /**
@@ -122,8 +125,9 @@ public class ConfiguracaoService {
         }
         travarLoja(lojaId);
         String anterior = excedenteDevolucaoFiado(lojaId);
-        if (java.util.Objects.equals(anterior, novo)) {
-            return novo;
+        String vigente = novo == null ? EXCEDENTE_FIADO_PADRAO : novo;
+        if (anterior.equals(vigente)) {
+            return vigente;
         }
         if (novo == null) {
             jdbc.sql("delete from loja_politica_devolucao_fiado where loja_id = :l").param("l", lojaId).update();
@@ -134,8 +138,8 @@ public class ConfiguracaoService {
                     """).param("l", lojaId).param("e", novo).param("op", ator.usuarioId()).update();
         }
         auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_POLITICA_DEVOLUCAO_FIADO", "LOJA_POLITICA", lojaId.toString(),
-                "excedente=" + (anterior == null ? "NAO_DEFINIDA" : anterior) + "->" + (novo == null ? "NAO_DEFINIDA" : novo));
-        return novo;
+                "excedente=" + anterior + "->" + vigente);
+        return vigente;
     }
 
     public List<MeioPagamento> meiosPagamento(UUID lojaId) {

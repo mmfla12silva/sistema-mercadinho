@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.cliente;
 
+import br.com.mercadinho.api.financeiro.CalendarioExpediente;
 import br.com.mercadinho.api.FusoDeTeste;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -226,7 +227,7 @@ class ClienteFiadoIntegracaoTest {
         JsonNode titulo = tituloDoCliente(cliente, 0);
         assertThat(titulo.get("valor").decimalValue()).isEqualByComparingTo("50.00");
         assertThat(titulo.get("prazoDias").asInt()).isEqualTo(15);
-        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(FusoDeTeste.hoje().plusDays(15));
+        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(CalendarioExpediente.proximoComExpediente(FusoDeTeste.hoje().plusDays(15)));
         // fiado não é recebimento: o numerário do turno não muda e o estoque foi baixado
         assertThat(jdbc.queryForObject("select count(*) from caixa_movimento where tipo = 'VENDA' and loja_id = ?", Integer.class, loja1)).isZero();
         assertThat(saldoEstoque()).isEqualByComparingTo("95");
@@ -278,7 +279,7 @@ class ClienteFiadoIntegracaoTest {
                 .andExpect(jsonPath("$.fiado").value(60.00)).andExpect(jsonPath("$.totalPago").value(110.00));
         JsonNode titulo = tituloDoCliente(cliente, 0);
         assertThat(titulo.get("prazoDias").asInt()).isEqualTo(30);
-        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(FusoDeTeste.hoje().plusDays(30));
+        assertThat(LocalDate.parse(titulo.get("vencimento").asText())).isEqualTo(CalendarioExpediente.proximoComExpediente(FusoDeTeste.hoje().plusDays(30)));
         // só o dinheiro líquido (40,00) entrou no numerário do turno
         assertThat(jdbc.queryForObject("select valor from caixa_movimento where tipo = 'VENDA' and turno_id = ?::uuid", BigDecimal.class, turno))
                 .isEqualByComparingTo("40.00");
@@ -372,18 +373,13 @@ class ClienteFiadoIntegracaoTest {
         assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("60.00");
         assertThat(saldoEstoque()).isEqualByComparingTo("90");
 
-        // antes de a loja aprovar a política do excedente, a devolução que o gera é recusada sem nenhum efeito
-        devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("DINHEIRO", "20.00", null) + "]")
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA"));
-        assertThat(contagem("venda_devolucao")).isZero();
-        assertThat(contagem("venda_devolucao_abatimento")).isZero();
-        assertThat(saldoEstoque()).isEqualByComparingTo("90");
-        assertThat(saldoCaixa(turno2)).isEqualByComparingTo("40.00");
-        assertThat(fiadoDe(cliente).get("saldoEmAberto").decimalValue()).isEqualByComparingTo("60.00");
+        // sem política gravada vale o padrão aprovado pela loja: restituir o excedente
         mvc.perform(get("/api/v1/lojas/{l}/vendas/{v}/elegibilidade-devolucao", loja1, vendaId).header("Authorization", "Bearer " + gerente))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.saldoFiadoEmAberto").value(60.00))
-                .andExpect(jsonPath("$.politicaExcedenteFiado").doesNotExist())
+                .andExpect(jsonPath("$.politicaExcedenteFiado").value("RESTITUIR"))
                 .andExpect(jsonPath("$.meios[0].meio").value("DINHEIRO")).andExpect(jsonPath("$.meios[0].elegivel").value(40.00));
+        mvc.perform(get("/api/v1/lojas/{l}/configuracao/politica-devolucao-fiado", loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.excedente").value("RESTITUIR"));
 
         // só quem tem LOJA_CONFIGURAR define a política; valor desconhecido é recusado
         mvc.perform(put("/api/v1/lojas/{l}/configuracao/politica-devolucao-fiado", loja1).header("Authorization", "Bearer " + caixa)
@@ -395,7 +391,7 @@ class ClienteFiadoIntegracaoTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"excedente\":\"RESTITUIR\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.excedente").value("RESTITUIR"));
         assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'LOJA_POLITICA_DEVOLUCAO_FIADO'",
-                Integer.class, loja1)).isEqualTo(1);
+                Integer.class, loja1)).isZero(); // gravar o próprio padrão não é mudança
 
         // as restituições somam o excedente (20,00), não o devolvido (80,00)
         devolver(gerente, vendaId, "dev-1", turno2, "Cliente devolveu", itemDev(item, "8", "REVENDA"), "[" + pagamento("DINHEIRO", "80.00", null) + "]")

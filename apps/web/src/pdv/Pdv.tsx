@@ -1169,7 +1169,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                         </label>
                       ))}
                     </fieldset>
-                    <p className="pdv__ajuda">O vencimento é calculado pela API a partir da data da venda; nada entra no caixa agora.</p>
+                    <p className="pdv__ajuda">O vencimento é calculado pela API a partir da data da venda (domingo e feriado nacional passam para o próximo dia com expediente); nada entra no caixa agora.</p>
                   </>
                 ) : forma === 'DINHEIRO' ? (
                   <>

@@ -48,8 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Venda com fiado:</b> o valor devolvido abate primeiro o saldo em aberto do título de fiado (cada parcela pela
  * ordem de vencimento) e grava um lançamento de abatimento ligado à devolução; o saldo cai, o bloqueio do cliente
  * segue o novo saldo e o título e a venda originais não mudam. O que passar do saldo é o excedente: só é restituído
- * (pelos meios em que o cliente pagou) se a loja aprovou a política RESTITUIR; sem política, a devolução é recusada
- * sem efeito algum (409 DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA). As restituições somam o excedente, não o devolvido.
+ * (pelos meios em que o cliente pagou), conforme a política RESTITUIR, padrão aprovado pela loja. As restituições
+ * somam o excedente, não o devolvido.
  *
  * <p><b>Reenvio:</b> a {@code chaveOperacao} é gerada pelo cliente uma vez por operação. Repetir a mesma chave com o
  * mesmo conteúdo devolve o evento original sem repetir estoque, caixa ou restituição; com outro conteúdo, é recusado.
@@ -116,7 +116,7 @@ public class DevolucaoService {
     /**
      * Situação derivada: CONCLUIDA (nada devolvido), DEVOLVIDA_PARCIAL, DEVOLVIDA ou CANCELADA. Em venda com fiado,
      * saldoFiadoEmAberto é o que uma devolução ainda abate antes de haver excedente (nulo sem fiado) e
-     * politicaExcedenteFiado é a política aprovada pela loja para o excedente (nula = ainda não aprovada).
+     * politicaExcedenteFiado é a política da loja para o excedente (padrão RESTITUIR).
      */
     public record Elegibilidade(UUID vendaId, long numero, String situacao, List<ElegibilidadeItem> itens,
                                 List<ElegibilidadeMeio> meios, BigDecimal saldoFiadoEmAberto,
@@ -289,13 +289,6 @@ public class DevolucaoService {
             BigDecimal saldoFiado = contas.saldoEmAberto(lojaId, fiado.contaId());
             abatimento = valorTotal.min(saldoFiado).setScale(2);
             aRestituir = valorTotal.subtract(abatimento);
-            if (aRestituir.signum() > 0 && configuracao.excedenteDevolucaoFiado(lojaId) == null) {
-                throw new NegocioException(HttpStatus.CONFLICT, "DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA", "A devolução de "
-                        + valorTotal.toPlainString() + " abate " + abatimento.toPlainString() + " do saldo de fiado e deixa "
-                        + aRestituir.toPlainString() + " de excedente, e a loja ainda não aprovou a política para o excedente. "
-                        + "Nada foi registrado: defina a política em configuração ou devolva até o saldo em aberto ("
-                        + saldoFiado.toPlainString() + ").");
-            }
         }
 
         // Restituição: soma exatamente o excedente (o devolvido, sem fiado) e, por meio, nunca passa do que foi pago

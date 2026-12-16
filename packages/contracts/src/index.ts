@@ -2708,8 +2708,7 @@ export interface ElegibilidadeDevolucao {
  * Cliente HTTP de cancelamento e devolução. Registrar exige ESTORNO_APROVAR (Gerente e Administrador) e ser o
  * operador do turno informado. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve o evento original
  * sem repetir estoque, caixa ou restituição. Erros: DEVOLUCAO_ACIMA_DO_ELEGIVEL, RESTITUICAO_DIVERGENTE,
- * RESTITUICAO_ACIMA_DO_PAGO, DEVOLUCAO_FIADO_EXCEDENTE_SEM_POLITICA (venda com fiado: o excedente do saldo exige a
- * política da loja; sem ela nada é registrado), SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, VENDA_JA_TEM_DEVOLUCAO,
+ * RESTITUICAO_ACIMA_DO_PAGO, SALDO_CAIXA_INSUFICIENTE, TURNO_FECHADO, VENDA_JA_TEM_DEVOLUCAO,
  * REFERENCIA_RESTITUICAO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA.
  */
 export function clienteDevolucoes(
