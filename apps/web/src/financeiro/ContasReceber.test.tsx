@@ -1,4 +1,4 @@
-import { ErroApi, type BaixaContaReceber, type ContaReceber, type FaixasAtrasoReceber, type ResumoContaReceber } from '@mercadinho/contracts';
+import { ErroApi, type BaixaContaReceber, type ContaReceber, type FaixasAtrasoReceber, type ResumoContaReceber, type TransacaoConciliacao, type VendaRegistrada } from '@mercadinho/contracts';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContasReceber, type PermissoesContasReceber, type ServicoContasReceber } from './ContasReceber';
@@ -31,7 +31,7 @@ const faixas: FaixasAtrasoReceber = {
   saldoVencido: 40,
 };
 
-const gerente: PermissoesContasReceber = { receber: true, estornar: true };
+const gerente: PermissoesContasReceber = { receber: true, estornar: true, gerenciar: true };
 
 function montar(permissoes = gerente, turnoId: string | null = 't1', extra: Partial<ServicoContasReceber> = {}) {
   const servico: ServicoContasReceber = {
@@ -46,6 +46,10 @@ function montar(permissoes = gerente, turnoId: string | null = 't1', extra: Part
     estornar: vi.fn(async () => ({ baixa: baixa({ id: 'b2', tipo: 'ESTORNO', numeroComprovante: 8, baixaOrigemId: 'b1' }), conta: conta(), repetido: false })),
     faixasDeAtraso: vi.fn(async () => faixas),
     nomeCliente: vi.fn(async () => 'Maria da Silva'),
+    vendasPorReferencia: vi.fn(async () => []),
+    gerarDePagamento: vi.fn(),
+    registrarDivergencia: vi.fn(),
+    resolverDivergencia: vi.fn(),
     ...extra,
   };
   render(<ContasReceber servico={servico} permissoes={permissoes} turnoId={turnoId} />);
@@ -139,7 +143,7 @@ describe('Contas a receber', () => {
   });
 
   it('quem só consulta vê o título mas não tem botão de receber nem de estornar', async () => {
-    montar({ receber: false, estornar: false }, 't1', { conta: vi.fn(async () => conta({ baixas: [baixa()], valorRecebido: 10, saldo: 6.9, situacao: 'PARCIAL' })) });
+    montar({ receber: false, estornar: false, gerenciar: false }, 't1', { conta: vi.fn(async () => conta({ baixas: [baixa()], valorRecebido: 10, saldo: 6.9, situacao: 'PARCIAL' })) });
     await abrirTitulo();
     await screen.findByLabelText('Baixas do título');
     expect(screen.queryByRole('button', { name: /Receber parcela/ })).toBeNull();
@@ -182,5 +186,137 @@ describe('Contas a receber', () => {
   it('mostra o erro de carregamento da lista', async () => {
     montar(gerente, 't1', { contas: vi.fn(async () => { throw new ErroApi(403, 'ACESSO_NEGADO', 'Sem permissão.'); }) });
     expect((await screen.findByRole('alert')).textContent).toMatch(/Sem permissão/);
+  });
+});
+
+const vendaPix = {
+  id: 'v9', numero: 9, total: 30,
+  pagamentos: [{ id: 'pg1', meio: 'PIX', valor: 30, referenciaExterna: 'TX-30' }],
+} as unknown as VendaRegistrada;
+const vendaCredito = {
+  id: 'v8', numero: 8, total: 100,
+  pagamentos: [{ id: 'pg2', meio: 'CARTAO_CREDITO', valor: 100, referenciaExterna: 'NSU-1' }],
+} as unknown as VendaRegistrada;
+const transacao = {
+  id: 'tr1', tipo: 'VENDA', status: 'CONCILIADA', meio: 'PIX', referenciaExterna: 'TX-30', dataTransacao: '2026-12-16', valorBruto: 30, taxa: 0.5, valorLiquido: 29.5, vendaId: 'v1',
+} as unknown as TransacaoConciliacao;
+
+describe('Contas a receber: título de cartão e Pix, divergência e conciliação', () => {
+  it('gera título de Pix a partir da referência, em uma parcela', async () => {
+    const gerarDePagamento = vi.fn(async () => conta({ id: 'cr9', numero: 9, origem: 'PIX', vendaNumero: 9 }));
+    const servico = montar(gerente, 't1', { vendasPorReferencia: vi.fn(async () => [vendaPix]), gerarDePagamento });
+    await screen.findByText(/Título 3 · Fiado/);
+    fireEvent.click(screen.getByRole('button', { name: 'Novo título de cartão ou Pix' }));
+    preencher(/Referência do pagamento/, 'TX-30');
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    await screen.findByRole('form', { name: 'Dados do título' });
+    expect(screen.queryByLabelText('Parcelas')).toBeNull();
+    fireEvent.submit(screen.getByRole('form', { name: 'Dados do título' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/intermediário/);
+    preencher(/Intermediário/, 'Banco X');
+    preencher('Taxa total (R$)', '0,30');
+    fireEvent.submit(screen.getByRole('form', { name: 'Dados do título' }));
+    await screen.findByText(/Título 9 gerado para a venda 9/);
+    expect(gerarDePagamento).toHaveBeenCalledWith(
+      expect.objectContaining({ pagamentoId: 'pg1', intermediario: 'Banco X', parcelas: [expect.objectContaining({ valorBruto: 30, taxa: 0.3 })] }),
+    );
+    expect(vi.mocked(servico.faixasDeAtraso).mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('crédito em 3 parcelas divide o bruto e a taxa sem perder centavos e soma os vencimentos por mês', async () => {
+    const gerarDePagamento = vi.fn(async () => conta());
+    montar(gerente, 't1', { vendasPorReferencia: vi.fn(async () => [vendaCredito]), gerarDePagamento });
+    await screen.findByText(/Título 3 · Fiado/);
+    fireEvent.click(screen.getByRole('button', { name: 'Novo título de cartão ou Pix' }));
+    preencher(/Referência do pagamento/, 'NSU-1');
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    await screen.findByRole('form', { name: 'Dados do título' });
+    preencher(/Intermediário/, 'Adquirente Y');
+    preencher('Parcelas', '3');
+    preencher('Primeiro vencimento', '2026-11-30');
+    preencher('Taxa total (R$)', '4,00');
+    fireEvent.submit(screen.getByRole('form', { name: 'Dados do título' }));
+    await waitFor(() => expect(gerarDePagamento).toHaveBeenCalledTimes(1));
+    const parcelas = (gerarDePagamento.mock.calls[0] as unknown as [{ parcelas: { vencimento: string; valorBruto: number; taxa: number }[] }])[0].parcelas;
+    expect(parcelas.map((p) => p.valorBruto)).toEqual([33.34, 33.33, 33.33]);
+    expect(parcelas.map((p) => p.taxa)).toEqual([1.34, 1.33, 1.33]);
+    expect(parcelas.map((p) => p.vencimento)).toEqual(['2026-11-30', '2026-12-30', '2027-01-30']);
+  });
+
+  it('referência sem venda e venda sem cartão ou Pix são avisadas', async () => {
+    const vendasPorReferencia = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'v1', numero: 1, total: 5, pagamentos: [{ id: 'x', meio: 'DINHEIRO', valor: 5, referenciaExterna: null }] }]);
+    montar(gerente, 't1', { vendasPorReferencia });
+    await screen.findByText(/Título 3 · Fiado/);
+    fireEvent.click(screen.getByRole('button', { name: 'Novo título de cartão ou Pix' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/Informe a referência/);
+    preencher(/Referência do pagamento/, 'ZZ');
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    await screen.findByText(/Nenhuma venda encontrada/);
+    fireEvent.submit(screen.getByRole('form', { name: 'Localizar pagamento' }));
+    await screen.findByText(/não tem pagamento em cartão ou Pix/);
+  });
+
+  it('quem não gerencia não vê o botão de novo título nem as divergências', async () => {
+    montar({ receber: true, estornar: false, gerenciar: false });
+    await abrirTitulo();
+    expect(screen.queryByRole('button', { name: 'Novo título de cartão ou Pix' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Divergência parcela/ })).toBeNull();
+  });
+
+  it('registra a divergência da parcela sem mexer no saldo e depois a resolve', async () => {
+    const aberta = { id: 'dv1', parcelaId: 'p1', valorEsperado: 16.9, valorRecebido: 15, diferenca: -1.9, motivo: 'Taxa maior', conciliacaoTransacaoId: null, situacao: 'ABERTA' as const, resolucao: null, resolvidaPor: null, resolvidaEm: null, registradaPor: 'u1', criadoEm: '2026-12-16T16:00:00Z' };
+    let divergencias: ContaReceber['divergencias'] = [];
+    const registrarDivergencia = vi.fn(async () => {
+      divergencias = [aberta];
+      return { divergencia: aberta, conta: conta({ divergencias }), repetido: false };
+    });
+    const resolverDivergencia = vi.fn(async () => {
+      divergencias = [{ ...aberta, situacao: 'RESOLVIDA', resolucao: 'Aceita pela loja' }];
+      return { divergencia: divergencias[0]!, conta: conta({ divergencias }), repetido: false };
+    });
+    montar(gerente, 't1', { conta: vi.fn(async () => conta({ divergencias })), registrarDivergencia, resolverDivergencia });
+    await abrirTitulo();
+    fireEvent.click(screen.getByRole('button', { name: 'Divergência parcela 1' }));
+    preencher('Valor que chegou (R$)', '15,00');
+    fireEvent.submit(screen.getByRole('form', { name: 'Divergência da parcela 1' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/motivo/);
+    preencher('Motivo da divergência', 'Taxa maior');
+    fireEvent.submit(screen.getByRole('form', { name: 'Divergência da parcela 1' }));
+    await screen.findByText(/Divergência registrada na parcela 1.*O saldo não foi alterado/);
+    expect(registrarDivergencia).toHaveBeenCalledWith('cr1', 'p1', expect.objectContaining({ valorRecebido: 15, motivo: 'Taxa maior' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resolver divergência' }));
+    preencher('Decisão tomada', 'Aceita pela loja');
+    fireEvent.submit(screen.getByRole('form', { name: 'Resolver divergência' }));
+    await screen.findByText(/Divergência resolvida\./);
+    expect(resolverDivergencia).toHaveBeenCalledWith('cr1', 'dv1', 'Aceita pela loja');
+    expect((await screen.findByLabelText('Divergências do título')).textContent).toMatch(/resolvida: Aceita pela loja/);
+  });
+
+  it('recebimento em Pix pode vincular a transação conciliada, que preenche referência e valor', async () => {
+    const servico = montar(gerente, 't1', {
+      conta: vi.fn(async () => conta({ origem: 'PIX', clienteId: null, intermediario: 'Banco X', parcelas: [{ ...parcela, saldo: 30, valor: 30, valorBruto: 30 }], saldo: 30 })),
+      transacoesConciliadas: vi.fn(async () => [transacao]),
+    });
+    await screen.findByText(/Título 3 · Fiado/);
+    fireEvent.click(screen.getByText(/Título 3 · Fiado/));
+    await screen.findByLabelText('Parcelas do título');
+    fireEvent.click(screen.getByRole('button', { name: 'Receber parcela 1' }));
+    expect(screen.queryByLabelText(/Transação conciliada/)).toBeNull();
+    preencher('Meio de recebimento', 'PIX');
+    preencher(/Transação conciliada/, 'tr1');
+    expect((screen.getByLabelText(/Referência/) as HTMLInputElement).value).toBe('TX-30');
+    expect((screen.getByLabelText('Valor recebido (R$)') as HTMLInputElement).value).toBe('29,50');
+    fireEvent.submit(screen.getByRole('form', { name: 'Receber parcela 1' }));
+    await waitFor(() => expect(servico.receber).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(servico.receber).mock.calls[0]![2]).toMatchObject({ meio: 'PIX', valor: 29.5, referenciaExterna: 'TX-30', conciliacaoTransacaoId: 'tr1' });
+  });
+
+  it('quitação integral informa título quitado', async () => {
+    montar(gerente, 't1', { receber: vi.fn(async () => ({ baixa: baixa({ valor: 16.9 }), conta: conta({ saldo: 0, situacao: 'QUITADA' }), repetido: false })) });
+    await abrirTitulo();
+    fireEvent.click(screen.getByRole('button', { name: 'Receber parcela 1' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Receber parcela 1' }));
+    await screen.findByText(/Título quitado/);
   });
 });

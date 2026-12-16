@@ -3,14 +3,19 @@ import {
   type BaixaContaReceber,
   type ComprovanteRecebimento,
   type ContaReceber,
+  type DivergenciaContaReceber,
   type FaixasAtrasoReceber,
   type MeioRecebimento,
   type NovoRecebimentoContaReceber,
+  type NovoTituloDePagamento,
   type OrigemContaReceber,
   type ParcelaContaReceber,
   type ResultadoBaixaContaReceber,
+  type ResultadoDivergenciaContaReceber,
   type ResumoContaReceber,
   type SituacaoContaReceber,
+  type TransacaoConciliacao,
+  type VendaRegistrada,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Janela } from '../layout/Janela';
@@ -24,6 +29,17 @@ export interface ServicoContasReceber {
   receber: (contaId: string, parcelaId: string, recebimento: NovoRecebimentoContaReceber) => Promise<ResultadoBaixaContaReceber>;
   estornar: (contaId: string, baixaId: string, estorno: { chaveOperacao: string; motivo: string; turnoId?: string }) => Promise<ResultadoBaixaContaReceber>;
   faixasDeAtraso: () => Promise<FaixasAtrasoReceber>;
+  /** Vendas que têm um pagamento com esta referência (NSU, autorização ou txid). */
+  vendasPorReferencia: (referencia: string) => Promise<VendaRegistrada[]>;
+  gerarDePagamento: (titulo: NovoTituloDePagamento) => Promise<ContaReceber>;
+  registrarDivergencia: (
+    contaId: string,
+    parcelaId: string,
+    divergencia: { chaveOperacao: string; valorRecebido: number; motivo: string; conciliacaoTransacaoId?: string },
+  ) => Promise<ResultadoDivergenciaContaReceber>;
+  resolverDivergencia: (contaId: string, divergenciaId: string, resolucao: string) => Promise<ResultadoDivergenciaContaReceber>;
+  /** Transações de venda já conciliadas desta venda; ausente quando o perfil não consulta a conciliação. */
+  transacoesConciliadas?: (vendaId: string) => Promise<TransacaoConciliacao[]>;
   /** Nome do cliente do título de fiado (cadastro de clientes). */
   nomeCliente: (clienteId: string) => Promise<string>;
 }
@@ -33,6 +49,8 @@ export interface PermissoesContasReceber {
   receber: boolean;
   /** ESTORNO_APROVAR. */
   estornar: boolean;
+  /** FINANCEIRO_GERENCIAR: gerar título de cartão ou Pix e tratar divergências de liquidação. */
+  gerenciar: boolean;
 }
 
 const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.');
@@ -78,6 +96,7 @@ export function ContasReceber({
   const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [aberta, setAberta] = useState<string | null>(null);
+  const [novoTitulo, setNovoTitulo] = useState(false);
 
   const carregar = useCallback(() => {
     const base = { ...(origem ? { origem } : {}), limite: 100 };
@@ -155,6 +174,17 @@ export function ContasReceber({
         <button type="button" onClick={carregar}>
           Atualizar
         </button>
+        {permissoes.gerenciar && (
+          <button
+            type="button"
+            onClick={() => {
+              setNovoTitulo(true);
+              setOk(null);
+            }}
+          >
+            Novo título de cartão ou Pix
+          </button>
+        )}
       </div>
 
       {lista === null ? (
@@ -187,6 +217,18 @@ export function ContasReceber({
             </li>
           ))}
         </ul>
+      )}
+
+      {novoTitulo && (
+        <NovoTitulo
+          servico={servico}
+          aoFechar={() => setNovoTitulo(false)}
+          aoGerar={(conta) => {
+            setNovoTitulo(false);
+            setOk(`Título ${conta.numero} gerado para a venda ${conta.vendaNumero}.`);
+            carregar();
+          }}
+        />
       )}
 
       {aberta && (
@@ -231,17 +273,32 @@ function DetalheConta({
   const [parcelaAberta, setParcelaAberta] = useState<string | null>(null);
   const [baixaEstorno, setBaixaEstorno] = useState<string | null>(null);
   const [comprovante, setComprovante] = useState<ComprovanteRecebimento | null>(null);
+  const [parcelaDivergencia, setParcelaDivergencia] = useState<string | null>(null);
+  const [divergenciaResolvendo, setDivergenciaResolvendo] = useState<string | null>(null);
+  const [conciliadas, setConciliadas] = useState<TransacaoConciliacao[]>([]);
 
   const recarregar = useCallback(() => {
     servico.conta(contaId).then(setConta, (e) => setErro(mensagem(e)));
   }, [servico, contaId]);
   useEffect(recarregar, [recarregar]);
 
+  const vendaDaConta = conta?.vendaId;
+  const origemDaConta = conta?.origem;
+  useEffect(() => {
+    if (!vendaDaConta || origemDaConta === 'FIADO' || !servico.transacoesConciliadas) return;
+    servico.transacoesConciliadas(vendaDaConta).then(
+      (t) => setConciliadas(t.filter((x) => x.tipo === 'VENDA' && x.status === 'CONCILIADA')),
+      () => setConciliadas([]),
+    );
+  }, [servico, vendaDaConta, origemDaConta]);
+
   const depois = (texto: string) => {
     setOk(texto);
     setErro(null);
     setParcelaAberta(null);
     setBaixaEstorno(null);
+    setParcelaDivergencia(null);
+    setDivergenciaResolvendo(null);
     recarregar();
     aoMudar(texto);
   };
@@ -302,7 +359,15 @@ function DetalheConta({
                     {parcelaAberta === p.id ? 'Cancelar recebimento' : `Receber parcela ${p.numero}`}
                   </button>
                 )}
-                {parcelaAberta === p.id && <FormRecebimento servico={servico} conta={conta} parcela={p} turnoId={turnoId} aoReceber={depois} />}
+                {permissoes.gerenciar && (
+                  <button type="button" onClick={() => setParcelaDivergencia(parcelaDivergencia === p.id ? null : p.id)}>
+                    {parcelaDivergencia === p.id ? 'Cancelar divergência' : `Divergência parcela ${p.numero}`}
+                  </button>
+                )}
+                {parcelaAberta === p.id && (
+                  <FormRecebimento servico={servico} conta={conta} parcela={p} turnoId={turnoId} conciliadas={conciliadas} aoReceber={depois} />
+                )}
+                {parcelaDivergencia === p.id && <FormDivergencia servico={servico} conta={conta} parcela={p} conciliadas={conciliadas} aoRegistrar={depois} />}
               </li>
             ))}
           </ul>
@@ -331,6 +396,28 @@ function DetalheConta({
                 </li>
               ))}
             </ul>
+          )}
+
+          {conta.divergencias.length > 0 && (
+            <>
+              <h3>Divergências de liquidação</h3>
+              <ul aria-label="Divergências do título">
+                {conta.divergencias.map((d) => (
+                  <li key={d.id}>
+                    <span>
+                      Parcela {conta.parcelas.find((p) => p.id === d.parcelaId)?.numero ?? '?'} · esperado {reais(d.valorEsperado)} · recebido {reais(d.valorRecebido)} ·
+                      diferença {reais(d.diferenca)} · {d.motivo} · {d.situacao === 'ABERTA' ? 'aberta' : `resolvida: ${d.resolucao ?? ''}`}
+                    </span>{' '}
+                    {permissoes.gerenciar && d.situacao === 'ABERTA' && (
+                      <button type="button" onClick={() => setDivergenciaResolvendo(divergenciaResolvendo === d.id ? null : d.id)}>
+                        {divergenciaResolvendo === d.id ? 'Cancelar resolução' : 'Resolver divergência'}
+                      </button>
+                    )}
+                    {divergenciaResolvendo === d.id && <FormResolucao servico={servico} conta={conta} divergencia={d} aoResolver={depois} />}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
 
           {comprovante && (
@@ -373,21 +460,33 @@ function FormRecebimento({
   conta,
   parcela,
   turnoId,
+  conciliadas,
   aoReceber,
 }: {
   servico: ServicoContasReceber;
   conta: ContaReceber;
   parcela: ParcelaContaReceber;
   turnoId: string | null;
+  conciliadas: TransacaoConciliacao[];
   aoReceber: (texto: string) => void;
 }) {
   const [meio, setMeio] = useState<MeioRecebimento>('DINHEIRO');
   const [valor, setValor] = useState(centavosParaCampo(paraCentavos(parcela.saldo)));
   const [referencia, setReferencia] = useState('');
   const [observacao, setObservacao] = useState('');
+  const [transacaoId, setTransacaoId] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const chavePara = useChavePorConteudo();
+  const comConciliacao = meio !== 'DINHEIRO' && meio !== 'OUTRO' && meio !== 'TRANSFERENCIA' && conciliadas.length > 0;
+
+  function escolherTransacao(id: string) {
+    setTransacaoId(id);
+    const t = conciliadas.find((x) => x.id === id);
+    if (!t) return;
+    setReferencia(t.referenciaExterna);
+    setValor(centavosParaCampo(Math.min(paraCentavos(parcela.saldo), paraCentavos(t.valorLiquido))));
+  }
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -400,11 +499,12 @@ function FormRecebimento({
     setEnviando(true);
     try {
       const resultado = await servico.receber(conta.id, parcela.id, {
-        chaveOperacao: chavePara(JSON.stringify([parcela.id, meio, centavos, referencia.trim(), observacao.trim()])),
+        chaveOperacao: chavePara(JSON.stringify([parcela.id, meio, centavos, referencia.trim(), observacao.trim(), transacaoId])),
         valor: centavos / 100,
         meio,
         ...(referencia.trim() ? { referenciaExterna: referencia.trim() } : {}),
         ...(meio === 'DINHEIRO' && turnoId ? { turnoId } : {}),
+        ...(comConciliacao && transacaoId ? { conciliacaoTransacaoId: transacaoId } : {}),
         ...(observacao.trim() ? { observacao: observacao.trim() } : {}),
       });
       const quitou = resultado.conta.situacao === 'QUITADA';
@@ -436,6 +536,19 @@ function FormRecebimento({
         Valor recebido (R$)
         <input value={valor} onChange={(e) => setValor(e.target.value)} inputMode="decimal" autoComplete="off" />
       </label>
+      {comConciliacao && (
+        <label>
+          Transação conciliada (opcional)
+          <select value={transacaoId} onChange={(e) => escolherTransacao(e.target.value)}>
+            <option value="">Sem vínculo com a conciliação</option>
+            {conciliadas.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.referenciaExterna} · líquido {reais(t.valorLiquido)} · {dia(t.dataTransacao)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {meio !== 'DINHEIRO' && (
         <label>
           Referência {EXIGE_REFERENCIA.includes(meio) ? '(NSU, autorização ou txid)' : '(opcional)'}
@@ -523,5 +636,287 @@ function FormEstorno({
         </button>
       </div>
     </form>
+  );
+}
+
+function FormDivergencia({
+  servico,
+  conta,
+  parcela,
+  conciliadas,
+  aoRegistrar,
+}: {
+  servico: ServicoContasReceber;
+  conta: ContaReceber;
+  parcela: ParcelaContaReceber;
+  conciliadas: TransacaoConciliacao[];
+  aoRegistrar: (texto: string) => void;
+}) {
+  const [valor, setValor] = useState('0,00');
+  const [motivo, setMotivo] = useState('');
+  const [transacaoId, setTransacaoId] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const chavePara = useChavePorConteudo();
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault();
+    const centavos = lerValorEmCentavos(valor);
+    if (centavos === null) return setErro('Valor inválido (ex.: 16,90).');
+    if (motivo.trim().length < 3) return setErro('Informe o motivo da divergência (ao menos 3 caracteres).');
+    setErro(null);
+    setEnviando(true);
+    try {
+      const r = await servico.registrarDivergencia(conta.id, parcela.id, {
+        chaveOperacao: chavePara(JSON.stringify([parcela.id, centavos, motivo.trim(), transacaoId])),
+        valorRecebido: centavos / 100,
+        motivo: motivo.trim(),
+        ...(transacaoId ? { conciliacaoTransacaoId: transacaoId } : {}),
+      });
+      aoRegistrar(`Divergência registrada na parcela ${parcela.numero}: diferença de ${reais(r.divergencia.diferenca)}. O saldo não foi alterado.`);
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <form className="gestao__form" onSubmit={(e) => void enviar(e)} aria-label={`Divergência da parcela ${parcela.numero}`}>
+      <p>Esperado: saldo de {reais(parcela.saldo)}. Informe o que chegou de fato. O registro não altera o saldo.</p>
+      <label>
+        Valor que chegou (R$)
+        <input value={valor} onChange={(e) => setValor(e.target.value)} inputMode="decimal" autoComplete="off" />
+      </label>
+      <label>
+        Motivo da divergência
+        <input value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={200} autoComplete="off" />
+      </label>
+      {conciliadas.length > 0 && (
+        <label>
+          Transação do extrato (opcional)
+          <select value={transacaoId} onChange={(e) => setTransacaoId(e.target.value)}>
+            <option value="">Sem vínculo com a conciliação</option>
+            {conciliadas.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.referenciaExterna} · líquido {reais(t.valorLiquido)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {erro && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {erro}
+        </p>
+      )}
+      <div className="gestao__acoes">
+        <button type="submit" disabled={enviando}>
+          {enviando ? 'Registrando…' : 'Registrar divergência'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function FormResolucao({
+  servico,
+  conta,
+  divergencia,
+  aoResolver,
+}: {
+  servico: ServicoContasReceber;
+  conta: ContaReceber;
+  divergencia: DivergenciaContaReceber;
+  aoResolver: (texto: string) => void;
+}) {
+  const [resolucao, setResolucao] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault();
+    if (resolucao.trim().length < 3) return setErro('Informe a decisão tomada (ao menos 3 caracteres).');
+    setErro(null);
+    setEnviando(true);
+    try {
+      await servico.resolverDivergencia(conta.id, divergencia.id, resolucao.trim());
+      aoResolver('Divergência resolvida.');
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <form className="gestao__form" onSubmit={(e) => void enviar(e)} aria-label="Resolver divergência">
+      <label>
+        Decisão tomada
+        <input value={resolucao} onChange={(e) => setResolucao(e.target.value)} maxLength={200} autoComplete="off" />
+      </label>
+      {erro && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {erro}
+        </p>
+      )}
+      <div className="gestao__acoes">
+        <button type="submit" disabled={enviando}>
+          {enviando ? 'Resolvendo…' : 'Confirmar resolução'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const hojeIso = () => new Date().toLocaleDateString('sv-SE');
+/** Soma meses a uma data AAAA-MM-DD, mantendo o dia ou o último dia do mês de destino. */
+function somarMeses(iso: string, meses: number): string {
+  const [a, m, d] = iso.split('-').map(Number) as [number, number, number];
+  const ultimo = new Date(Date.UTC(a, m - 1 + meses + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(a, m - 1 + meses, Math.min(d, ultimo))).toISOString().slice(0, 10);
+}
+/** Divide `total` (centavos) em `n` partes; o resto vai nas primeiras parcelas. */
+function dividir(total: number, n: number): number[] {
+  const base = Math.floor(total / n);
+  const resto = total - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < resto ? 1 : 0));
+}
+
+const MEIOS_TITULO = ['PIX', 'CARTAO_DEBITO', 'CARTAO_CREDITO'];
+
+function NovoTitulo({ servico, aoFechar, aoGerar }: { servico: ServicoContasReceber; aoFechar: () => void; aoGerar: (conta: ContaReceber) => void }) {
+  const [referencia, setReferencia] = useState('');
+  const [venda, setVenda] = useState<VendaRegistrada | null>(null);
+  const [pagamentoId, setPagamentoId] = useState('');
+  const [intermediario, setIntermediario] = useState('');
+  const [parcelas, setParcelas] = useState('1');
+  const [vencimento, setVencimento] = useState(hojeIso());
+  const [taxa, setTaxa] = useState('0,00');
+  const [liquidado, setLiquidado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const chavePara = useChavePorConteudo();
+
+  const candidatos = (venda?.pagamentos ?? []).filter((p) => MEIOS_TITULO.includes(p.meio));
+  const pagamento = candidatos.find((p) => p.id === pagamentoId) ?? null;
+
+  async function localizar(e: FormEvent) {
+    e.preventDefault();
+    if (!referencia.trim()) return setErro('Informe a referência do pagamento (NSU, autorização ou txid).');
+    setErro(null);
+    setOcupado(true);
+    try {
+      const achadas = await servico.vendasPorReferencia(referencia.trim());
+      const v = achadas[0] ?? null;
+      setVenda(v);
+      const escolhidos = (v?.pagamentos ?? []).filter((p) => MEIOS_TITULO.includes(p.meio));
+      setPagamentoId((escolhidos.find((p) => p.referenciaExterna?.toLowerCase() === referencia.trim().toLowerCase()) ?? escolhidos[0])?.id ?? '');
+      if (!v) setErro('Nenhuma venda encontrada com essa referência.');
+      else if (escolhidos.length === 0) setErro('A venda não tem pagamento em cartão ou Pix.');
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function gerar(e: FormEvent) {
+    e.preventDefault();
+    if (!pagamento) return;
+    const n = pagamento.meio === 'CARTAO_CREDITO' ? Number(parcelas) : 1;
+    if (!Number.isInteger(n) || n < 1 || n > 12) return setErro('O cartão de crédito aceita de 1 a 12 parcelas.');
+    if (intermediario.trim().length < 2) return setErro('Informe o intermediário que paga a loja (adquirente ou PSP).');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento)) return setErro('Informe a data do primeiro vencimento.');
+    const taxaCentavos = lerValorEmCentavos(taxa);
+    if (taxaCentavos === null) return setErro('Taxa inválida (ex.: 1,50).');
+    const brutos = dividir(paraCentavos(pagamento.valor), n);
+    const taxas = dividir(taxaCentavos, n);
+    if (brutos.some((b, i) => (taxas[i] as number) >= b)) return setErro('A taxa de cada parcela deve ser menor que o valor da parcela.');
+    setErro(null);
+    setOcupado(true);
+    try {
+      const conta = await servico.gerarDePagamento({
+        pagamentoId: pagamento.id,
+        chaveOperacao: chavePara(JSON.stringify([pagamento.id, intermediario.trim(), n, vencimento, taxaCentavos, liquidado])),
+        intermediario: intermediario.trim(),
+        ...(liquidado ? { liquidado: true, dataLiquidacao: hojeIso() } : {}),
+        parcelas: brutos.map((b, i) => ({
+          vencimento: somarMeses(vencimento, i),
+          valorBruto: b / 100,
+          taxa: (taxas[i] as number) / 100,
+        })),
+      });
+      aoGerar(conta);
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Janela titulo="Novo título de cartão ou Pix" aoFechar={aoFechar}>
+      {erro && (
+        <p role="alert" className="estado estado--erro">
+          ✖ {erro}
+        </p>
+      )}
+      <form className="gestao__form" onSubmit={(e) => void localizar(e)} aria-label="Localizar pagamento">
+        <label>
+          Referência do pagamento (NSU, autorização ou txid)
+          <input value={referencia} onChange={(e) => setReferencia(e.target.value)} autoComplete="off" />
+        </label>
+        <div className="gestao__acoes">
+          <button type="submit" disabled={ocupado}>
+            Localizar venda
+          </button>
+        </div>
+      </form>
+      {venda && candidatos.length > 0 && (
+        <form className="gestao__form" onSubmit={(e) => void gerar(e)} aria-label="Dados do título">
+          <p>
+            Venda {venda.numero} · total {reais(venda.total)}
+          </p>
+          <label>
+            Pagamento
+            <select value={pagamentoId} onChange={(e) => setPagamentoId(e.target.value)}>
+              {candidatos.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {MEIOS[p.meio as MeioRecebimento] ?? p.meio} · {reais(p.valor)}
+                  {p.referenciaExterna ? ` · ${p.referenciaExterna}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Intermediário (adquirente ou PSP)
+            <input value={intermediario} onChange={(e) => setIntermediario(e.target.value)} maxLength={40} autoComplete="off" />
+          </label>
+          {pagamento?.meio === 'CARTAO_CREDITO' && (
+            <label>
+              Parcelas
+              <input value={parcelas} onChange={(e) => setParcelas(e.target.value)} inputMode="numeric" autoComplete="off" />
+            </label>
+          )}
+          <label>
+            Primeiro vencimento
+            <input type="date" value={vencimento} onChange={(e) => setVencimento(e.target.value)} />
+          </label>
+          <label>
+            Taxa total (R$)
+            <input value={taxa} onChange={(e) => setTaxa(e.target.value)} inputMode="decimal" autoComplete="off" />
+          </label>
+          <label>
+            <input type="checkbox" checked={liquidado} onChange={(e) => setLiquidado(e.target.checked)} /> Já liquidado (nasce quitado, sem saldo em aberto)
+          </label>
+          <div className="gestao__acoes">
+            <button type="submit" disabled={ocupado}>
+              {ocupado ? 'Gerando…' : 'Gerar título'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Janela>
   );
 }

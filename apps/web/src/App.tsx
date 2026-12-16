@@ -13,6 +13,7 @@ import {
   clienteRelatorios,
   type RelatorioOrigem as OrigemRelatorio,
   clientePromocoes,
+  clienteConciliacao,
   clienteVendas,
   consultarSaude,
   classificarFalhaDeAcesso,
@@ -366,7 +367,16 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const servicoReceber = useMemo<ServicoContasReceber>(() => {
     const cr = clienteContasReceber(sessao.loja.id, token, API_URL);
     const cli = clienteClientes(sessao.loja.id, token, API_URL);
-    return { ...cr, faixasDeAtraso: () => cr.faixasDeAtraso(), nomeCliente: async (id) => (await cli.cliente(id)).nome };
+    const vendas = clienteVendas(sessao.loja.id, token, API_URL);
+    const conc = clienteConciliacao(sessao.loja.id, token, API_URL);
+    const consultaConciliacao = temPermissao(sessao, 'CONCILIACAO_GERENCIAR') || temPermissao(sessao, 'RELATORIO_CONSULTAR');
+    return {
+      ...cr,
+      faixasDeAtraso: () => cr.faixasDeAtraso(),
+      nomeCliente: async (id) => (await cli.cliente(id)).nome,
+      vendasPorReferencia: (referencia) => vendas.vendas({ referenciaPagamento: referencia }),
+      ...(consultaConciliacao ? { transacoesConciliadas: async (vendaId: string) => (await conc.transacoes({ status: 'CONCILIADA' })).filter((t) => t.vendaId === vendaId) } : {}),
+    };
   }, [sessao.loja.id, token]);
   const servicoClientes = useMemo<ServicoClientes>(() => clienteClientes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
@@ -487,7 +497,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         ))}
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
       {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
-      {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
+      {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
       {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
