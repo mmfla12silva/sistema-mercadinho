@@ -45,7 +45,10 @@ export type Permissao =
   | 'ALCADA_SUPERIOR'
   | 'COMPRA_GERENCIAR'
   | 'COMPRA_APROVAR'
-  | 'CONCILIACAO_GERENCIAR';
+  | 'CONCILIACAO_GERENCIAR'
+  | 'CLIENTE_CADASTRAR'
+  | 'CLIENTE_GERENCIAR'
+  | 'FINANCEIRO_CONSULTAR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
