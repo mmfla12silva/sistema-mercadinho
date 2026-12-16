@@ -10,7 +10,7 @@ A versão Web/PWA (navegador no computador ou no celular), conectada a um sistem
 2. Cadastrar um produto, com preço e código de barras.
 3. Abrir o caixa com um fundo inicial.
 4. Vender pelo leitor de código de barras (por exemplo, `2*código` para duas unidades) e receber em dinheiro, com cálculo de troco.
-5. Fechar o turno: o sistema calcula o dinheiro esperado (fundo + vendas), recebe o valor contado e **exige uma justificativa quando há diferença**.
+5. Fechar o turno: o operador conta o dinheiro **sem ver o esperado**, informa o valor, e o sistema mostra esperado e diferença ao fechar, **exigindo justificativa quando há diferença**.
 6. Consultar o resultado nas telas **Financeiro** e **Painel gerencial**, que mostram os mesmos números (entradas de caixa, vendas, tíquete médio).
 
 Depois disso, também foram percorridos com o sistema real:
@@ -47,10 +47,7 @@ Numa queda real da API, o sistema passou para "Sem conexão (modo offline)" na h
 
 Este teste de queda foi feito só na contagem de estoque. A venda sem rede (contingência do caixa) e o fechamento de turno com pendências não foram repetidos neste teste.
 
-## O que precisamos que a loja decida
-
-1. **Sessão ao recarregar a página.** Hoje, apertar F5 no navegador volta para a tela de entrada, e o operador precisa entrar de novo. Isso protege o acesso, mas atrapalha no balcão. A loja prefere manter a sessão por um período?
-2. **Contagem do dinheiro no fechamento.** O campo "Valor contado" já vem preenchido com o valor esperado. Isso agiliza, mas pode levar o operador a confirmar sem contar. A loja prefere o campo vazio, para contagem às cegas?
+## Decisões da loja (todas com a recomendação padrão aprovada)
 
 ### Decisões já aprovadas (recomendação padrão)
 
@@ -61,6 +58,11 @@ Este teste de queda foi feito só na contagem de estoque. A venda sem rede (cont
 | Excedente na devolução de fiado | Restituir ao cliente pelos meios em que ele pagou |
 | Identificação do cliente fora do fiado | Opcional; obrigatória só no fiado. Venda avulsa é permitida |
 | Critério de custo | Custo médio ponderado |
+| Sessão ao recarregar a página (F5) | Mantém a sessão na aba; fechar a aba encerra |
+| Contagem do dinheiro no fechamento | Às cegas: campo vazio e valor esperado oculto até fechar |
+| Limite de sangria | R$ 200,00 sem autorização (a loja ajusta) |
+| Saldo negativo de estoque | Permitido; a divergência vai para contagem e ajuste |
+| Aprovação do próprio pedido de ajuste | Quem pediu não aprova; só quem tem alçada superior |
 
 A loja pode pedir mudança depois; ela vale para vendas futuras e preserva títulos e fechamentos já emitidos.
 

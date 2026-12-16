@@ -79,6 +79,7 @@ Tudo o que o aparelho guarda fica sob chave de **loja e usuário**. Além disso 
 - **Entrar**: o que sobrou de outros usuários ou lojas (por exemplo, janela fechada sem sair) é apagado; as pendências
   deles continuam guardadas só para eles.
 - Desktop: o token fica no cofre cifrado do sistema e é apagado ao sair ou quando a API o recusa (401).
+- Web/PWA: a sessão fica só na aba (`sessionStorage`), para sobreviver ao F5; fechar a aba, sair ou um 401 da API a apagam. Não vai para o `localStorage` nem é compartilhada entre abas. A API revalida o token a cada reabertura.
 - Pendência de outro operador não é exibida nem enviada pelo usuário seguinte.
 
 Limite conhecido: o navegador não cifra IndexedDB em repouso. Em aparelho compartilhado, use perfil de navegador por

@@ -458,6 +458,33 @@ class AjusteEstoqueIntegracaoTest {
         assertThatThrownBy(() -> jdbc.update("delete from estoque_movimento where origem_id = ?", uuid)).hasMessageContaining("imutável");
     }
 
+    // ---------- segregação: quem pediu não aprova (decisão padrão da loja) ----------
+
+    @Test
+    void quemPediuNaoAprovaOProprioAjusteSalvoComAlcadaSuperiorEFicaAuditado() throws Exception {
+        receber(arroz, "10", "r-seg");
+        String idGerente = registrar(gerente, loja1, "seg-1", "CONTAGEM", arroz, "8", "Contagem do gerente")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+
+        // o gerente não aprova o que ele mesmo pediu; nada muda no saldo
+        aprovar(gerente, loja1, idGerente).andExpect(status().isForbidden()).andExpect(jsonPath("$.codigo").value("APROVACAO_PROPRIA_PROIBIDA"));
+        assertThat(saldo(arroz)).isEqualByComparingTo("10");
+        assertThat(movimentosDeAjuste()).isZero();
+
+        // outra pessoa com permissão de aprovar decide normalmente
+        String outroGerente = entrar(criarUsuario(loja1, PerfisPadrao.GERENTE), loja1);
+        aprovar(outroGerente, loja1, idGerente).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO"));
+        assertThat(saldo(arroz)).isEqualByComparingTo("8");
+
+        // com alçada superior (administrador) a autoaprovação é permitida e deixa marca na auditoria
+        String admin = entrar(criarUsuario(loja1, PerfisPadrao.ADMINISTRADOR), loja1);
+        String idAdmin = registrar(admin, loja1, "seg-2", "CONTAGEM", arroz, "6", "Contagem do dono")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        aprovar(admin, loja1, idAdmin).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO"));
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'AJUSTE_ESTOQUE_APROVADO' "
+                + "and detalhe like '%autoaprovado=true%'", Integer.class, loja1)).isEqualTo(1);
+    }
+
     // ---------- apoio ----------
 
     ResultActions registrar(String token, UUID loja, String chave, String tipo, UUID produto, String quantidade, String motivo) throws Exception {

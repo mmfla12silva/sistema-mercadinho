@@ -101,7 +101,7 @@ Registre aqui o que impede a liberação. Item impeditivo resolvido ganha data e
 | 2 | Entregar Desktop (#21, #22, #23) | Sim, se o Desktop fizer parte do piloto | equipe | aberto |
 | 3 | Decidir se o piloto emite documento fiscal e escolher o emissor (DISC-02, #2) | Sim | responsável fiscal | aberto |
 | 4 | Ambiente de homologação separado (dev, homologação, produção) e ensaio de restauração nele | Sim | operação | aberto |
-| 5 | Decisões da loja ainda sem resposta: limite de sangria, política de saldo negativo, aprovação do próprio pedido de ajuste | A confirmar | loja | aberto |
+| 5 | Decisões da loja: limite de sangria (R$ 200,00), saldo negativo (permitido) e aprovação do próprio pedido de ajuste (quem pediu não aprova, salvo alçada superior) seguem a recomendação padrão aprovada (`docs/plano-decisoes-padrao-itens-abertos.md`) | Aprovada (padrão) | loja | a homologar na loja |
 | 6 | Contingência (#30): decidir terminais e meios permitidos sem rede, se haverá fechamento provisório com pendências (hoje o turno fica aberto) e como tratar vendas avulsas em contingência (#34); política de fiado em devolução parcial. O código está pronto com tudo desligado por padrão | A confirmar | loja | aberto |
 | 7 | Aparelhos, leitor e impressora do piloto definidos e disponíveis | Sim | loja | aberto |
 

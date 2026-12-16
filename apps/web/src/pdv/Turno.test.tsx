@@ -36,11 +36,14 @@ const conc = { turnoId: 't1', status: 'ABERTO', fundoInicial: 100, totalVendas: 
 const fech = { esperado: 180, contado: 175, diferenca: -5, totalCartaoDebito: 10, totalCartaoCredito: 0, totalPix: 20 } as FechamentoTurno;
 
 describe('FecharTurno', () => {
-  it('mostra o esperado, pede justificativa quando a API exige e exibe a diferença', async () => {
+  it('fecha às cegas (campo vazio, esperado oculto), pede justificativa quando a API exige e exibe o esperado e a diferença depois', async () => {
     const fecharTurno = vi.fn().mockRejectedValueOnce(new ErroApi(422, 'JUSTIFICATIVA_OBRIGATORIA', 'x')).mockResolvedValue(fech);
     const aoFechar = vi.fn();
     render(<FecharTurno turno={turno} caixa={{ conciliacao: vi.fn(async () => conc), fecharTurno }} aoFechar={aoFechar} aoVoltar={vi.fn()} />);
-    expect(await screen.findByText(/Dinheiro esperado: R\$\s180,00/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Fechar turno' }) as HTMLButtonElement).disabled).toBe(false));
+    expect((screen.getByLabelText('Valor contado no caixa (R$)') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText(/Dinheiro esperado/)).toBeNull();
+    expect(screen.queryByText(/180,00/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Valor contado no caixa (R$)'), { target: { value: '175' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Fechar turno' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/exige justificativa/));
@@ -49,6 +52,7 @@ describe('FecharTurno', () => {
     expect((await screen.findByTestId('diferenca')).textContent).toMatch(/-R\$\s5,00/);
     expect(fecharTurno.mock.calls[1]![1]).toMatchObject({ valorContado: 175, justificativa: 'troco errado' });
     expect(fecharTurno.mock.calls[1]![1].chaveOperacao).not.toBe(fecharTurno.mock.calls[0]![1].chaveOperacao);
+    expect(screen.getByText(/Esperado R\$\s180,00/)).toBeTruthy();
     fireEvent.click(screen.getByText('Concluir'));
     expect(aoFechar).toHaveBeenCalled();
   });

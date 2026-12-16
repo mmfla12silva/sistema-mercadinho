@@ -40,12 +40,16 @@ export function AprovacaoAjustes({
   servico,
   podeDecidir,
   podeAlcadaSuperior = false,
+  usuarioId,
 }: {
   servico: ServicoAjustes;
   podeDecidir: boolean;
   /** Quem tem ALCADA_SUPERIOR aprova ajustes acima da alçada da loja. */
   podeAlcadaSuperior?: boolean;
+  /** Quem pediu o ajuste não o aprova (só com alçada superior); a API recusa a autoaprovação. */
+  usuarioId?: string;
 }) {
+  const proprio = (a: AjusteEstoque) => !!usuarioId && a.solicitanteId === usuarioId;
   const [status, setStatus] = useState<StatusAjusteEstoque | ''>('PENDENTE');
   const [lista, setLista] = useState<AjusteEstoque[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -154,6 +158,9 @@ export function AprovacaoAjustes({
                     Este ajuste passa da alçada da loja. Só quem tem alçada superior pode aprová-lo; você ainda pode rejeitar.
                   </span>
                 )}
+                {podeDecidir && a.status === 'PENDENTE' && proprio(a) && !podeAlcadaSuperior && (
+                  <span className="gestao__dica">Você pediu este ajuste: outra pessoa precisa aprová-lo. Você ainda pode rejeitar.</span>
+                )}
                 {podeDecidir && a.status === 'PENDENTE' && (
                   <>
                     <span className="gestao__dica">
@@ -163,7 +170,7 @@ export function AprovacaoAjustes({
                     <div className="gestao__acoes">
                       <button
                         type="button"
-                        disabled={ocupado === a.id || (a.exigeAlcadaSuperior === true && !podeAlcadaSuperior)}
+                        disabled={ocupado === a.id || (a.exigeAlcadaSuperior === true && !podeAlcadaSuperior) || (proprio(a) && !podeAlcadaSuperior)}
                         onClick={() => void aprovar(a)}
                       >
                         Aprovar {a.sku}

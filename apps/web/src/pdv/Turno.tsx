@@ -1,6 +1,6 @@
 import { ErroApi, type ConciliacaoTurno, type FechamentoTurno, type NovaAberturaCaixa, type NovoFechamentoTurno, type TurnoCaixa } from '@mercadinho/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { centavosParaCampo, formatarMoeda, lerValorEmCentavos } from './dinheiro';
+import { formatarMoeda, lerValorEmCentavos } from './dinheiro';
 import { novaChaveOperacao } from './venda';
 
 const reais = (valor: number): string => formatarMoeda(Math.round(valor * 100));
@@ -66,7 +66,7 @@ export interface ServicoFechamento {
   fecharTurno: (turnoId: string, f: NovoFechamentoTurno) => Promise<FechamentoTurno>;
 }
 
-/** Fechamento (CX-02): mostra o esperado calculado pela API, recebe o contado e a justificativa quando a API exige. */
+/** Fechamento (CX-02): contagem às cegas. O esperado só aparece depois do fechamento; a API exige justificativa quando há diferença. */
 export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: TurnoCaixa; caixa: ServicoFechamento; aoFechar: () => void; aoVoltar: () => void }) {
   const [conciliacao, setConciliacao] = useState<ConciliacaoTurno | null>(null);
   const [contado, setContado] = useState('');
@@ -80,7 +80,7 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
     let ativo = true;
     caixa
       .conciliacao(turno.id)
-      .then((c) => ativo && (setConciliacao(c), setContado(centavosParaCampo(Math.round(c.esperado * 100)))))
+      .then((c) => ativo && setConciliacao(c))
       .catch((e: unknown) => ativo && setErro(mensagem(e)));
     return () => {
       ativo = false;
@@ -131,18 +131,10 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
   return (
     <form className="entrada" onSubmit={(e) => void enviar(e)} aria-label="Fechar turno">
       <h2>Fechar turno · {turno.terminal}</h2>
-      {conciliacao ? (
-        <ul className="conferencia">
-          <li>Fundo inicial: {reais(conciliacao.fundoInicial)}</li>
-          <li>Vendas em dinheiro: {reais(conciliacao.totalVendas)}</li>
-          <li>Suprimentos: {reais(conciliacao.totalSuprimentos)} · Sangrias: {reais(conciliacao.totalSangrias)}</li>
-          <li>Devoluções: {reais(conciliacao.totalDevolucoes)}</li>
-          <li>Recebimentos de fiado e títulos em dinheiro: {reais(conciliacao.totalRecebimentos)}</li>
-          <li><strong>Dinheiro esperado: {reais(conciliacao.esperado)}</strong></li>
-        </ul>
-      ) : (
-        !erro && <p>Calculando o esperado…</p>
-      )}
+      <p className="gestao__dica">
+        Conte o dinheiro da gaveta e informe o valor. O valor esperado só aparece depois do fechamento (contagem às cegas).
+      </p>
+      {!conciliacao && !erro && <p>Preparando o fechamento…</p>}
       {conciliacao && conciliacao.sangriasPendentes > 0 && (
         <p role="alert" className="estado estado--alerta">⚠ Há sangria pendente de autorização: o turno não fecha até ser decidida.</p>
       )}

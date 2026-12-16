@@ -94,6 +94,21 @@ describe('Aprovação de ajustes de estoque', () => {
     expect(screen.queryByText(/Só quem tem alçada superior/)).toBeNull();
   });
 
+  it('quem pediu o ajuste não o aprova (só com alçada superior), mas pode rejeitar', async () => {
+    const servico = montar(true, {}, [ajuste({ solicitanteId: 'eu' })]);
+    cleanup();
+    render(<AprovacaoAjustes servico={servico} podeDecidir usuarioId="eu" />);
+    expect(await screen.findByText(/Você pediu este ajuste: outra pessoa precisa aprová-lo/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Aprovar CAFE500' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Rejeitar CAFE500' }) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    render(<AprovacaoAjustes servico={servico} podeDecidir usuarioId="eu" podeAlcadaSuperior />);
+    expect(((await screen.findByRole('button', { name: 'Aprovar CAFE500' })) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    render(<AprovacaoAjustes servico={servico} podeDecidir usuarioId="outro" />);
+    expect(((await screen.findByRole('button', { name: 'Aprovar CAFE500' })) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('quem não decide vê os ajustes sem aprovar nem rejeitar', async () => {
     montar(false);
     await screen.findByText(/Contagem · Café/);
