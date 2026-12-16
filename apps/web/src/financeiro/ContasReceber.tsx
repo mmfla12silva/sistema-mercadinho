@@ -449,7 +449,7 @@ function DetalheConta({
 }
 
 /** Chave de idempotência por tentativa: o reenvio do mesmo conteúdo reaproveita a chave; mudou algo, nasce outra. */
-function useChavePorConteudo() {
+export function useChavePorConteudo() {
   const ultima = useRef<{ assinatura: string; chave: string } | null>(null);
   return (assinatura: string) => {
     if (!ultima.current || ultima.current.assinatura !== assinatura) ultima.current = { assinatura, chave: novaChaveOperacao() };
@@ -771,15 +771,15 @@ function FormResolucao({
   );
 }
 
-const hojeIso = () => new Date().toLocaleDateString('sv-SE');
+export const hojeIso = () => new Date().toLocaleDateString('sv-SE');
 /** Soma meses a uma data AAAA-MM-DD, mantendo o dia ou o último dia do mês de destino. */
-function somarMeses(iso: string, meses: number): string {
+export function somarMeses(iso: string, meses: number): string {
   const [a, m, d] = iso.split('-').map(Number) as [number, number, number];
   const ultimo = new Date(Date.UTC(a, m - 1 + meses + 1, 0)).getUTCDate();
   return new Date(Date.UTC(a, m - 1 + meses, Math.min(d, ultimo))).toISOString().slice(0, 10);
 }
 /** Divide `total` (centavos) em `n` partes; o resto vai nas primeiras parcelas. */
-function dividir(total: number, n: number): number[] {
+export function dividir(total: number, n: number): number[] {
   const base = Math.floor(total / n);
   const resto = total - base * n;
   return Array.from({ length: n }, (_, i) => base + (i < resto ? 1 : 0));
