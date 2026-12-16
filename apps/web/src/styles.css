@@ -688,3 +688,8 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
   .shell__cabecalho .operador { gap: 0.2rem; }
   .shell__marca-compacta .shell__loja { display: inline-block; max-width: 3.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 }
+
+/* Identificação do cliente no pagamento: recolhida fora do fiado, aberta no fiado ou com cliente escolhido. */
+.pdv__modal-caixa .pdv__cliente { margin: 0.75rem 0; display: grid; gap: 0.5rem; }
+.pdv__modal-caixa .pdv__cliente > summary { font-weight: 650; cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
+.pdv__modal-caixa .pdv__cliente[open] > summary { margin-bottom: var(--esp-1); }
