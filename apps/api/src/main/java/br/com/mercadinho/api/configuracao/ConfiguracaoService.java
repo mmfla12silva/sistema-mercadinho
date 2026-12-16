@@ -4,9 +4,15 @@ import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.comum.NegocioException;
 import java.math.BigDecimal;
+import br.com.mercadinho.api.financeiro.CalendarioExpediente;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -53,6 +59,17 @@ public class ConfiguracaoService {
     }
 
     public record MeioPagamento(String meio, boolean ativo) {
+    }
+
+    /** Data sem expediente cadastrada pela loja (feriado municipal, recesso). */
+    public record DiaSemExpediente(LocalDate data, String descricao) {
+    }
+
+    /**
+     * Dias sem expediente da loja além de domingos e feriados nacionais: datas avulsas e dias da semana ISO
+     * (1 = segunda ... 6 = sábado).
+     */
+    public record CalendarioLoja(List<DiaSemExpediente> datas, List<Integer> diasSemana) {
     }
 
     public record Terminal(UUID id, String codigo, String nome, boolean ativo, OffsetDateTime criadoEm) {
@@ -140,6 +157,134 @@ public class ConfiguracaoService {
         auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_POLITICA_DEVOLUCAO_FIADO", "LOJA_POLITICA", lojaId.toString(),
                 "excedente=" + anterior + "->" + vigente);
         return vigente;
+    }
+
+    // ---------- calendário de expediente ----------
+
+    private static final int MAX_DATAS_SEM_EXPEDIENTE = 400;
+
+    public CalendarioLoja calendario(UUID lojaId) {
+        List<DiaSemExpediente> datas = jdbc.sql("""
+                select data, descricao from loja_dia_sem_expediente where loja_id = :l order by data
+                """).param("l", lojaId).query(DiaSemExpediente.class).list();
+        List<Integer> semana = jdbc.sql("select dia_semana from loja_semana_sem_expediente where loja_id = :l order by 1")
+                .param("l", lojaId).query(Integer.class).list();
+        return new CalendarioLoja(datas, semana);
+    }
+
+    /** Calendário no formato usado para calcular vencimentos. */
+    public CalendarioExpediente.Calendario calendarioExpediente(UUID lojaId) {
+        CalendarioLoja c = calendario(lojaId);
+        Set<LocalDate> datas = new HashSet<>();
+        c.datas().forEach(d -> datas.add(d.data()));
+        Set<DayOfWeek> semana = new HashSet<>();
+        c.diasSemana().forEach(d -> semana.add(DayOfWeek.of(d)));
+        return new CalendarioExpediente.Calendario(datas, semana);
+    }
+
+    /**
+     * Substitui o calendário de expediente da loja. Vale para vencimentos futuros: os títulos já emitidos mantêm a
+     * data gravada. A loja mantém ao menos um dia da semana (de segunda a sábado) com expediente. Auditado com o
+     * calendário anterior e o novo.
+     */
+    @Transactional
+    public CalendarioLoja definirCalendario(SessaoUsuario ator, List<DiaSemExpediente> datasPedidas, List<Integer> semanaPedida) {
+        UUID lojaId = ator.lojaId();
+        List<DiaSemExpediente> datasIn = datasPedidas == null ? List.of() : datasPedidas;
+        List<Integer> semanaIn = semanaPedida == null ? List.of() : semanaPedida;
+        if (datasIn.size() > MAX_DATAS_SEM_EXPEDIENTE) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CALENDARIO_INVALIDO",
+                    "Informe até " + MAX_DATAS_SEM_EXPEDIENTE + " datas sem expediente.");
+        }
+        Map<LocalDate, String> datas = new java.util.TreeMap<>();
+        for (DiaSemExpediente d : datasIn) {
+            String descricao = d == null || d.descricao() == null ? "" : d.descricao().trim();
+            if (d == null || d.data() == null || descricao.isEmpty() || descricao.length() > 80) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "CALENDARIO_INVALIDO",
+                        "Cada data sem expediente precisa da data e de uma descrição de até 80 caracteres.");
+            }
+            if (datas.put(d.data(), descricao) != null) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "CALENDARIO_INVALIDO",
+                        "A data " + d.data() + " foi informada mais de uma vez.");
+            }
+        }
+        TreeSet<Integer> semana = new TreeSet<>();
+        for (Integer d : semanaIn) {
+            if (d == null || d < 1 || d > 6) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "CALENDARIO_INVALIDO",
+                        "O dia da semana vai de 1 (segunda) a 6 (sábado); o domingo já é dia sem expediente.");
+            }
+            semana.add(d);
+        }
+        if (semana.size() >= 6) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "CALENDARIO_INVALIDO",
+                    "A loja precisa manter ao menos um dia da semana com expediente.");
+        }
+        travarLoja(lojaId);
+        CalendarioLoja anterior = calendario(lojaId);
+        jdbc.sql("delete from loja_dia_sem_expediente where loja_id = :l").param("l", lojaId).update();
+        jdbc.sql("delete from loja_semana_sem_expediente where loja_id = :l").param("l", lojaId).update();
+        for (var e : datas.entrySet()) {
+            jdbc.sql("""
+                    insert into loja_dia_sem_expediente (loja_id, data, descricao, atualizado_por) values (:l, :d, :t, :op)
+                    """).param("l", lojaId).param("d", e.getKey()).param("t", e.getValue()).param("op", ator.usuarioId()).update();
+        }
+        for (Integer d : semana) {
+            jdbc.sql("insert into loja_semana_sem_expediente (loja_id, dia_semana, atualizado_por) values (:l, :d, :op)")
+                    .param("l", lojaId).param("d", d).param("op", ator.usuarioId()).update();
+        }
+        CalendarioLoja depois = calendario(lojaId);
+        if (!anterior.equals(depois)) {
+            auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_CALENDARIO_EXPEDIENTE", "LOJA_POLITICA", lojaId.toString(),
+                    "datas=" + datasTexto(anterior) + "->" + datasTexto(depois) + "; diasSemana=" + anterior.diasSemana()
+                            + "->" + depois.diasSemana());
+        }
+        return depois;
+    }
+
+    private static String datasTexto(CalendarioLoja c) {
+        return c.datas().stream().map(d -> d.data() + " " + d.descricao()).toList().toString();
+    }
+
+    // ---------- identificação obrigatória por valor ----------
+
+    /** Valor a partir do qual a venda exige cliente identificado; nulo = identificação opcional fora do fiado (padrão). */
+    public BigDecimal identificacaoValorMinimo(UUID lojaId) {
+        return jdbc.sql("select valor_minimo from loja_politica_identificacao where loja_id = :l").param("l", lojaId)
+                .query(BigDecimal.class).optional().orElse(null);
+    }
+
+    /**
+     * Grava (ou, com nulo, retira) o valor a partir do qual a venda exige cliente identificado e com cadastro válido.
+     * Vale para vendas futuras e é auditada com o valor anterior e o novo.
+     */
+    @Transactional
+    public BigDecimal definirIdentificacaoValorMinimo(SessaoUsuario ator, BigDecimal valorMinimo) {
+        UUID lojaId = ator.lojaId();
+        BigDecimal novo = null;
+        if (valorMinimo != null) {
+            novo = valor(valorMinimo, "valorMinimo", false);
+            if (novo.signum() == 0) {
+                throw new NegocioException(HttpStatus.BAD_REQUEST, "VALOR_INVALIDO",
+                        "valorMinimo deve ser maior que zero; para voltar à identificação opcional, envie nulo.");
+            }
+        }
+        travarLoja(lojaId);
+        BigDecimal anterior = identificacaoValorMinimo(lojaId);
+        if (java.util.Objects.equals(anterior == null ? null : anterior.setScale(2), novo)) {
+            return anterior;
+        }
+        if (novo == null) {
+            jdbc.sql("delete from loja_politica_identificacao where loja_id = :l").param("l", lojaId).update();
+        } else {
+            jdbc.sql("""
+                    insert into loja_politica_identificacao (loja_id, valor_minimo, atualizada_por) values (:l, :v, :op)
+                    on conflict (loja_id) do update set valor_minimo = :v, atualizada_em = now(), atualizada_por = :op
+                    """).param("l", lojaId).param("v", novo).param("op", ator.usuarioId()).update();
+        }
+        auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_POLITICA_IDENTIFICACAO", "LOJA_POLITICA", lojaId.toString(),
+                "valorMinimo=" + (anterior == null ? "opcional" : anterior) + "->" + (novo == null ? "opcional" : novo));
+        return novo;
     }
 
     public List<MeioPagamento> meiosPagamento(UUID lojaId) {

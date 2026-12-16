@@ -2395,7 +2395,7 @@ export function clienteVendas(
      * Finaliza a venda numa transação. Reenviar a mesma `chaveOperacao` com o mesmo conteúdo devolve a venda
      * original sem nova cobrança, baixa de estoque ou comprovante. Erros: ESTOQUE_INSUFICIENTE, PRECO_ALTERADO,
      * TURNO_FECHADO, REFERENCIA_PAGAMENTO_JA_REGISTRADA, CHAVE_OPERACAO_REUTILIZADA, CLIENTE_INVALIDO, CLIENTE_INATIVO,
-     * CLIENTE_BLOQUEADO_FIADO, CLIENTE_OBRIGATORIO, CONTINGENCIA_CLIENTE_NAO_PERMITIDO.
+     * CLIENTE_BLOQUEADO_FIADO, CLIENTE_OBRIGATORIO, CLIENTE_OBRIGATORIO_POR_VALOR, CONTINGENCIA_CLIENTE_NAO_PERMITIDO.
      */
     finalizar: (venda: NovaVenda) => chamar<VendaRegistrada>('', 'POST', venda),
     venda: (vendaId: string) => chamar<VendaRegistrada>(`/${encodeURIComponent(vendaId)}`),
@@ -3216,6 +3216,26 @@ export interface PoliticaLoja {
 
 export type NovaPoliticaLoja = Omit<PoliticaLoja, 'atualizadaEm' | 'atualizadaPor'>;
 
+/** Data sem expediente cadastrada pela loja (feriado municipal, recesso). */
+export interface DiaSemExpedienteLoja {
+  data: string;
+  descricao: string;
+}
+
+/**
+ * Dias sem expediente da loja além de domingos e feriados nacionais, que já valem sem cadastro. `diasSemana` usa o dia
+ * ISO: 1 = segunda ... 6 = sábado. Vale para vencimentos futuros; títulos emitidos mantêm a data.
+ */
+export interface CalendarioExpedienteLoja {
+  datas: DiaSemExpedienteLoja[];
+  diasSemana: number[];
+}
+
+/** Valor a partir do qual a venda exige cliente identificado; nulo = identificação opcional fora do fiado. */
+export interface PoliticaIdentificacaoLoja {
+  valorMinimo: number | null;
+}
+
 export interface MeioPagamentoConfigurado {
   meio: MeioPagamento;
   ativo: boolean;
@@ -3264,6 +3284,12 @@ export function clienteConfiguracao(
     obter: () => chamar<ConfiguracaoLoja>(''),
     renomearLoja: (nome: string) => chamar<{ id: string; nome: string }>('/loja', 'PUT', { nome }),
     gravarPolitica: (politica: NovaPoliticaLoja) => chamar<PoliticaLoja>('/politica', 'PUT', politica),
+    calendarioExpediente: () => chamar<CalendarioExpedienteLoja>('/calendario-expediente'),
+    gravarCalendarioExpediente: (calendario: CalendarioExpedienteLoja) =>
+      chamar<CalendarioExpedienteLoja>('/calendario-expediente', 'PUT', calendario),
+    politicaIdentificacao: () => chamar<PoliticaIdentificacaoLoja>('/politica-identificacao'),
+    gravarPoliticaIdentificacao: (valorMinimo: number | null) =>
+      chamar<PoliticaIdentificacaoLoja>('/politica-identificacao', 'PUT', { valorMinimo }),
     definirMeioPagamento: (meio: MeioPagamento, ativo: boolean) =>
       chamar<MeioPagamentoConfigurado[]>(`/meios-pagamento/${encodeURIComponent(meio)}`, 'PUT', { ativo }),
     criarTerminal: (codigo: string, nome: string) => chamar<TerminalLoja>('/terminais', 'POST', { codigo, nome }),
@@ -3543,10 +3569,9 @@ export interface ConferenciaFechamento {
   diferenca: number;
 }
 
-/** Impedimento que justificativa nenhuma supera (critério de custo, despesa sem classe, turno aberto, período em curso). */
+/** Impedimento que justificativa nenhuma supera (despesa sem classe, turno aberto, período em curso). */
 export interface PendenciaFechamento {
   codigo:
-    | 'CRITERIO_CUSTO_NAO_DEFINIDO'
     | 'DESPESAS_NAO_CLASSIFICADAS'
     | 'TURNO_ABERTO_NO_PERIODO'
     | 'PERIODO_NAO_ENCERRADO';

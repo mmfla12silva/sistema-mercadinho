@@ -2,7 +2,9 @@ package br.com.mercadinho.api.configuracao;
 
 import br.com.mercadinho.api.acesso.Acesso;
 import br.com.mercadinho.api.acesso.Permissao;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService.CalendarioLoja;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService.Configuracao;
+import br.com.mercadinho.api.configuracao.ConfiguracaoService.DiaSemExpediente;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService.Loja;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService.MeioPagamento;
 import br.com.mercadinho.api.configuracao.ConfiguracaoService.Politica;
@@ -16,6 +18,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -52,6 +55,18 @@ public class ConfiguracaoController {
     }
 
     public record ExcedenteFiadoResposta(String excedente) {
+    }
+
+    public record CalendarioRequisicao(@Valid List<DataSemExpedienteRequisicao> datas, List<Integer> diasSemana) {
+    }
+
+    public record DataSemExpedienteRequisicao(@NotNull LocalDate data, @NotBlank @Size(max = 80) String descricao) {
+    }
+
+    public record IdentificacaoRequisicao(BigDecimal valorMinimo) {
+    }
+
+    public record IdentificacaoResposta(BigDecimal valorMinimo) {
     }
 
     public record LojaRequisicao(@NotBlank @Size(max = 120) String nome) {
@@ -121,6 +136,42 @@ public class ConfiguracaoController {
                                                         @Valid @RequestBody ExcedenteFiadoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
         return new ExcedenteFiadoResposta(configuracao.definirExcedenteDevolucaoFiado(sessao, r.excedente()));
+    }
+
+    @GetMapping("/calendario-expediente")
+    @Operation(summary = "Dias sem expediente cadastrados pela loja (feriados municipais e dias da semana ISO, 1 = segunda "
+            + "a 6 = sábado), além de domingos e feriados nacionais, que já valem sem cadastro")
+    public CalendarioLoja calendario(@PathVariable UUID lojaId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return configuracao.calendario(lojaId);
+    }
+
+    @PutMapping("/calendario-expediente")
+    @Operation(summary = "Substitui o calendário de expediente da loja. O vencimento do fiado que cai em dia sem expediente "
+            + "passa para o próximo dia com expediente. Vale para vencimentos futuros; títulos já emitidos mantêm a data. "
+            + "A loja mantém ao menos um dia da semana aberto (400 CALENDARIO_INVALIDO). Auditado")
+    public CalendarioLoja definirCalendario(@PathVariable UUID lojaId, @Valid @RequestBody CalendarioRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
+        List<DiaSemExpediente> datas = r.datas() == null ? List.of() : r.datas().stream()
+                .map(d -> new DiaSemExpediente(d.data(), d.descricao())).toList();
+        return configuracao.definirCalendario(sessao, datas, r.diasSemana());
+    }
+
+    @GetMapping("/politica-identificacao")
+    @Operation(summary = "Valor a partir do qual a venda exige cliente identificado (nulo = identificação opcional fora "
+            + "do fiado, o padrão aprovado)")
+    public IdentificacaoResposta identificacao(@PathVariable UUID lojaId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return new IdentificacaoResposta(configuracao.identificacaoValorMinimo(lojaId));
+    }
+
+    @PutMapping("/politica-identificacao")
+    @Operation(summary = "Grava o valor a partir do qual a venda exige cliente identificado e com cadastro válido (400 "
+            + "CLIENTE_OBRIGATORIO_POR_VALOR na venda sem cliente); nulo volta ao padrão (opcional). Vale para vendas "
+            + "futuras. Auditado com o valor anterior e o novo")
+    public IdentificacaoResposta definirIdentificacao(@PathVariable UUID lojaId, @RequestBody IdentificacaoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
+        return new IdentificacaoResposta(configuracao.definirIdentificacaoValorMinimo(sessao, r.valorMinimo()));
     }
 
     @PutMapping("/meios-pagamento/{meio}")

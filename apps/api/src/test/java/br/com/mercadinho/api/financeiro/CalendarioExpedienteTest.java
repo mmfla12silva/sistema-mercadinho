@@ -2,7 +2,9 @@ package br.com.mercadinho.api.financeiro;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** Regra aprovada pela loja: o vencimento que cai em domingo ou feriado nacional passa para o próximo dia com expediente. */
@@ -43,5 +45,33 @@ class CalendarioExpedienteTest {
     @Test
     void ultimoDiaDeAnoComExpedienteNaoMuda() {
         assertThat(CalendarioExpediente.semExpediente(LocalDate.of(2026, 12, 31))).isFalse();
+    }
+
+    @Test
+    void feriadoMunicipalCadastradoPelaLojaPassaParaOProximoDiaComExpediente() {
+        var loja = new CalendarioExpediente.Calendario(Set.of(LocalDate.of(2026, 12, 18)), Set.of());
+        assertThat(CalendarioExpediente.semExpediente(LocalDate.of(2026, 12, 18))).isFalse(); // só vale na loja que cadastrou
+        assertThat(CalendarioExpediente.proximoComExpediente(LocalDate.of(2026, 12, 18), loja)).isEqualTo(LocalDate.of(2026, 12, 19));
+    }
+
+    @Test
+    void diaDaSemanaSemExpedienteSomaAoDomingo() {
+        var loja = new CalendarioExpediente.Calendario(Set.of(), Set.of(DayOfWeek.MONDAY));
+        // sábado 19/12/2026 segue aberto; domingo 20 e segunda 21 fecham; terça 22 abre
+        assertThat(CalendarioExpediente.proximoComExpediente(LocalDate.of(2026, 12, 19), loja)).isEqualTo(LocalDate.of(2026, 12, 19));
+        assertThat(CalendarioExpediente.proximoComExpediente(LocalDate.of(2026, 12, 20), loja)).isEqualTo(LocalDate.of(2026, 12, 22));
+    }
+
+    @Test
+    void dataCadastradaEDiaDaSemanaSeCombinam() {
+        var loja = new CalendarioExpediente.Calendario(Set.of(LocalDate.of(2026, 12, 22)), Set.of(DayOfWeek.MONDAY));
+        assertThat(CalendarioExpediente.proximoComExpediente(LocalDate.of(2026, 12, 20), loja)).isEqualTo(LocalDate.of(2026, 12, 23));
+    }
+
+    @Test
+    void calendarioSemDiaAbertoNaoTravaABusca() {
+        var tudo = new CalendarioExpediente.Calendario(Set.of(), java.util.EnumSet.allOf(DayOfWeek.class));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CalendarioExpediente.proximoComExpediente(LocalDate.of(2026, 12, 18), tudo))
+                .isInstanceOf(IllegalStateException.class);
     }
 }
