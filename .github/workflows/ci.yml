@@ -19,6 +19,22 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+      # O wrapper baixa o próprio Maven de repo.maven.apache.org; o setup-java só guarda as dependências do projeto.
+      # Sem este cache, cada rodada depende desse download e falhava de vez em quando (wget: Failed to fetch).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('apps/api/.mvn/wrapper/maven-wrapper.properties') }}
+      # Baixa o Maven à parte, com novas tentativas, para uma falha de rede não repetir os testes inteiros.
+      - name: Preparar o Maven do wrapper (com novas tentativas)
+        working-directory: apps/api
+        run: |
+          for t in 1 2 3 4; do
+            ./mvnw -B -v && exit 0
+            echo "download do Maven falhou (tentativa $t de 4)"
+            sleep $((t * 10))
+          done
+          exit 1
       # Os testes sobem um PostgreSQL isolado via Testcontainers e aplicam as migrações Flyway.
       - run: ./mvnw -B verify
         working-directory: apps/api
