@@ -142,6 +142,11 @@ describe('Contas a receber', () => {
     expect(receber.mock.calls[2]![2].chaveOperacao).not.toBe(receber.mock.calls[0]![2].chaveOperacao);
   });
 
+  it('sem acesso ao cadastro de clientes não busca o nome e mostra cliente cadastrado', async () => {
+    montar(gerente, 't1', { nomeCliente: undefined });
+    expect(await screen.findByText('Cliente cadastrado')).toBeTruthy();
+  });
+
   it('quem só consulta vê o título mas não tem botão de receber nem de estornar', async () => {
     montar({ receber: false, estornar: false, gerenciar: false }, 't1', { conta: vi.fn(async () => conta({ baixas: [baixa()], valorRecebido: 10, saldo: 6.9, situacao: 'PARCIAL' })) });
     await abrirTitulo();

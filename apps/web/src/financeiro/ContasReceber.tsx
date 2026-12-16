@@ -40,8 +40,8 @@ export interface ServicoContasReceber {
   resolverDivergencia: (contaId: string, divergenciaId: string, resolucao: string) => Promise<ResultadoDivergenciaContaReceber>;
   /** Transações de venda já conciliadas desta venda; ausente quando o perfil não consulta a conciliação. */
   transacoesConciliadas?: (vendaId: string) => Promise<TransacaoConciliacao[]>;
-  /** Nome do cliente do título de fiado (cadastro de clientes). */
-  nomeCliente: (clienteId: string) => Promise<string>;
+  /** Nome do cliente do título de fiado; ausente quando o perfil não lê o cadastro de clientes (a tela mostra "Cliente cadastrado"). */
+  nomeCliente?: (clienteId: string) => Promise<string>;
 }
 
 export interface PermissoesContasReceber {
@@ -116,8 +116,10 @@ export function ContasReceber({
   useEffect(carregar, [carregar]);
 
   useEffect(() => {
+    const buscar = servico.nomeCliente;
+    if (!buscar) return;
     const faltam = [...new Set((lista ?? []).map((c) => c.clienteId).filter((id): id is string => !!id && !(id in nomes)))];
-    for (const id of faltam) servico.nomeCliente(id).then((n) => setNomes((atual) => ({ ...atual, [id]: n })), () => undefined);
+    for (const id of faltam) buscar(id).then((n) => setNomes((atual) => ({ ...atual, [id]: n })), () => undefined);
   }, [lista, nomes, servico]);
 
   return (
@@ -206,7 +208,7 @@ export function ContasReceber({
                 <strong>
                   Título {c.numero} · {ORIGENS[c.origem]}
                 </strong>
-                <span className="gestao__sku">{c.clienteId ? (nomes[c.clienteId] ?? 'Cliente') : (c.intermediario ?? c.descricao)}</span>
+                <span className="gestao__sku">{c.clienteId ? (nomes[c.clienteId] ?? 'Cliente cadastrado') : (c.intermediario ?? c.descricao)}</span>
                 <span className="gestao__preco">Saldo {reais(c.saldo)}</span>
                 <span className="gestao__sku">
                   {c.proximoVencimento ? `vence em ${dia(c.proximoVencimento)}` : 'sem vencimento em aberto'}
@@ -335,7 +337,7 @@ function DetalheConta({
               Título {conta.numero} · {ORIGENS[conta.origem]}
             </strong>{' '}
             · venda {conta.vendaNumero}
-            {conta.clienteId ? ` · ${nomes[conta.clienteId] ?? 'cliente'}` : conta.intermediario ? ` · ${conta.intermediario}` : ''}
+            {conta.clienteId ? ` · ${nomes[conta.clienteId] ?? 'cliente cadastrado'}` : conta.intermediario ? ` · ${conta.intermediario}` : ''}
             {conta.prazoDias ? ` · prazo de ${conta.prazoDias} dias` : ''}
           </p>
           <p data-testid="saldo-titulo">
