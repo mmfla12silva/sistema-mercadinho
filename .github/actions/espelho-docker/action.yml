@@ -1,0 +1,22 @@
+name: Espelho do Docker Hub
+description: >
+  Aponta o daemon do Docker para o espelho público mirror.gcr.io. Os runners compartilhados do GitHub às vezes são
+  bloqueados pelo Docker Hub (429 "too many failed login attempts" ou 401 ao autenticar); o espelho serve as imagens
+  públicas e, se faltar alguma, o Docker volta ao Docker Hub. Nunca falha o job: sem o espelho, vale o comportamento anterior.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set +e
+        sudo mkdir -p /etc/docker
+        if [ -s /etc/docker/daemon.json ]; then
+          sudo jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.novo >/dev/null \
+            && sudo mv /etc/docker/daemon.json.novo /etc/docker/daemon.json
+        else
+          echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json >/dev/null
+        fi
+        sudo systemctl restart docker
+        for i in 1 2 3 4 5 6 7 8 9 10; do docker info >/dev/null 2>&1 && break; sleep 2; done
+        docker info 2>/dev/null | grep -A1 -i "registry mirrors" || echo "Espelho não confirmado; segue com o Docker Hub."
+        exit 0
