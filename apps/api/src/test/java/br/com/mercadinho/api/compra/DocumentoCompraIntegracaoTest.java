@@ -294,6 +294,50 @@ class DocumentoCompraIntegracaoTest {
                 () -> jdbc.update("update fornecedor_credito set valor = 1 where loja_id = ?", loja1));
     }
 
+    // ---------- #125: obrigação de documento sem pedido é compra e as conferências fecham ----------
+
+    @Test
+    void obrigacaoDeDocumentoSemPedidoEComprAEComoTalFechaAsConferencias() throws Exception {
+        LocalDate hoje = FusoDeTeste.hoje();
+        JsonNode doc = documentoConferido("41", "10", "5.00", null, null);
+        JsonNode conta = corpo(postar(gerente, "/compras/documentos/" + doc.get("id").asText() + "/obrigacao",
+                obrigacao(parcela(hoje.plusDays(20), "50.00"))).andExpect(status().isCreated()));
+        String contaId = conta.get("id").asText();
+        assertThat(conta.get("origem").asText()).isEqualTo("COMPRA");
+        assertThat(jdbc.queryForObject("select origem from conta_pagar where id = ?", String.class, UUID.fromString(contaId)))
+                .isEqualTo("COMPRA");
+        assertThat(corpo(ler("/financeiro/contas-pagar?origem=COMPRA", gerente).andExpect(status().isOk())).toString()).contains(contaId);
+        assertThat(corpo(ler("/financeiro/contas-pagar?origem=DESPESA", gerente).andExpect(status().isOk())).toString()).doesNotContain(contaId);
+
+        String apuracao = "/financeiro/apuracao?de=" + hoje.minusDays(1) + "&ate=" + hoje;
+        JsonNode ap = corpo(ler(apuracao, gerente).andExpect(status().isOk()));
+        assertThat(conferenciaDe(ap, "COMPRAS_OBRIGACOES").get("diferenca").decimalValue()).isEqualByComparingTo("0.00");
+        JsonNode docs = conferenciaDe(ap, "DOCUMENTOS_OBRIGACOES");
+        assertThat(docs.get("esperado").decimalValue()).isEqualByComparingTo("50.00");
+        assertThat(docs.get("apurado").decimalValue()).isEqualByComparingTo("50.00");
+        assertThat(docs.get("diferenca").decimalValue()).isEqualByComparingTo("0.00");
+        // compra não é despesa: não pede classificação de categoria
+        for (JsonNode pendencia : ap.get("pendencias")) {
+            assertThat(pendencia.get("codigo").asText()).isNotEqualTo("DESPESAS_NAO_CLASSIFICADAS");
+        }
+
+        // documento conferido sem obrigação gerada aparece como diferença da conferência de documentos
+        documentoConferido("42", "4", "5.00", null, null);
+        JsonNode depois = conferenciaDe(corpo(ler(apuracao, gerente).andExpect(status().isOk())), "DOCUMENTOS_OBRIGACOES");
+        assertThat(depois.get("esperado").decimalValue()).isEqualByComparingTo("70.00");
+        assertThat(depois.get("apurado").decimalValue()).isEqualByComparingTo("50.00");
+        assertThat(depois.get("diferenca").decimalValue()).isEqualByComparingTo("20.00");
+    }
+
+    JsonNode conferenciaDe(JsonNode apuracao, String codigo) {
+        for (JsonNode c : apuracao.get("conferencias")) {
+            if (c.get("codigo").asText().equals(codigo)) {
+                return c;
+            }
+        }
+        throw new AssertionError("conferência ausente: " + codigo);
+    }
+
     @Test
     void devolucaoLigaCreditoAObrigacaoDoDocumento() throws Exception {
         JsonNode doc = documentoConferido("32", "10", "5.00", null, null);

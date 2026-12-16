@@ -181,6 +181,38 @@ public class ContaPagarService {
         return inserir(ator, COMPRA, pedidoId, pedido.fornecedorId(), descFinal, cat, doc, null, chaveNorm, impressao, parcelas);
     }
 
+    /**
+     * Gera a obrigação de uma compra registrada por documento do fornecedor sem pedido (#125). É compra, não despesa:
+     * fica fora das despesas do resultado e a conferência de documentos a acompanha. A idempotência é a do documento
+     * (chave própria por documento).
+     */
+    @Transactional
+    public ResultadoConta gerarDeDocumento(SessaoUsuario ator, UUID fornecedorId, String chave, String descricao,
+                                           String categoria, String documentoRef, List<ParcelaEntrada> entradas) {
+        UUID lojaId = ator.lojaId();
+        String chaveNorm = chaveValida(chave);
+        List<ParcelaEntrada> parcelas = normalizarParcelas(entradas);
+        String desc = EstoqueService.vazioParaNulo(descricao, 120, "DESCRICAO_INVALIDA");
+        if (desc == null || desc.length() < 3) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "DESCRICAO_INVALIDA", "Informe a descrição da compra (3 a 120 caracteres).");
+        }
+        String cat = EstoqueService.vazioParaNulo(categoria, 40, "CATEGORIA_INVALIDA");
+        String doc = EstoqueService.vazioParaNulo(documentoRef, 60, "DOCUMENTO_INVALIDO");
+        if (fornecedorId != null) {
+            Integer achou = jdbc.sql("select count(*) from fornecedor where id = :id and loja_id = :l")
+                    .param("id", fornecedorId).param("l", lojaId).query(Integer.class).single();
+            if (achou == 0) {
+                throw new NegocioException(HttpStatus.NOT_FOUND, "FORNECEDOR_NAO_ENCONTRADO", "Fornecedor não encontrado nesta loja.");
+            }
+        }
+        String impressao = impressao(COMPRA, null, fornecedorId, desc, cat, doc, parcelas);
+        ResultadoConta repetido = reenvioSeExistir(lojaId, chaveNorm, impressao);
+        if (repetido != null) {
+            return repetido;
+        }
+        return inserir(ator, COMPRA, null, fornecedorId, desc, cat, doc, null, chaveNorm, impressao, parcelas);
+    }
+
     /** Gera a obrigação de uma despesa (sem pedido de compra). */
     @Transactional
     public ResultadoConta gerarDespesa(SessaoUsuario ator, UUID fornecedorId, String chave, String descricao,

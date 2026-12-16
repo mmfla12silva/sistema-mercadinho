@@ -163,7 +163,7 @@ class FechamentoFinanceiroIntegracaoTest {
         assertThat(cx.get("saldoMovimento").decimalValue()).isEqualByComparingTo("68.00");
 
         // tudo reconcilia com caixa e títulos
-        assertThat(ap.get("conferencias")).hasSize(11);
+        assertThat(ap.get("conferencias")).hasSize(12);
         ap.get("conferencias").forEach(x -> assertThat(x.get("diferenca").decimalValue())
                 .as(x.get("codigo").asText()).isEqualByComparingTo("0.00"));
         assertThat(ap.get("pendencias")).isEmpty();
