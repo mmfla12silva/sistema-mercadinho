@@ -12,6 +12,9 @@ export interface RelatorioOrigemProps {
   aoVoltar: () => void;
 }
 
+/** Valor monetário ("R$ 1,00", "-R$ 1,00") ou número puro ("412", "1.234,5"); datas e textos ficam de fora. */
+const NUMERICO = /^-?(R\$\s?)?\d[\d.]*(,\d+)?$/;
+
 type Estado = { tipo: 'carregando' } | { tipo: 'ok'; relatorio: RelatorioMontado } | { tipo: 'erro'; mensagem: string };
 
 /** Relatório de origem de um indicador, aberto com o mesmo período do painel. Os números vêm da mesma fonte do indicador. */
@@ -77,14 +80,17 @@ export function RelatorioOrigem({ origem, de, ate, fontes, online, aoVoltar }: R
               </div>
             ))}
           </dl>
-          {estado.relatorio.tabelas.map((t) => (
+          {estado.relatorio.tabelas.map((t) => {
+            // coluna numérica (R$ ou número puro, em todas as linhas) fica à direita, como nas demais telas
+            const numerica = t.colunas.map((_, j) => t.linhas.length > 0 && t.linhas.every((l) => NUMERICO.test(l[j] ?? '')));
+            return (
             <div key={t.titulo} className="origem__tabela">
               <table>
                 <caption>{t.titulo}</caption>
                 <thead>
                   <tr>
-                    {t.colunas.map((c) => (
-                      <th key={c} scope="col">
+                    {t.colunas.map((c, j) => (
+                      <th key={c} scope="col" className={numerica[j] ? 'num' : undefined}>
                         {c}
                       </th>
                     ))}
@@ -99,7 +105,7 @@ export function RelatorioOrigem({ origem, de, ate, fontes, online, aoVoltar }: R
                     t.linhas.map((l, i) => (
                       <tr key={i}>
                         {l.map((c, j) => (
-                          <td key={j}>{c}</td>
+                          <td key={j} className={numerica[j] ? 'num' : undefined}>{c}</td>
                         ))}
                       </tr>
                     ))
@@ -107,7 +113,8 @@ export function RelatorioOrigem({ origem, de, ate, fontes, online, aoVoltar }: R
                 </tbody>
               </table>
             </div>
-          ))}
+            );
+          })}
         </>
       )}
     </section>

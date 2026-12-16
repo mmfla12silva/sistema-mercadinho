@@ -260,6 +260,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .gestao__rolagem { overflow-x: auto; }
 .gestao__form { display: grid; gap: 0.5rem; max-width: 30rem; margin: 0.5rem 0; }
 .gestao__form label { display: grid; gap: 0.25rem; }
+.gestao__filtros { max-width: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); align-items: end; gap: 0.5rem 0.75rem; }
 .gestao label.gestao__marca { display: flex; gap: 0.5rem; align-items: center; }
 .gestao__acoes { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .gestao__lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
@@ -309,7 +310,7 @@ main:has(.pdv) { max-width: 92rem; }
 .gestao__etiqueta--ok { background: #dcfce7; color: #166534; }
 .gestao__acoes-cartao { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.3rem; }
 .janela { position: fixed; inset: 0; z-index: 40; background: rgb(15 23 42 / 0.5); display: grid; place-items: center; padding: 1rem; }
-.janela__caixa { background: #fff; border-radius: 1rem; width: min(34rem, 100%); max-height: 100%; overflow: auto; padding: 1rem 1.1rem; box-shadow: 0 20px 50px rgb(15 23 42 / 0.4); outline: none; }
+.janela__caixa { box-sizing: border-box; background: #fff; border-radius: 1rem; width: min(34rem, 100%); max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1rem 1.1rem; box-shadow: 0 20px 50px rgb(15 23 42 / 0.4); outline: none; }
 .janela__topo { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
 .janela__topo h3 { margin: 0; }
 .gestao__cartoes > li { min-width: 0; }
@@ -395,7 +396,7 @@ main:has(.pdv) { max-width: 92rem; }
   --fl-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
   --fl-sombra: 0 2px 4px rgb(15 61 46 / 0.07), 0 16px 34px rgb(15 61 46 / 0.12);
 }
-body { background: var(--fl-creme); }
+:root, body { background: var(--fl-creme); }
 .shell__cabecalho { background: var(--fl-cabecalho); color: var(--cor-texto); border-bottom: 3px double var(--fl-latao); box-shadow: none; }
 .shell__cabecalho .marca__nome strong { font-family: var(--fl-serif); font-size: 1.2rem; font-style: italic; }
 .shell__cabecalho button { color: var(--cor-texto); border-color: #cfc7ad; background: transparent; }

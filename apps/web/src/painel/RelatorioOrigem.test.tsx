@@ -34,6 +34,17 @@ describe('RelatorioOrigem', () => {
     expect(screen.getByRole('table', { name: 'Por meio de pagamento' })).toBeTruthy();
   });
 
+  it('alinha à direita as colunas de valores e deixa datas e textos à esquerda', async () => {
+    render(<RelatorioOrigem origem="VENDAS" de="2026-12-01" ate="2026-12-15" fontes={fontes()} online aoVoltar={() => undefined} />);
+    const dia = await screen.findByRole('table', { name: 'Por dia' });
+    const cabecalhos = Array.from(dia.querySelectorAll('thead th')).map((th) => [th.textContent, th.classList.contains('num')]);
+    expect(cabecalhos).toEqual([['Dia', false], ['Vendas', true], ['Vendido', true], ['Devolvido', true], ['Líquido', true]]);
+    const celulas = Array.from(dia.querySelectorAll('tbody td')).map((td) => td.classList.contains('num'));
+    expect(celulas).toEqual([false, true, true, true, true]);
+    const meio = screen.getByRole('table', { name: 'Por meio de pagamento' });
+    expect(meio.querySelector('thead th')!.classList.contains('num')).toBe(false);
+  });
+
   it('avisa quando o relatório é a posição de hoje e não filtra pelo período', async () => {
     render(<RelatorioOrigem origem="ALERTAS_ESTOQUE" de="2026-12-01" ate="2026-12-15" fontes={fontes()} online aoVoltar={() => undefined} />);
     expect((await screen.findByRole('note')).textContent).toContain('posição de hoje');
