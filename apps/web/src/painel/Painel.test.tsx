@@ -81,7 +81,7 @@ describe('Painel', () => {
 
   it('aponta conferências que não fecham', async () => {
     montar(vi.fn().mockResolvedValue(base({ conferencias: [{ codigo: 'B', descricao: 'Vendas contra meios', esperado: 208, apurado: 248, diferenca: -40 }] })));
-    expect((await screen.findByRole('alert')).textContent).toContain('1 conferência(s) entre as fontes não fecham');
+    expect((await screen.findByRole('alert')).textContent).toContain('1 conferência entre as fontes não fecha');
     expect((screen.getByRole('alert')).textContent).toContain('Vendas contra meios');
   });
 

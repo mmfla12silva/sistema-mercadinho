@@ -169,7 +169,7 @@ export function Painel({ loja, online, periodo, aoMudarPeriodo, consultar, aoAbr
           {divergentes.length > 0 ? (
             <div role="alert" className="estado estado--alerta painel__conferencia">
               <p>
-                ⚠ {divergentes.length} conferência(s) entre as fontes não fecham. Os números abaixo vêm de fontes diferentes: confira os relatórios de origem.
+                ⚠ {divergentes.length === 1 ? '1 conferência entre as fontes não fecha' : `${divergentes.length} conferências entre as fontes não fecham`}. Os números abaixo vêm de fontes diferentes: confira os relatórios de origem.
               </p>
               <ul>
                 {divergentes.map((c) => (
@@ -181,7 +181,7 @@ export function Painel({ loja, online, periodo, aoMudarPeriodo, consultar, aoAbr
             </div>
           ) : (
             dados.conferencias.length > 0 && (
-              <p className="painel__ajuda">✔ {dados.conferencias.length} conferências entre as fontes fecham (diferença zero).</p>
+              <p className="painel__ajuda">✔ {dados.conferencias.length === 1 ? '1 conferência entre as fontes fecha' : `${dados.conferencias.length} conferências entre as fontes fecham`} (diferença zero).</p>
             )
           )}
 
