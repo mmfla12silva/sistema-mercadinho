@@ -830,8 +830,9 @@ function NovoTitulo({ servico, aoFechar, aoGerar }: { servico: ServicoContasRece
     if (!Number.isInteger(n) || n < 1 || n > 12) return setErro('O cartão de crédito aceita de 1 a 12 parcelas.');
     if (intermediario.trim().length < 2) return setErro('Informe o intermediário que paga a loja (adquirente ou PSP).');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento)) return setErro('Informe a data do primeiro vencimento.');
-    const taxaCentavos = lerValorEmCentavos(taxa);
-    if (taxaCentavos === null) return setErro('Taxa inválida (ex.: 1,50).');
+    // A API aceita título sem taxa (parcela com taxa 0); `lerValorEmCentavos` recusa zero, então ele é tratado aqui.
+    const taxaCentavos = /^0{1,7}(?:[.,]0{1,2})?$/.test(taxa.trim()) ? 0 : lerValorEmCentavos(taxa);
+    if (taxaCentavos === null) return setErro('Taxa inválida (ex.: 1,50 ou 0,00 quando não há taxa).');
     const brutos = dividir(paraCentavos(pagamento.valor), n);
     const taxas = dividir(taxaCentavos, n);
     if (brutos.some((b, i) => (taxas[i] as number) >= b)) return setErro('A taxa de cada parcela deve ser menor que o valor da parcela.');
