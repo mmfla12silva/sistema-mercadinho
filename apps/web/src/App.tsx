@@ -509,7 +509,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
       {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
       {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
-      {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} /> : <SemRede />)}
+      {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} /> : <SemRede />)}
       {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
       {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}

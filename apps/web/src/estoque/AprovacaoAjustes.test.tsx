@@ -75,6 +75,25 @@ describe('Aprovação de ajustes de estoque', () => {
     expect(screen.queryByRole('button', { name: /Aprovar/ })).toBeNull();
   });
 
+  it('mostra o nome do solicitante e, sem nome, avisa que não foi identificado', async () => {
+    montar(true, {}, [ajuste({ solicitanteNome: 'Maria Estoquista' }), ajuste({ id: 'a2', solicitanteNome: null })]);
+    expect(await screen.findByText(/por Maria Estoquista/)).toBeTruthy();
+    expect(screen.getByText(/solicitante não identificado/)).toBeTruthy();
+  });
+
+  it('ajuste acima da alçada: sem ALCADA_SUPERIOR bloqueia Aprovar (mantém Rejeitar); com ela, libera', async () => {
+    const servico = montar(true, {}, [ajuste({ exigeAlcadaSuperior: true })]);
+    expect(await screen.findByText('Exige alçada superior')).toBeTruthy();
+    expect(screen.getByText(/Só quem tem alçada superior pode aprová-lo/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Aprovar CAFE500' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Rejeitar CAFE500' }) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    render(<AprovacaoAjustes servico={servico} podeDecidir podeAlcadaSuperior />);
+    const botao = (await screen.findByRole('button', { name: 'Aprovar CAFE500' })) as HTMLButtonElement;
+    expect(botao.disabled).toBe(false);
+    expect(screen.queryByText(/Só quem tem alçada superior/)).toBeNull();
+  });
+
   it('quem não decide vê os ajustes sem aprovar nem rejeitar', async () => {
     montar(false);
     await screen.findByText(/Contagem · Café/);

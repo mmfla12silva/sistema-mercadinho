@@ -878,6 +878,10 @@ export interface AjusteEstoque {
   saldoAtual: number;
   motivo: string;
   solicitanteId: string;
+  /** Nome de quem pediu o ajuste (a API resolve o cadastro). */
+  solicitanteNome?: string | null;
+  /** Regra da alçada guardada no registro: aprovar exige a permissão ALCADA_SUPERIOR. */
+  exigeAlcadaSuperior?: boolean;
   criadoEm: string;
   decisorId?: string | null;
   decididoEm?: string | null;
