@@ -10,7 +10,7 @@ o resultado escritos por quem executou. **Enquanto houver linha pendente impedit
 | Card | Entrega | Situação |
 |---|---|---|
 | #20 QA-01 | Plano de homologação e piloto assistido | Documento e roteiro integrados; execução no piloto pendente |
-| #24 CFG-01 | Configuração da loja | Aberto; decisões da loja sobre vencimento e dias sem expediente pendentes |
+| #24 CFG-01 | Configuração da loja | Aberto; vencimento e dias sem expediente seguem a recomendação padrão aprovada (`docs/plano-decisoes-padrao-loja.md`), a homologar na loja |
 | #25 COM-01, #26 EST-03, #28 FIN-01 | Compras, validade e perdas, contas a pagar | Entregues e fechados |
 | #27 CAT-02 | Pesáveis e embalagens | PR integrado, card aberto |
 | #30 PDV-04 | Contingência do caixa offline | Integrado na `main` (PR #68); homologação na loja pendente |
@@ -96,9 +96,9 @@ loja (#24). Com #34, o bloqueio da venda a cliente identificado (inclusive à vi
 
 | Item | Depende de | Situação |
 |---|---|---|
-| Decisão da loja sobre identificação do cliente (#34): quando é obrigatória fora do fiado, se a venda avulsa é permitida e como não contornar o bloqueio. Hoje a venda avulsa não é bloqueada | Loja | _pendente_ |
-| Decisão da loja sobre referência de vencimento do fiado (#24) | Loja | _pendente_ |
-| Devolução de fiado parcialmente pago (#12, #33) | Abatimento do saldo (R$ 60) **implementado e testado** (`ClienteFiadoIntegracaoTest`); os R$ 20 excedentes só são restituídos com a política `RESTITUIR` gravada pela loja, que ainda precisa aprovar a regra (restituir, crédito ou outra) | pendente da loja |
+| Identificação do cliente (#34): obrigatória só no fiado; venda avulsa permitida; o bloqueio vale para o cliente identificado | Aprovada (padrão); homologar online e offline (#30) | implementado |
+| Referência de vencimento do fiado e dias sem expediente (#24): dias corridos da venda; domingo e feriado nacional passam para o próximo dia com expediente | Aprovada (padrão); homologar na loja | implementado |
+| Devolução de fiado parcialmente pago (#12, #33) | Abatimento do saldo (R$ 60) e restituição do excedente (R$ 20) **implementados e testados** (`ClienteFiadoIntegracaoTest`); `RESTITUIR` é o padrão aprovado pela loja | implementado; homologar na loja |
 | Recebimento em outro turno (#13, #33) | API entregue (dinheiro no numerário do turno receptor, Pix no meio correto); falta homologar na loja | pendente |
 | Pagamento confirmado com retorno incerto (#11, #29) | #29 integrado; falta validar com extrato real | pendente |
 | Fechamento com pendências, se houver venda offline (#13, #23, #30) | #23 não entregue; #30 integrado | bloqueado |

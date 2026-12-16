@@ -36,10 +36,10 @@ O PDV, o cabeçalho e o menu inferior foram ajustados para telas de 360 a 375 px
 | Emissão fiscal | Depende da homologação do cenário fiscal da loja |
 | Telas de cadastro de cliente, contas a receber (baixa e estorno) e aprovação de ajuste de estoque | A regra foi validada pela API, mas **ainda não há tela** na versão Web para essas ações |
 | Compras, entrada de mercadoria e contas a pagar | Não percorridos; também sem tela na Web |
-| Devolução de venda a prazo com valor acima do saldo em aberto | O sistema recusa até a loja definir a política do excedente |
+| Devolução de venda a prazo com valor acima do saldo em aberto | Passa a restituir o excedente ao cliente (decisão padrão aprovada); falta repetir no navegador com a loja |
 | Venda sem rede (contingência do caixa) | Não repetida com queda real; só a contagem de estoque foi validada sem rede (veja a observação abaixo) |
 | Piloto assistido na loja | Ainda não realizado |
-| Margem e lucro | Aparecem como "indisponível" até a loja definir o critério de custo |
+| Margem e lucro | Passam a usar o custo médio (decisão padrão aprovada); ficam "indisponíveis" só quando há produto vendido sem custo conhecido |
 
 ### Observação sobre o uso sem rede
 
@@ -51,9 +51,18 @@ Este teste de queda foi feito só na contagem de estoque. A venda sem rede (cont
 
 1. **Sessão ao recarregar a página.** Hoje, apertar F5 no navegador volta para a tela de entrada, e o operador precisa entrar de novo. Isso protege o acesso, mas atrapalha no balcão. A loja prefere manter a sessão por um período?
 2. **Contagem do dinheiro no fechamento.** O campo "Valor contado" já vem preenchido com o valor esperado. Isso agiliza, mas pode levar o operador a confirmar sem contar. A loja prefere o campo vazio, para contagem às cegas?
-3. **Critério de custo da mercadoria** (custo médio ou última compra), necessário para calcular margem e lucro.
-4. **Quando identificar o cliente** nas vendas que não são fiado (sempre, só acima de certo valor ou nunca).
-5. **Referência de vencimento do fiado e dias sem expediente**, para calcular prazos de 15 e 30 dias.
+
+### Decisões já aprovadas (recomendação padrão)
+
+| Tema | Regra aprovada |
+|---|---|
+| Vencimento do fiado | Dias corridos a partir da data da venda, prazo de 15 ou 30 dias |
+| Dias sem expediente | Domingos e feriados nacionais; o vencimento que cai neles passa para o próximo dia com expediente |
+| Excedente na devolução de fiado | Restituir ao cliente pelos meios em que ele pagou |
+| Identificação do cliente fora do fiado | Opcional; obrigatória só no fiado. Venda avulsa é permitida |
+| Critério de custo | Custo médio ponderado |
+
+A loja pode pedir mudança depois; ela vale para vendas futuras e preserva títulos e fechamentos já emitidos.
 
 ## Como dar retorno
 

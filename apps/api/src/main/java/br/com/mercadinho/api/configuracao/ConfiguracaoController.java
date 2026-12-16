@@ -106,8 +106,8 @@ public class ConfiguracaoController {
     }
 
     @GetMapping("/politica-devolucao-fiado")
-    @Operation(summary = "Política aprovada pela loja para o excedente da devolução de fiado parcialmente pago "
-            + "(excedente nulo = ainda não aprovada: a devolução que gerar excedente é recusada)")
+    @Operation(summary = "Política da loja para o excedente da devolução de fiado parcialmente pago "
+            + "(sem outra gravada, vale RESTITUIR, a recomendação padrão aprovada)")
     public ExcedenteFiadoResposta excedenteFiado(@PathVariable UUID lojaId) {
         acesso.exigirAlguma(lojaId, LEITURA);
         return new ExcedenteFiadoResposta(configuracao.excedenteDevolucaoFiado(lojaId));
@@ -115,7 +115,7 @@ public class ConfiguracaoController {
 
     @PutMapping("/politica-devolucao-fiado")
     @Operation(summary = "Grava a política do excedente da devolução de fiado: RESTITUIR devolve ao cliente, pelos meios em "
-            + "que ele pagou, o que passar do saldo em aberto; nulo retira a política. Vale para devoluções futuras. "
+            + "que ele pagou, o que passar do saldo em aberto; nulo volta ao padrão (RESTITUIR). Vale para devoluções futuras. "
             + "Auditado com o valor anterior e o novo")
     public ExcedenteFiadoResposta definirExcedenteFiado(@PathVariable UUID lojaId,
                                                         @Valid @RequestBody ExcedenteFiadoRequisicao r) {

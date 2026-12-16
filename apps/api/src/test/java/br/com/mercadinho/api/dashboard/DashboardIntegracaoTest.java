@@ -168,6 +168,9 @@ class DashboardIntegracaoTest {
         // as conferências entre as fontes fecham com devolução, cancelamento, estorno e baixa parcial
         assertThat(d.get("conferencias").size()).isGreaterThanOrEqualTo(3);
         for (JsonNode c : d.get("conferencias")) {
+            if ("APURACAO_ITENS_SEM_CUSTO".equals(c.get("codigo").asText())) {
+                continue; // aviso de custo incompleto (estoque sem recebimento anterior), não divergência entre fontes
+            }
             assertThat(c.get("diferenca").decimalValue()).as(c.get("codigo").asText()).isEqualByComparingTo("0");
         }
     }
@@ -234,6 +237,9 @@ class DashboardIntegracaoTest {
         assertThat(valor(depois, "fiado_em_aberto")).isEqualByComparingTo(valor(antes, "fiado_em_aberto").subtract(new BigDecimal("10.00")));
         assertThat(valor(depois, "caixa_recebimentos")).isEqualByComparingTo(valor(antes, "caixa_recebimentos").add(new BigDecimal("10.00")));
         for (JsonNode c : depois.get("conferencias")) {
+            if ("APURACAO_ITENS_SEM_CUSTO".equals(c.get("codigo").asText())) {
+                continue;
+            }
             assertThat(c.get("diferenca").decimalValue()).as(c.get("codigo").asText()).isEqualByComparingTo("0");
         }
     }
@@ -255,18 +261,18 @@ class DashboardIntegracaoTest {
     // ---------- ausência de dados, fonte indisponível e margem ----------
 
     @Test
-    void periodoSemMovimentoEhSemDadosENaoZeroEMargemExigeCriterioDeCusto() throws Exception {
+    void periodoSemMovimentoEhSemDadosENaoZeroEMargemSoComCustoConhecido() throws Exception {
         JsonNode d = dashboard(gerente, loja1, hoje.minusDays(40), hoje.minusDays(30));
         for (String chave : new String[] {"vendas_liquidas", "numero_vendas", "ticket_medio"}) {
             assertThat(indicador(d, chave).get("estado").asText()).as(chave).isEqualTo("SEM_DADOS");
             assertThat(indicador(d, chave).get("valor").isNull()).as(chave).isTrue();
             assertThat(indicador(d, chave).get("mensagem").asText()).as(chave).isNotBlank();
         }
-        // sem critério de custo definido pela loja a margem não é calculada: indisponível, com o motivo
+        // o critério padrão é o custo médio; produto vendido sem custo conhecido deixa a margem indisponível, com o motivo
         JsonNode margem = indicador(dashboard(gerente, loja1, hoje, hoje), "margem_bruta");
         assertThat(margem.get("estado").asText()).isEqualTo("INDISPONIVEL");
         assertThat(margem.get("valor").isNull()).isTrue();
-        assertThat(margem.get("mensagem").asText()).contains("critério de custo");
+        assertThat(margem.get("mensagem").asText()).contains("sem custo conhecido");
     }
 
     @Test

@@ -344,7 +344,7 @@ class ContaReceberIntegracaoTest {
         assertThat(conta.get("clienteId").asText()).isEqualTo(cliente.toString());
         assertThat(conta.get("prazoDias").asInt()).isEqualTo(15);
         assertThat(conta.get("parcelas")).hasSize(1);
-        assertThat(LocalDate.parse(conta.get("parcelas").get(0).get("vencimento").asText())).isEqualTo(hoje.plusDays(15));
+        assertThat(LocalDate.parse(conta.get("parcelas").get(0).get("vencimento").asText())).isEqualTo(CalendarioExpediente.proximoComExpediente(hoje.plusDays(15)));
         // reenvio não duplica o título
         postar(caixa, "/contas-receber/fiado", fiado(venda, cliente, "fi-1", "100.00", null)).andExpect(status().isOk());
         assertThat(contagem("conta_receber")).isEqualTo(1);

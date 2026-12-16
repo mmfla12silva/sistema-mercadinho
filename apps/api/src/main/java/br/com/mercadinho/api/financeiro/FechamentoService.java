@@ -104,7 +104,7 @@ public class FechamentoService {
 
     public Politica politica(UUID lojaId) {
         return jdbc.sql("select criterio_custo, atualizado_por, atualizado_em from financeiro_politica where loja_id = :l")
-                .param("l", lojaId).query(Politica.class).optional().orElse(new Politica(null, null, null));
+                .param("l", lojaId).query(Politica.class).optional().orElse(new Politica(CustoHistorico.CUSTO_MEDIO, null, null));
     }
 
     /** Define o critério de custo. Vale para as próximas apurações; fechamentos já feitos guardam o que usaram. */

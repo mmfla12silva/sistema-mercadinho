@@ -153,7 +153,7 @@ public class ApuracaoFinanceiraService {
         Janela j = new Janela(lojaId, de, ate, de.atStartOfDay(fuso).toOffsetDateTime(),
                 ate.plusDays(1).atStartOfDay(fuso).toOffsetDateTime());
         String criterio = jdbc.sql("select criterio_custo from financeiro_politica where loja_id = :l")
-                .param("l", lojaId).query(String.class).optional().orElse(null);
+                .param("l", lojaId).query(String.class).optional().orElse(CustoHistorico.CUSTO_MEDIO);
         List<Conferencia> conferencias = new ArrayList<>();
         List<Pendencia> pendencias = new ArrayList<>();
 

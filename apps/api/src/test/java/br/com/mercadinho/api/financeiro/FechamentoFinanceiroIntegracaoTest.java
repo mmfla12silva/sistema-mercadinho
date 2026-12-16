@@ -255,17 +255,18 @@ class FechamentoFinanceiroIntegracaoTest {
     // ---------- critério: pendências que nenhuma justificativa supera ----------
 
     @Test
-    void semCriterioDeCustoComDespesaSemClasseTurnoAbertoOuPeriodoEmCursoNaoFecha() throws Exception {
+    void semCriterioGravadoUsaCustoMedioMasComDespesaSemClasseTurnoAbertoOuPeriodoEmCursoNaoFecha() throws Exception {
         financeiro(gerente, "/contas-pagar/despesas", "{\"chaveOperacao\":\"d1\",\"descricao\":\"Taxa de limpeza\",\"categoria\":\"Limpeza\","
                 + "\"parcelas\":[" + parcelaPagar(hoje, "12.00") + "]}").andExpect(status().isCreated());
         recuar(4);
 
         JsonNode sem = apuracao(gerente, hoje.minusDays(6), hoje.minusDays(2));
-        assertThat(sem.get("competencia").get("custoMercadoria").isNull()).isTrue();
-        assertThat(sem.get("competencia").get("resultado").isNull()).isTrue();
-        assertThat(codigos(sem.get("pendencias"))).contains("CRITERIO_CUSTO_NAO_DEFINIDO", "TURNO_ABERTO_NO_PERIODO",
+        // sem critério gravado vale o padrão aprovado pela loja (custo médio): a margem não fica indisponível
+        assertThat(sem.get("criterioCusto").asText()).isEqualTo("CUSTO_MEDIO");
+        assertThat(sem.get("competencia").get("custoMercadoria").isNull()).isFalse();
+        assertThat(codigos(sem.get("pendencias"))).doesNotContain("CRITERIO_CUSTO_NAO_DEFINIDO").contains("TURNO_ABERTO_NO_PERIODO",
                 "DESPESAS_NAO_CLASSIFICADAS");
-        fechar(gerente, hoje.minusDays(6), hoje.minusDays(2), "p-1", "Tentativa sem critério de custo", true)
+        fechar(gerente, hoje.minusDays(6), hoje.minusDays(2), "p-1", "Tentativa com pendências", true)
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.codigo").value("FECHAMENTO_COM_PENDENCIAS"));
 
         definirCriterio(gerente, "INVALIDO").andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("CRITERIO_INVALIDO"));
