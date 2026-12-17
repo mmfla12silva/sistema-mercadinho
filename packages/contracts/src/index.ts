@@ -50,6 +50,8 @@ export type Permissao =
   | 'CLIENTE_GERENCIAR'
   | 'FINANCEIRO_CONSULTAR'
   | 'FINANCEIRO_GERENCIAR'
+  | 'FECHAMENTO_FINANCEIRO'
+  | 'FECHAMENTO_REABRIR'
   | 'RECEBIVEL_RECEBER';
 
 /** Corpo padrão de erro da API. */

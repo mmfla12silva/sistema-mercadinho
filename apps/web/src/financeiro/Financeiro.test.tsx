@@ -2,6 +2,7 @@ import { ErroApi, type ApuracaoFinanceira, type FluxoCaixa } from '@mercadinho/c
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Financeiro, type ServicoFinanceiro } from './Financeiro';
+import type { ServicoFechamento } from './Fechamento';
 
 afterEach(cleanup);
 
@@ -64,5 +65,27 @@ describe('Financeiro', () => {
     fireEvent.change(screen.getByLabelText('Até'), { target: { value: '2026-12-12' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Período do financeiro' }));
     await waitFor(() => expect(apurar).toHaveBeenLastCalledWith('2026-12-10', '2026-12-12'));
+  });
+
+  it('ação do fechamento recarrega a apuração sem fechar o detalhe nem apagar o aviso', async () => {
+    const apurar = vi.fn(async () => apuracao());
+    const fechamento: ServicoFechamento = {
+      politicaCusto: vi.fn(async () => ({ criterioCusto: 'CUSTO_MEDIO' as const, atualizadoPor: 'u1', atualizadoEm: 'x' })),
+      definirCriterioCusto: vi.fn(),
+      classesDeDespesa: vi.fn(async () => []),
+      classificarDespesa: vi.fn(async (categoria, classe) => ({ categoria, classe, atualizadoPor: 'u1', atualizadoEm: 'x' })),
+      fechar: vi.fn(),
+      fechamentos: vi.fn(async () => []),
+      fechamento: vi.fn(),
+      reabrir: vi.fn(),
+      ajustar: vi.fn(),
+    };
+    render(<Financeiro servico={{ ...servico(apurar), fechamento }} permissoes={{ fechar: true, reabrir: true, classificar: true }} />);
+    await screen.findByRole('region', { name: 'Fechamento do período' });
+    fireEvent.change(screen.getByLabelText(/Categoria \(vazio/), { target: { value: 'energia' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Classificar categoria de despesa' }));
+    await waitFor(() => expect(apurar).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Categoria energia classificada/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Fechamento do período' })).toBeTruthy();
   });
 });

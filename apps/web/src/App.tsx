@@ -395,7 +395,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const servicoFinanceiro = useMemo<ServicoFinanceiro>(() => {
     const fin = clienteFinanceiro(sessao.loja.id, token, API_URL);
     const fech = clienteFechamento(sessao.loja.id, token, API_URL);
-    return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p) };
+    return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p), fechamento: fech };
   }, [sessao.loja.id, token]);
   const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoReceber = useMemo<ServicoContasReceber>(() => {
@@ -545,7 +545,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
       {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} usuarioId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
-      {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} /> : <SemRede />)}
+      {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} permissoes={{ fechar: temPermissao(sessao, 'FECHAMENTO_FINANCEIRO'), reabrir: temPermissao(sessao, 'FECHAMENTO_REABRIR'), classificar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} /> : <SemRede />)}
       {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
       {aba === 'contingencia' &&
         (conting ? (
