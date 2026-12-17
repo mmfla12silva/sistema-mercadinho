@@ -1,11 +1,16 @@
 import { ErroApi, type ApuracaoFinanceira, type FluxoCaixa } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
+import { Fechamento, type PermissoesFechamento, type ServicoFechamento } from './Fechamento';
 
 export interface ServicoFinanceiro {
   apurar: (de: string, ate: string) => Promise<ApuracaoFinanceira>;
   fluxoCaixa: (periodo: { de?: string; ate?: string }) => Promise<FluxoCaixa>;
+  /** Fechamento, critério de custo e classificação de despesas; sem ele a tela fica só de leitura. */
+  fechamento?: ServicoFechamento;
 }
+
+const SEM_PERMISSOES: PermissoesFechamento = { fechar: false, reabrir: false, classificar: false };
 
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
 const dia = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -21,10 +26,10 @@ function periodoInicial() {
 
 /**
  * Financeiro (UX-03): resultado por competência separado do fluxo realizado de caixa, despesas por categoria e
- * saídas por dia. Só leitura nesta etapa; a API decide a permissão por loja. Custo, lucro e resultado só aparecem
+ * saídas por dia, mais o fechamento do período (`Fechamento`) quando o serviço o oferece; a API decide a permissão por loja. Custo, lucro e resultado só aparecem
  * quando há critério de custo definido; do contrário a tela informa a fonte indisponível, sem inventar valor.
  */
-export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
+export function Financeiro({ servico, permissoes = SEM_PERMISSOES }: { servico: ServicoFinanceiro; permissoes?: PermissoesFechamento }) {
   const inicial = periodoInicial();
   const [de, setDe] = useState(inicial.de);
   const [ate, setAte] = useState(inicial.ate);
@@ -35,8 +40,9 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
   const [fluxoIndisponivel, setFluxoIndisponivel] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(true);
 
-  const carregar = useCallback(() => {
-    setCarregando(true);
+  /** `silencioso` recarrega sem esconder a tela: ações do fechamento não podem perder o detalhe aberto nem o aviso. */
+  const carregar = useCallback((silencioso: boolean) => {
+    if (!silencioso) setCarregando(true);
     setErro(null);
     setFluxoIndisponivel(null);
     Promise.allSettled([servico.apurar(periodo.de, periodo.ate), servico.fluxoCaixa(periodo)]).then(([a, f]) => {
@@ -53,7 +59,7 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
       setCarregando(false);
     });
   }, [servico, periodo]);
-  useEffect(carregar, [carregar]);
+  useEffect(() => carregar(false), [carregar]);
 
   function aplicar(e: FormEvent) {
     e.preventDefault();
@@ -83,7 +89,7 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
       {erro && (
         <p role="alert" className="estado estado--erro">
           ✖ {erro}{' '}
-          <button type="button" onClick={carregar}>
+          <button type="button" onClick={() => carregar(false)}>
             Tentar de novo
           </button>
         </p>
@@ -156,6 +162,7 @@ export function Financeiro({ servico }: { servico: ServicoFinanceiro }) {
               ))}
             </ul>
           )}
+          {servico.fechamento && <Fechamento servico={servico.fechamento} apuracao={apuracao} permissoes={permissoes} aoMudar={() => carregar(true)} />}
         </>
       )}
       {!carregando && fluxoIndisponivel && (
