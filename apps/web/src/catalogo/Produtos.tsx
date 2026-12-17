@@ -1,4 +1,4 @@
-import { ErroApi, type NovoProduto, type PrecoHistorico, type Produto, type Unidade } from '@mercadinho/contracts';
+import { ErroApi, type DadosEmbalagem, type EmbalagemProduto, type NovoProduto, type PrecoHistorico, type Produto, type Unidade } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
@@ -12,11 +12,20 @@ export interface ServicoProdutos {
   historicoPrecos: (id: string) => Promise<PrecoHistorico[]>;
   adicionarCodigo: (id: string, codigo: string) => Promise<Produto>;
   removerCodigo: (id: string, codigoId: string) => Promise<Produto>;
+  adicionarEmbalagem: (id: string, dados: DadosEmbalagem) => Promise<Produto>;
+  alterarEmbalagem: (id: string, embalagemId: string, dados: DadosEmbalagem) => Promise<Produto>;
 }
 
 const UNIDADES: Unidade[] = ['UN', 'KG', 'G', 'L', 'ML', 'CX', 'PCT'];
 const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.');
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
+/** Fator da embalagem: aceita "12", "0,5" e "1.5"; maior que zero, até 3 casas. A API confere a compatibilidade com a unidade. */
+export function lerFator(texto: string): number | null {
+  const t = texto.trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,3})?$/.test(t)) return null;
+  const n = Number(t);
+  return n > 0 ? n : null;
+}
 const separarCodigos = (texto: string): string[] => [...new Set(texto.split(/[\s,;]+/).map((c) => c.trim()).filter(Boolean))];
 
 /**
@@ -233,6 +242,10 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
   const [historico, setHistorico] = useState<PrecoHistorico[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [editandoEmb, setEditandoEmb] = useState<EmbalagemProduto | null>(null);
+  const [nomeEmb, setNomeEmb] = useState('');
+  const [tipoEmb, setTipoEmb] = useState<'CX' | 'PCT'>('CX');
+  const [fatorEmb, setFatorEmb] = useState('');
 
   useEffect(() => {
     let vivo = true;
@@ -242,13 +255,16 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
     };
   }, [servico, produto.id, produto.preco]);
 
-  async function executar(acao: () => Promise<Produto>, texto: string) {
+  /** Devolve se a API aceitou: quem chama só limpa o formulário no sucesso, para não perder o que foi digitado no erro. */
+  async function executar(acao: () => Promise<Produto>, texto: string): Promise<boolean> {
     setErro(null);
     setOcupado(true);
     try {
       aoMudar(await acao(), texto);
+      return true;
     } catch (falha) {
       setErro(mensagem(falha));
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -276,6 +292,40 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
     const digitado = codigo.trim();
     setCodigo('');
     void executar(() => servico.adicionarCodigo(produto.id, digitado), `Código ${digitado} adicionado.`);
+  }
+
+  function limparEmbalagem() {
+    setEditandoEmb(null);
+    setNomeEmb('');
+    setTipoEmb('CX');
+    setFatorEmb('');
+  }
+  function editarEmbalagem(e: EmbalagemProduto) {
+    setErro(null);
+    setEditandoEmb(e);
+    setNomeEmb(e.nome);
+    setTipoEmb(e.tipo);
+    setFatorEmb(String(e.fator).replace('.', ','));
+  }
+  function salvarEmbalagem(ev: FormEvent) {
+    ev.preventDefault();
+    if (!nomeEmb.trim()) return setErro('Informe o nome da embalagem (ex.: Caixa com 12).');
+    const fator = lerFator(fatorEmb);
+    if (fator === null) return setErro('Fator inválido: informe quanto da unidade de venda cabe na embalagem (maior que zero, até 3 casas).');
+    const dados: DadosEmbalagem = { nome: nomeEmb.trim(), tipo: tipoEmb, fator };
+    const nome = nomeEmb.trim();
+    if (editandoEmb) {
+      const id = editandoEmb.id;
+      void executar(() => servico.alterarEmbalagem(produto.id, id, { ...dados, ativo: editandoEmb.ativo }), `Embalagem ${nome} atualizada. O novo fator vale para recebimentos futuros.`).then((deu) => deu && limparEmbalagem());
+    } else {
+      void executar(() => servico.adicionarEmbalagem(produto.id, dados), `Embalagem ${nome} adicionada.`).then((deu) => deu && limparEmbalagem());
+    }
+  }
+  function alternarEmbalagem(e: EmbalagemProduto) {
+    void executar(
+      () => servico.alterarEmbalagem(produto.id, e.id, { nome: e.nome, tipo: e.tipo, fator: e.fator, ativo: !e.ativo }),
+      `Embalagem ${e.nome} ${e.ativo ? 'inativada' : 'reativada'}.`,
+    );
   }
 
   return (
@@ -368,6 +418,56 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
           <button type="submit" disabled={ocupado}>
             Adicionar
           </button>
+        </form>
+      </div>
+
+      <div className="gestao__form" aria-label="Embalagens do produto">
+        <h4>Embalagens (caixa e pacote)</h4>
+        <p className="gestao__dica">
+          O fator é quanto de {produto.unidade} cabe na embalagem. Receber uma caixa converte para {produto.unidade} e guarda o fator da época; mudar o fator
+          vale só para recebimentos futuros.
+        </p>
+        {(produto.embalagens ?? []).length === 0 ? (
+          <p>Nenhuma embalagem cadastrada.</p>
+        ) : (
+          <ul className="gestao__lista" aria-label="Embalagens cadastradas">
+            {(produto.embalagens ?? []).map((e) => (
+              <li key={e.id}>
+                {e.nome} ({e.tipo === 'CX' ? 'caixa' : 'pacote'}) · fator {String(e.fator).replace('.', ',')} {produto.unidade} · {e.ativo ? 'ativa' : 'inativa'}{' '}
+                <button type="button" disabled={ocupado} onClick={() => editarEmbalagem(e)} aria-label={`Editar embalagem ${e.nome}`}>
+                  Editar
+                </button>{' '}
+                <button type="button" disabled={ocupado} onClick={() => alternarEmbalagem(e)} aria-label={`${e.ativo ? 'Inativar' : 'Reativar'} embalagem ${e.nome}`}>
+                  {e.ativo ? 'Inativar' : 'Reativar'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form onSubmit={salvarEmbalagem} aria-label={editandoEmb ? 'Editar embalagem' : 'Nova embalagem'} className="gestao__form">
+          <label>
+            Nome da embalagem
+            <input value={nomeEmb} onChange={(e) => setNomeEmb(e.target.value)} maxLength={40} autoComplete="off" />
+          </label>
+          <label>
+            Tipo
+            <select value={tipoEmb} onChange={(e) => setTipoEmb(e.target.value as 'CX' | 'PCT')}>
+              <option value="CX">Caixa</option>
+              <option value="PCT">Pacote</option>
+            </select>
+          </label>
+          <label>
+            Fator (em {produto.unidade})
+            <input value={fatorEmb} onChange={(e) => setFatorEmb(e.target.value)} inputMode="decimal" autoComplete="off" />
+          </label>
+          <button type="submit" disabled={ocupado}>
+            {editandoEmb ? 'Salvar embalagem' : 'Adicionar embalagem'}
+          </button>
+          {editandoEmb && (
+            <button type="button" onClick={limparEmbalagem}>
+              Cancelar edição
+            </button>
+          )}
         </form>
       </div>
     </div>

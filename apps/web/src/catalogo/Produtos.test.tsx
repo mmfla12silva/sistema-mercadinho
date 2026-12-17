@@ -16,6 +16,8 @@ function montar(extra: Partial<ServicoProdutos> = {}) {
     historicoPrecos: vi.fn(async () => []),
     adicionarCodigo: vi.fn(async () => arroz),
     removerCodigo: vi.fn(async () => ({ ...arroz, codigos: [] })),
+    adicionarEmbalagem: vi.fn(async () => arroz),
+    alterarEmbalagem: vi.fn(async () => arroz),
     ...extra,
   };
   render(<Produtos servico={servico} />);
@@ -85,5 +87,58 @@ describe('Produtos', () => {
     fireEvent.click(screen.getByLabelText(/Ativo/));
     fireEvent.submit(screen.getByRole('form', { name: 'Dados do produto' }));
     await waitFor(() => expect(servico.atualizar).toHaveBeenCalledWith('p1', { descricao: 'Arroz 5kg', unidade: 'UN', ativo: false, pesavel: false }));
+  });
+
+  describe('embalagens', () => {
+    const comCaixa = { ...arroz, embalagens: [{ id: 'e1', nome: 'Caixa com 12', tipo: 'CX', fator: 12, ativo: true }] } as Produto;
+    const abrir = async (extra: Partial<ServicoProdutos> = {}, produto: Produto = comCaixa) => {
+      const servico = montar({ buscar: vi.fn(async () => [produto]), alterarEmbalagem: vi.fn(async () => produto), ...extra });
+      fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
+      return servico;
+    };
+
+    it('lista as embalagens com o fator e avisa que o novo fator vale para o futuro', async () => {
+      await abrir();
+      expect(screen.getByText(/Caixa com 12 \(caixa\) · fator 12 UN · ativa/)).toBeTruthy();
+      expect(screen.getByText(/vale só para recebimentos futuros/)).toBeTruthy();
+    });
+
+    it('valida o fator antes de chamar a API e adiciona a embalagem', async () => {
+      const servico = await abrir({}, arroz);
+      expect(screen.getByText('Nenhuma embalagem cadastrada.')).toBeTruthy();
+      fireEvent.submit(screen.getByRole('form', { name: 'Nova embalagem' }));
+      expect(screen.getByRole('alert').textContent).toMatch(/nome da embalagem/);
+      preencher('Nome da embalagem', 'Pacote com 6');
+      preencher('Tipo', 'PCT');
+      preencher(/Fator/, '0');
+      fireEvent.submit(screen.getByRole('form', { name: 'Nova embalagem' }));
+      expect(screen.getByRole('alert').textContent).toMatch(/Fator inválido/);
+      preencher(/Fator/, '6');
+      fireEvent.submit(screen.getByRole('form', { name: 'Nova embalagem' }));
+      await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/Embalagem Pacote com 6 adicionada/));
+      expect(servico.adicionarEmbalagem).toHaveBeenCalledWith('p1', { nome: 'Pacote com 6', tipo: 'PCT', fator: 6 });
+    });
+
+    it('edita o fator mantendo a situação e inativa a embalagem', async () => {
+      const servico = await abrir();
+      fireEvent.click(screen.getByRole('button', { name: 'Editar embalagem Caixa com 12' }));
+      preencher(/Fator/, '24');
+      fireEvent.submit(screen.getByRole('form', { name: 'Editar embalagem' }));
+      await waitFor(() => expect(servico.alterarEmbalagem).toHaveBeenCalledWith('p1', 'e1', { nome: 'Caixa com 12', tipo: 'CX', fator: 24, ativo: true }));
+      await screen.findByText(/novo fator vale para recebimentos futuros/);
+      fireEvent.click(screen.getByRole('button', { name: 'Inativar embalagem Caixa com 12' }));
+      await waitFor(() => expect(servico.alterarEmbalagem).toHaveBeenLastCalledWith('p1', 'e1', { nome: 'Caixa com 12', tipo: 'CX', fator: 12, ativo: false }));
+    });
+
+    it('mostra o erro da API, como fator incompatível com a unidade', async () => {
+      await abrir({ adicionarEmbalagem: vi.fn().mockRejectedValue(new ErroApi(400, 'FATOR_INVALIDO', 'Produto em unidade inteira só aceita fator inteiro.')) }, arroz);
+      preencher('Nome da embalagem', 'Caixa');
+      preencher(/Fator/, '1,5');
+      fireEvent.submit(screen.getByRole('form', { name: 'Nova embalagem' }));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/só aceita fator inteiro/));
+      // no erro o que foi digitado fica para corrigir
+      expect((screen.getByLabelText('Nome da embalagem') as HTMLInputElement).value).toBe('Caixa');
+      expect((screen.getByLabelText(/Fator/) as HTMLInputElement).value).toBe('1,5');
+    });
   });
 });
