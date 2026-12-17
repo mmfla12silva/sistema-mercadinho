@@ -1,0 +1,47 @@
+# Plano de trabalho: tela de promoções (issue #37)
+
+Contexto: o PR #75 entregou a API de promoções (vigência, prioridade, acúmulo, preço aplicado em venda e devolução) e o PDV já usa as promoções, online e offline. Falta o **cadastro**: hoje só dá para criar, editar e encerrar promoção por chamada direta à API. A issue #37 está fechada; este plano cobre só a tela de gestão que ficou de fora.
+
+## 1. Análise
+
+| Necessidade | API (já existe) | Situação na tela |
+|---|---|---|
+| Listar por situação | `GET /promocoes?situacao=` (AGENDADA, VIGENTE, ENCERRADA, CANCELADA) | Ausente |
+| Criar | `POST /promocoes` (CATALOGO_GERENCIAR): nome 3 a 80, tipo PERCENTUAL (0 a 100, exclusivo) ou PRECO_FIXO, quantidade mínima, prioridade 1 a 999, acúmulo, início e fim, 1 a 200 produtos | Ausente |
+| Editar | `PUT /promocoes/{id}`, só antes do início (`PROMOCAO_JA_INICIADA`) | Ausente |
+| Encerrar ou cancelar | `POST /promocoes/{id}/encerramento` com motivo de 3 a 200 caracteres; vendas e devoluções já feitas não mudam | Ausente |
+
+Regras mantidas: a API valida permissão, loja, vigência (início não pode ser anterior a agora) e produtos; a tela só orienta, com as mesmas faixas de valor. Sem mudança de contrato nem de API.
+
+## 2. Decisões
+
+- Novo item **Promoções** em Cadastros, visível com CATALOGO_GERENCIAR (a mesma permissão de Produtos e Balança). Só online.
+- Lista com filtro de situação. Cada promoção mostra regra, vigência, prioridade, acúmulo e produtos pelo nome (SKU e descrição).
+- Editar só aparece para promoção **agendada**; encerrar para **vigente** (encerra agora) e **agendada** (cancela), sempre com motivo.
+- Escolha de produtos por busca (nome, SKU ou código) com lista de itens escolhidos, no máximo 200.
+- Datas em horário local do navegador, enviadas em UTC; o texto explica que o fim é exclusivo.
+
+## 3. Passos
+
+1. Serviço `ServicoPromocoes` (listar, criar, atualizar, encerrar e buscar produtos) ligado a `clientePromocoes` e `clienteCatalogo` em `App.tsx`.
+2. Tela `Promocoes`: lista, formulário de criação e edição, encerramento.
+3. Testes automatizados dos fluxos, das validações e dos erros da API.
+4. Validação: lint, typecheck (Web, Desktop, Mobile), testes, build e `git diff --check`.
+5. Verificação com a pilha isolada no navegador: criar, ver agendada, editar, encerrar, e conferir no PDV que a promoção vigente se aplica.
+6. PR com a evidência e o que ficar sem verificar.
+
+## 4. Fora do escopo
+
+- Promoções por cliente, cupom ou combo (a API não oferece).
+- Mudar o cálculo do motor de promoções.
+
+## 5. Resultado da verificação (API real, pilha isolada, 16/12/2026)
+
+Pilha `docker compose -p mercadinho-revisao` com dados sintéticos (Arroz 5 kg a R$ 25,00 e Feijão 1 kg a R$ 9,00, turno aberto), já encerrada.
+
+- **Criar:** "Arroz 20% agora" (percentual, início no minuto atual, fim em 24 horas) ficou **Vigente**; "Feijão a 7,99 amanhã" (preço fixo, quantidade mínima 2, prioridade 50, acumulável, começa em 24 horas) ficou **Agendada**. A lista mostra regra, vigência, prioridade, acúmulo e o produto pelo nome.
+- **Editar:** a agendada abriu com os dados atuais e o produto já escolhido; o preço mudou de R$ 7,99 para R$ 7,49 e a lista refletiu. A vigente não oferece "Editar".
+- **PDV:** com a promoção vigente, 2 unidades de arroz (R$ 50,00) fecharam em R$ 40,00, com a linha "Arroz 20% agora: −R$ 10,00" e "Promoções aplicadas: −R$ 10,00".
+- **Encerrar e cancelar:** motivo exigido (a tela recusa em branco). A vigente passou a **Encerrada** e a agendada a **Cancelada**, ambas com o motivo na lista. Depois disso o PDV vendeu o arroz sem desconto (R$ 25,00 por unidade).
+
+Sem verificação no navegador: promoção acumulável combinada com outra, concorrência entre duas promoções do mesmo produto (prioridade), erro de início no passado vindo da API, devolução de item vendido em promoção e a promoção em contingência sem rede. Esses fluxos têm teste de API ou de PDV; a tela só cadastra.
