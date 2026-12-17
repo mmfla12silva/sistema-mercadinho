@@ -696,6 +696,59 @@ class ContaReceberIntegracaoTest {
         throw new AssertionError("transação não encontrada: " + referencia);
     }
 
+    @Test
+    void projecaoUsaTaxaEDataDeCreditoDoExtratoConciliado() throws Exception {
+        // título de parcela única: a agenda estima vencer em 30 dias sem taxa
+        JsonNode unica = contaDeCartao("pj-1", "2", "NSU-PJ1", parcela(hoje.plusDays(30), "20.00", "0.00"));
+        // título de duas parcelas: o extrato só tem uma data de crédito, então a agenda continua valendo
+        contaDeCartao("pj-2", "3", "NSU-PJ2", parcela(hoje.plusDays(30), "15.00", "0.30"), parcela(hoje.plusDays(60), "15.00", "0.30"));
+        // título sem extrato: agenda
+        contaDeCartao("pj-3", "1", "NSU-PJ3", parcela(hoje.plusDays(10), "10.00", "0.40"));
+
+        JsonNode antes = projecao(gerente, hoje, hoje.plusDays(70));
+        assertThat(dia(antes, hoje.plusDays(30)).get("entradaPrevista").decimalValue()).isEqualByComparingTo("34.70");
+        assertThat(antes.get("totais").get("taxaPrevista").decimalValue()).isEqualByComparingTo("1.00");
+        assertThat(antes.get("totais").get("taxaRealizada").decimalValue()).isEqualByComparingTo("0.00");
+
+        String csv = CABECALHO + "VENDA;CARTAO_CREDITO;NSU-PJ1;" + hoje + ";" + hoje.plusDays(3) + ";20,00;0,80;19,20\n"
+                + "VENDA;CARTAO_CREDITO;NSU-PJ2;" + hoje + ";" + hoje.plusDays(5) + ";30,00;0,90;29,10\n";
+        mvc.perform(post("/api/v1/lojas/{l}/conciliacao/arquivos", loja1).header("Authorization", "Bearer " + gerente)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("adquirente", "Adquirente X", "nomeArquivo", "pj.csv", "csv", csv))))
+                .andExpect(status().isCreated());
+
+        // parcela única conciliada passa a valer o líquido, a taxa e a data de crédito do extrato
+        JsonNode depois = projecao(gerente, hoje, hoje.plusDays(70));
+        assertThat(dia(depois, hoje.plusDays(3)).get("entradaPrevista").decimalValue()).isEqualByComparingTo("19.20");
+        assertThat(dia(depois, hoje.plusDays(3)).get("taxaPrevista").decimalValue()).isEqualByComparingTo("0.80");
+        assertThat(dia(depois, hoje.plusDays(30)).get("entradaPrevista").decimalValue()).isEqualByComparingTo("14.70");
+        assertThat(depois.get("dias").toString()).doesNotContain(hoje.plusDays(5).toString());
+        // a agenda de duas parcelas e a do título sem extrato ficam como estavam; o previsto não perde nem duplica
+        assertThat(dia(depois, hoje.plusDays(10)).get("entradaPrevista").decimalValue()).isEqualByComparingTo("9.60");
+        assertThat(dia(depois, hoje.plusDays(60)).get("entradaPrevista").decimalValue()).isEqualByComparingTo("14.70");
+        assertThat(depois.get("totais").get("entradaPrevista").decimalValue()).isEqualByComparingTo("58.20");
+        assertThat(depois.get("totais").get("taxaPrevista").decimalValue()).isEqualByComparingTo("1.80");
+
+        // o recebimento conciliado vira realizado com a taxa proporcional; o previsto daquela parcela some
+        String parcela = unica.get("parcelas").get(0).get("id").asText();
+        receberConciliado(gerente, unica, parcela, "pj-r1", "19.20", transacao("NSU-PJ1")).andExpect(status().isCreated());
+        JsonNode pago = projecao(gerente, hoje, hoje.plusDays(70));
+        assertThat(dia(pago, hoje).get("entradaRealizada").decimalValue()).isEqualByComparingTo("19.20");
+        assertThat(dia(pago, hoje).get("taxaRealizada").decimalValue()).isEqualByComparingTo("0.80");
+        assertThat(pago.get("dias").toString()).doesNotContain("\"data\":\"" + hoje.plusDays(3) + "\"");
+        assertThat(pago.get("totais").get("taxaRealizada").decimalValue()).isEqualByComparingTo("0.80");
+        assertThat(pago.get("totais").get("taxaPrevista").decimalValue()).isEqualByComparingTo("1.00");
+    }
+
+    JsonNode dia(JsonNode projecao, LocalDate data) {
+        for (JsonNode d : projecao.get("dias")) {
+            if (d.get("data").asText().equals(data.toString())) {
+                return d;
+            }
+        }
+        throw new AssertionError("sem o dia " + data + " na projeção");
+    }
+
     JsonNode contaDeCartao(String chave, String qtd, String nsu, String... parcelas) throws Exception {
         BigDecimal total = new BigDecimal(qtd).multiply(new BigDecimal("10.00"));
         JsonNode venda = vender("v-" + chave, qtd, credito(total.toPlainString(), nsu));

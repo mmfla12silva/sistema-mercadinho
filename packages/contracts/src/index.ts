@@ -1982,6 +1982,10 @@ export interface DiaProjecaoCaixa {
   saidaPrevista: number;
   saldoRealizado: number;
   saldoPrevisto: number;
+  /** Taxa do extrato nos recebimentos conciliados do dia (líquido + taxa = bruto); 0 sem conciliação. */
+  taxaRealizada: number;
+  /** Taxa do saldo em aberto previsto no dia: a do extrato quando conciliado, senão a da agenda. */
+  taxaPrevista: number;
 }
 
 export interface ProjecaoCaixa {
@@ -1998,6 +2002,8 @@ export interface ProjecaoCaixa {
     saldoProjetado: number;
     recebiveisVencidosAntesDoPeriodo: number;
     obrigacoesVencidasAntesDoPeriodo: number;
+    taxaRealizada: number;
+    taxaPrevista: number;
   };
 }
 

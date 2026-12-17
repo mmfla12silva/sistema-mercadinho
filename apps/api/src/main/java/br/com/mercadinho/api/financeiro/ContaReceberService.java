@@ -129,13 +129,14 @@ public class ContaReceberService {
 
     public record ProjecaoDia(LocalDate data, BigDecimal entradaRealizada, BigDecimal entradaPrevista,
                               BigDecimal saidaRealizada, BigDecimal saidaPrevista, BigDecimal saldoRealizado,
-                              BigDecimal saldoPrevisto) {
+                              BigDecimal saldoPrevisto, BigDecimal taxaRealizada, BigDecimal taxaPrevista) {
     }
 
     public record ProjecaoTotais(BigDecimal entradaRealizada, BigDecimal entradaPrevista, BigDecimal saidaRealizada,
                                  BigDecimal saidaPrevista, BigDecimal saldoRealizado, BigDecimal saldoProjetado,
                                  BigDecimal recebiveisVencidosAntesDoPeriodo,
-                                 BigDecimal obrigacoesVencidasAntesDoPeriodo) {
+                                 BigDecimal obrigacoesVencidasAntesDoPeriodo, BigDecimal taxaRealizada,
+                                 BigDecimal taxaPrevista) {
     }
 
     public record Projecao(LocalDate de, LocalDate ate, LocalDate hoje, List<ProjecaoDia> dias, ProjecaoTotais totais) {
@@ -170,10 +171,10 @@ public class ContaReceberService {
     private record TransacaoLinha(UUID id, String tipo, String status, UUID vendaId, BigDecimal valorLiquido) {
     }
 
-    private record LinhaDia(LocalDate data, BigDecimal recebido, BigDecimal estornado) {
+    private record LinhaDia(LocalDate data, BigDecimal recebido, BigDecimal estornado, BigDecimal taxa) {
     }
 
-    private record Prevista(LocalDate data, BigDecimal valor) {
+    private record Prevista(LocalDate data, BigDecimal valor, BigDecimal taxa) {
     }
 
     private record LinhaAtraso(int atraso, BigDecimal saldo) {
@@ -1072,6 +1073,13 @@ public class ContaReceberService {
      * Projeção de caixa por dia: entradas (recebimentos de títulos menos estornos na data efetiva; previsto pelo
      * saldo em aberto por vencimento) contra as saídas das contas a pagar (FIN-01). A venda em dinheiro fica no
      * numerário do turno e a venda de cartão ou Pix só entra aqui quando liquidada, uma única vez.
+     *
+     * <p>Taxa e data de crédito do extrato (FIN-02): a entrada realizada é sempre o líquido recebido; a
+     * {@code taxaRealizada} é a taxa do extrato proporcional ao recebimento conciliado (menos a do estorno), de modo
+     * que líquido mais taxa dá o bruto. A entrada prevista de um título de cartão ou Pix de parcela única, ainda sem
+     * nenhuma baixa, cuja venda já foi conciliada com o extrato, usa o líquido, a taxa e a data de crédito reais do
+     * extrato no lugar da estimativa da agenda; sem data de crédito ou com mais de uma parcela, vale a agenda. A
+     * {@code taxaPrevista} é a taxa do saldo em aberto. Não cria baixa nem mexe em caixa.
      */
     @Transactional(readOnly = true)
     public Projecao projecao(UUID lojaId, LocalDate de, LocalDate ate) {
@@ -1085,22 +1093,48 @@ public class ContaReceberService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PERIODO_INVALIDO",
                     "O período da projeção é de no máximo " + MAX_DIAS_PROJECAO + " dias.");
         }
-        TreeMap<LocalDate, BigDecimal[]> dias = new TreeMap<>(); // entrada realizada, entrada prevista, saída realizada, saída prevista
+        // entrada realizada, entrada prevista, saída realizada, saída prevista, taxa realizada, taxa prevista
+        TreeMap<LocalDate, BigDecimal[]> dias = new TreeMap<>();
         for (LinhaDia l : jdbc.sql("""
-                select data_efetiva as data,
-                       coalesce(sum(valor) filter (where tipo = 'RECEBIMENTO'), 0) as recebido,
-                       coalesce(sum(valor) filter (where tipo = 'ESTORNO'), 0) as estornado
-                from conta_receber_baixa where loja_id = :l and data_efetiva between :de and :ate
-                group by data_efetiva
+                select b.data_efetiva as data,
+                       coalesce(sum(b.valor) filter (where b.tipo = 'RECEBIMENTO'), 0) as recebido,
+                       coalesce(sum(b.valor) filter (where b.tipo = 'ESTORNO'), 0) as estornado,
+                       coalesce(sum(round(t.taxa * b.valor / t.valor_liquido, 2))
+                                filter (where b.tipo = 'RECEBIMENTO'), 0)
+                       - coalesce(sum(round(t.taxa * b.valor / t.valor_liquido, 2))
+                                  filter (where b.tipo = 'ESTORNO'), 0) as taxa
+                from conta_receber_baixa b
+                left join conciliacao_transacao t on t.id = b.conciliacao_transacao_id and t.loja_id = b.loja_id
+                where b.loja_id = :l and b.data_efetiva between :de and :ate
+                group by b.data_efetiva
                 """).param("l", lojaId).param("de", inicio).param("ate", fim).query(LinhaDia.class).list()) {
-            dias.computeIfAbsent(l.data(), d -> zeros())[0] = l.recebido().subtract(l.estornado());
+            BigDecimal[] v = dias.computeIfAbsent(l.data(), d -> zeros());
+            v[0] = l.recebido().subtract(l.estornado());
+            v[4] = l.taxa();
         }
         for (Prevista p : jdbc.sql("""
-                select vencimento as data, sum(valor - valor_recebido - valor_abatido) as valor from conta_receber_parcela
-                where loja_id = :l and valor_recebido + valor_abatido < valor and vencimento between :de and :ate
-                group by vencimento
+                select coalesce(x.credito, p.vencimento) as data,
+                       sum(case when x.credito is not null then x.liquido else p.valor - p.valor_recebido - p.valor_abatido end) as valor,
+                       sum(case when x.credito is not null then x.taxa
+                                else round(p.taxa * (p.valor - p.valor_recebido - p.valor_abatido) / p.valor, 2) end) as taxa
+                from conta_receber_parcela p
+                left join (
+                    select c.id as conta_id, t.data_credito as credito, t.valor_liquido as liquido, t.taxa as taxa
+                    from conta_receber c
+                    join venda_pagamento vp on vp.id = c.venda_pagamento_id and vp.loja_id = c.loja_id
+                    join conciliacao_transacao t on t.loja_id = c.loja_id and t.tipo = 'VENDA' and t.status = 'CONCILIADA'
+                         and t.meio = vp.meio and lower(t.referencia_externa) = lower(vp.referencia_externa)
+                         and t.data_credito is not null
+                    where c.loja_id = :l
+                      and (select count(*) from conta_receber_parcela q where q.conta_id = c.id and q.loja_id = c.loja_id) = 1
+                ) x on x.conta_id = p.conta_id and p.valor_recebido = 0 and p.valor_abatido = 0
+                where p.loja_id = :l and p.valor_recebido + p.valor_abatido < p.valor
+                  and coalesce(x.credito, p.vencimento) between :de and :ate
+                group by coalesce(x.credito, p.vencimento)
                 """).param("l", lojaId).param("de", inicio).param("ate", fim).query(Prevista.class).list()) {
-            dias.computeIfAbsent(p.data(), d -> zeros())[1] = p.valor();
+            BigDecimal[] v = dias.computeIfAbsent(p.data(), d -> zeros());
+            v[1] = p.valor();
+            v[5] = p.taxa();
         }
         ContaPagarService.Fluxo saidas = contasPagar.fluxo(lojaId, inicio, fim);
         for (ContaPagarService.FluxoDia s : saidas.dias()) {
@@ -1116,22 +1150,23 @@ public class ContaReceberService {
         BigDecimal[] t = zeros();
         for (var e : dias.entrySet()) {
             BigDecimal[] v = e.getValue();
-            lista.add(new ProjecaoDia(e.getKey(), v[0], v[1], v[2], v[3], v[0].subtract(v[2]), v[1].subtract(v[3])));
-            for (int i = 0; i < 4; i++) {
+            lista.add(new ProjecaoDia(e.getKey(), v[0], v[1], v[2], v[3], v[0].subtract(v[2]), v[1].subtract(v[3]),
+                    v[4], v[5]));
+            for (int i = 0; i < 6; i++) {
                 t[i] = t[i].add(v[i]);
             }
         }
         BigDecimal saldoRealizado = t[0].subtract(t[2]);
         BigDecimal saldoProjetado = saldoRealizado.add(t[1]).subtract(t[3]);
         return new Projecao(inicio, fim, hoje, lista, new ProjecaoTotais(t[0], t[1], t[2], t[3], saldoRealizado,
-                saldoProjetado, receberVencido, saidas.totais().vencidoAntesDoPeriodo()));
+                saldoProjetado, receberVencido, saidas.totais().vencidoAntesDoPeriodo(), t[4], t[5]));
     }
 
     // ---------- apoio ----------
 
     private static BigDecimal[] zeros() {
         BigDecimal z = BigDecimal.ZERO.setScale(2);
-        return new BigDecimal[] {z, z, z, z};
+        return new BigDecimal[] {z, z, z, z, z, z};
     }
 
     /** Toma o bloqueio por cliente (para o PDV, antes do turno), mantido até o fim da transação. */
