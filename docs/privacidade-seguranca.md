@@ -21,13 +21,17 @@ inteiro** (só o documento mascarado), porque é imutável e não poderia ser an
 
 ## 2. Retenção
 
-Parâmetros em `application.yml` (variáveis `PRIVACIDADE_*`), por loja:
+Os padrões abaixo vêm de `application.yml` (variáveis `PRIVACIDADE_*`) e valem enquanto a loja não salva a própria
+política. O administrador com `PRIVACIDADE_GERENCIAR` ajusta os prazos em **Privacidade › Prazos e aviso** (API
+`GET/PUT /privacidade/politica`, com controle de versão; a alteração é auditada). Faixas aceitas: resposta ao titular
+1–60 dias, sessões 1–365 dias, cliente sem movimento 12–240 meses, operador revogado 1–120 meses:
 
 | Dado | Regra | Padrão ⚠ |
 |---|---|---|
 | Sessões vencidas ou revogadas | Apagadas pelo descarte agendado diário (03:30) | 30 dias após vencer |
 | Cliente sem venda nem alteração, sem fiado em aberto | Elegível à anonimização; o administrador decide e executa | 60 meses |
 | Vendas, títulos, caixa, estoque e fiscal | **Não** são apagados pela API: seguem o prazo legal e contábil da loja | A definir com o contador |
+| Operador com acesso revogado em todas as lojas | Elegível à anonimização (nome, e-mail e senha trocados; conta inativa; sessões revogadas); o administrador decide e executa | 12 meses |
 | Auditoria | Imutável; retida conforme a política da loja (sem dados pessoais do cliente) | A definir |
 | Backups | Retenção de 14 dias (primário) e 30 (cópia isolada), ver [runbook](../ops/RUNBOOK-RECUPERACAO.md) | Revisar contra a LGPD |
 
@@ -100,7 +104,8 @@ resolve (descartar exige decisão consciente, ver #30).
 `./ops/ensaio-privacidade.ps1 -Url <homologação> -PermitirNaoLocal -Ambiente 'homologação'` cria um cliente sintético e
 demonstra: cadastro mínimo, solicitação com prazo, exportação sem cache, recusa sem sessão, resolução com
 justificativa, descarte simulado, anonimização, documento não encontrado depois, auditoria e suporte sem dados
-pessoais. Registra a linha em [ops/registro-privacidade.md](../ops/registro-privacidade.md). Complementos manuais
+pessoais, e os passos de política, aviso e anonimização de operador sintético (recusa com acesso ativo em outra
+loja, anonimização depois da revogação, login barrado, auditoria sem nome nem e-mail). Registra a linha em [ops/registro-privacidade.md](../ops/registro-privacidade.md). Complementos manuais
 (sem automação possível aqui):
 
 | # | Verificação manual | Como |
@@ -110,16 +115,53 @@ pessoais. Registra a linha em [ops/registro-privacidade.md](../ops/registro-priv
 | 3 | Revogação com o aparelho offline | Revogar A, reconectar: a fila não envia e o aviso de sessão aparece |
 | 4 | Retenção | Executar o descarte com `simular=false` na homologação e conferir o resultado com o responsável |
 
+## 8.1 Evidências dos roteiros manuais (local, 17/12/2026)
+
+Os quatro roteiros da seção 8 foram exercitados no navegador com a API real, em pilha isolada (Docker, dados
+sintéticos, loja com Administrador e dois Operadores de Caixa, A e B). **Não substituem a homologação.**
+
+| # | Roteiro | Resultado |
+|---|---|---|
+| 1 | Troca de usuário no mesmo aparelho | A gerou uma venda de contingência sem rede (nº 1) e saiu: o aparelho manteve só `fila-vendas` de A e apagou catálogo, promoções, política, turno e rascunho; a tela avisou "Ficaram 1 pendência(s)… só para este operador". Sem rede o login foi barrado. Com B logado, as chaves ficaram separadas por operador, B viu "0 aguardando envio" na Contingência e, ao sair, só restou a fila de A. Ao entrar de novo, A enviou a venda (gravada como nº 1, `CONTINGENCIA`). |
+| 2 | Outro operador ou loja | Com a sessão de B (sem permissão de privacidade, usuários nem auditoria): `/privacidade/solicitacoes`, `/privacidade/suporte`, `/privacidade/descarte`, `/auditoria` e `/usuarios` deram 403; loja inexistente ou de terceiros deu 403; sem sessão, 401. O menu de A e B não mostra Privacidade. Não havia segunda loja na pilha: a varredura entre lojas segue pelo `IsolamentoPorLojaIntegracaoTest`. |
+| 3 | Revogação com o aparelho offline | A vendeu sem rede (nº 2); a API voltou e o administrador revogou A antes de o aparelho reconectar. A tela mostrou "Sua sessão expirou ou foi revogada… 1 pendência(s) guardada(s) neste aparelho, só para este operador". A venda 2 **não** foi gravada, as sessões de A zeraram, o login de A deu 403 e a fila continuou no aparelho. |
+| 4 | Retenção | Duas sessões revogadas foram envelhecidas no banco (vencidas há 45 dias). A tela simulou "Sessões vencidas (retenção de 30 dias): 2" sem apagar, pediu confirmação e executou: `sessao` caiu de 12 para 10 linhas e a auditoria registrou `DESCARTE_RETENCAO_EXECUTADO sessoes=2 clientesAnonimizados=0`. |
+
+Defeito achado e corrigido: o painel "✔ API: UP · Banco: UP" é lido uma vez, no carregamento, e continuava verde
+depois de a conexão cair, contradizendo a faixa "Sem conexão". Agora só aparece com conexão.
+
+## 8.2 Evidências em desenvolvimento: lojas, descarte, política, Desktop e Android emulado (17/12/2026)
+
+Pilha isolada com **três lojas** (Loja Teste, Loja B e Loja C), dados sintéticos e um operador ativo em duas lojas.
+**Também não substitui a homologação.**
+
+| Verificação | Resultado |
+|---|---|
+| Varredura entre lojas | As 194 rotas com `{lojaId}` da OpenAPI foram chamadas com o token de cada administrador contra as outras duas lojas e sem sessão (cerca de 1.750 chamadas): **0 violações** (nenhum 2xx entre lojas; sem sessão sempre 401). |
+| Ensaio `ops/ensaio-privacidade.ps1` | 22 de 22 passos (inclui política consultada sem alterar, aviso, operador sintético recusado com acesso ativo, anonimizado após a revogação e barrado no login). |
+| Descarte com anonimização (Loja Teste) | Clientes de 72, 66 e 61 meses sem movimento, além de um recente (3 meses), e três sessões vencidas há 40 dias. A simulação mostrou 3 sessões, 3 clientes e 1 operador; a execução anonimizou 3 clientes e 1 operador. No banco: clientes sem documento, telefone e e-mail e inativos; o recente intacto; **o cliente antigo da Loja B intacto**; 0 sessões vencidas; auditoria `DESCARTE_RETENCAO_EXECUTADO sessoes=3 clientesAnonimizados=3 operadoresAnonimizados=1`. |
+| Visão da Loja B | O administrador da Loja B simulou o descarte e viu só o próprio cliente elegível (1), sem as sessões nem os operadores da Loja Teste. |
+| Política e aviso | Salvos pela tela (versão 1: prazo de 10 dias, sessões 30, clientes 60, operador 12, encarregado e aviso). O aviso aparece no cadastro de novo cliente. Valor desatualizado recebe 409; sem permissão a aba não aparece. |
+| Anonimização de operador | O operador de duas lojas não aparece na lista; o revogado dentro do prazo e o revogado além do prazo aparecem com a situação certa; a anonimização exige motivo; a auditoria não guarda nome nem e-mail. |
+| Desktop (Electron real, `apps/desktop/e2e/privacidade.mjs`) | 12 de 12: sessão cifrada guardada e **apagada ao sair**; só a fila com pendência fica no aparelho; o operador seguinte não vê cache nem contagem do anterior; a fila do anterior não é enviada sob a sessão do seguinte; com a sessão revogada a fila não é enviada e a pendência permanece; ao voltar, o envio ocorre uma vez só. Testes unitários do Desktop (58) e do Mobile (32) passam. |
+| Android emulado | Sem SDK nem emulador na máquina. A PWA foi aberta no navegador com perfil Android 14 (Pixel 8), 375 px e toque: Privacidade e Prazos e aviso sem rolagem horizontal, campos dentro da tela e botões com altura de toque. **Não é aparelho Android real.** |
+
+Sem evidência: aparelho Android real (ou emulador Android) e o ensaio no ambiente de **homologação**, que continua
+pendente e mantém a issue aberta.
+
 ## 9. Pendências e decisões da loja
 
-- Validar com contador e jurídico os prazos (retenção fiscal e contábil, sessões, inatividade e resposta ao titular) e
-  o encarregado de dados da loja ⚠.
-- Aviso de privacidade e base legal do tratamento (texto jurídico) para o cliente do fiado.
+- ~~Parametrização dos prazos e do encarregado~~: entregue (seção 2). **Falta a loja definir os valores definitivos**
+  com contador e jurídico (retenção fiscal e contábil, sessões, inatividade, resposta ao titular); enquanto não
+  salvar a política, a tela avisa que valem os padrões provisórios ⚠.
+- ~~Aviso de privacidade~~: campo parametrizável por loja, exibido no cadastro do cliente. **Falta o texto jurídico
+  definitivo** e a base legal do tratamento do fiado.
+- ~~Anonimização de dados de operadores~~: entregue (política, lista, anonimização manual e no descarte). O prazo
+  (12 meses por padrão) e a regra "só sem acesso ativo em nenhuma loja" precisam da validação da loja.
 - Registro de solicitações fora do banco para reaplicar anonimizações após restauração (seção 2).
 - Registros de auditoria anteriores a esta entrega, criados com o nome do cliente no detalhe, não podem ser alterados
   (tabela imutável); em produção ainda não há dados reais, então o piloto começa limpo.
 - ~~Telas de atendimento de solicitações e de exportação~~: entregues no item **Privacidade** do menu (Sistema), com
   solicitações, dados do titular, descarte (simulação e execução) e diagnóstico do suporte. Plano e verificação em
   `docs/plano-tela-privacidade.md`.
-- Exportação/anonimização de dados de operadores (`usuario`): hoje a revogação inativa o vínculo, mas o cadastro do
-  operador não é anonimizado; decidir o tratamento com a loja.
+- Ensaio em **homologação** e teste em aparelho Android real.

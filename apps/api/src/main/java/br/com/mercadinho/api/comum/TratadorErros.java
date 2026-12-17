@@ -4,6 +4,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -38,5 +40,22 @@ public class TratadorErros {
     ResponseEntity<ErroResposta> corpoIlegivel(HttpMessageNotReadableException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ErroResposta("REQUISICAO_INVALIDA", "Corpo da requisição inválido."));
+    }
+
+    /**
+     * Parâmetro obrigatório ausente ou com formato inválido: 400 explicado. Sem este tratador a exceção ia para o
+     * redirecionamento de erro do contêiner, que a segurança barra, e o cliente recebia 401 "sessão expirada" mesmo
+     * com a sessão válida.
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ResponseEntity<ErroResposta> parametroAusente(MissingServletRequestParameterException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ErroResposta("REQUISICAO_INVALIDA", "Informe o parâmetro " + e.getParameterName() + "."));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<ErroResposta> parametroInvalido(MethodArgumentTypeMismatchException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ErroResposta("REQUISICAO_INVALIDA", "O valor do parâmetro " + e.getName() + " é inválido."));
     }
 }

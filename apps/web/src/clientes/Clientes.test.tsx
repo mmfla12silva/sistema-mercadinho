@@ -42,6 +42,24 @@ function montar(permissoes: PermissoesClientes = gerente, extra: Partial<Servico
 }
 const preencher = (rotulo: RegExp | string, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
 
+describe('Clientes: aviso de privacidade', () => {
+  it('o cadastro mostra o aviso e o contato do encarregado configurados pela loja', async () => {
+    const aviso = vi.fn(async () => ({ versao: 2, encarregadoNome: 'Ana', encarregadoContato: 'dados@loja.test', avisoPrivacidade: 'Usamos seus dados para o fiado.' }));
+    montar(gerente, { aviso });
+    fireEvent.click(await screen.findByRole('button', { name: /Novo cliente/ }));
+    const nota = await screen.findByRole('note', { name: 'Aviso de privacidade' });
+    expect(nota.textContent).toMatch(/Usamos seus dados para o fiado/);
+    expect(nota.textContent).toMatch(/Ana · dados@loja.test/);
+  });
+
+  it('sem aviso configurado o cadastro não mostra nada', async () => {
+    montar(gerente, { aviso: vi.fn(async () => ({ versao: 0, encarregadoNome: null, encarregadoContato: null, avisoPrivacidade: null })) });
+    fireEvent.click(await screen.findByRole('button', { name: /Novo cliente/ }));
+    await screen.findByLabelText(/CPF ou CNPJ/);
+    expect(screen.queryByRole('note', { name: 'Aviso de privacidade' })).toBeNull();
+  });
+});
+
 describe('Clientes', () => {
   it('lista e busca por nome, documento ou telefone; inativos só para quem gerencia', async () => {
     const servico = montar();

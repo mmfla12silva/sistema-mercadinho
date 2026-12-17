@@ -3,6 +3,9 @@ import {
   type Cliente,
   type DadosDoTitular,
   type DiagnosticoSuporte,
+  type NovaPoliticaPrivacidade,
+  type OperadorRevogado,
+  type PoliticaPrivacidade,
   type ResultadoDescarte,
   type SolicitacaoTitular,
   type StatusSolicitacaoTitular,
@@ -17,7 +20,11 @@ export interface ServicoPrivacidade {
   abrirSolicitacao: (pedido: { clienteId: string; tipo: TipoSolicitacaoTitular; descricao?: string }) => Promise<SolicitacaoTitular>;
   resolverSolicitacao: (id: string, decisao: 'ATENDIDA' | 'NEGADA', resolucao: string) => Promise<SolicitacaoTitular>;
   dadosDoTitular: (clienteId: string) => Promise<DadosDoTitular>;
-  descartar: (opcoes: { simular: boolean; anonimizarClientes?: boolean }) => Promise<ResultadoDescarte>;
+  descartar: (opcoes: { simular: boolean; anonimizarClientes?: boolean; anonimizarOperadores?: boolean }) => Promise<ResultadoDescarte>;
+  politica: () => Promise<PoliticaPrivacidade>;
+  salvarPolitica: (politica: NovaPoliticaPrivacidade) => Promise<PoliticaPrivacidade>;
+  operadores: () => Promise<OperadorRevogado[]>;
+  anonimizarOperador: (usuarioId: string, motivo: string) => Promise<void>;
   suporte: () => Promise<DiagnosticoSuporte>;
   buscarClientes: (q: string, opcoes?: { incluirInativos?: boolean; limite?: number }) => Promise<Cliente[]>;
 }
@@ -48,7 +55,7 @@ const TIPOS: Record<TipoSolicitacaoTitular, string> = {
 const SITUACOES: Record<StatusSolicitacaoTitular, string> = { ABERTA: 'Aberta', ATENDIDA: 'Atendida', NEGADA: 'Negada' };
 const MAX_TEXTO = 300;
 
-type Bloco = 'solicitacoes' | 'descarte' | 'suporte';
+type Bloco = 'solicitacoes' | 'descarte' | 'politica' | 'operadores' | 'suporte';
 
 /**
  * Privacidade (SEC-01): atendimento das solicitações do titular (acesso, correção e anonimização), exportação dos
@@ -60,6 +67,8 @@ export function Privacidade({ servico, permissoes }: { servico: ServicoPrivacida
   const blocos: { id: Bloco; rotulo: string }[] = [
     ...(permissoes.atender ? [{ id: 'solicitacoes' as const, rotulo: 'Solicitações do titular' }] : []),
     ...(permissoes.gerenciar ? [{ id: 'descarte' as const, rotulo: 'Descarte por retenção' }] : []),
+    ...(permissoes.gerenciar ? [{ id: 'politica' as const, rotulo: 'Prazos e aviso' }] : []),
+    ...(permissoes.gerenciar ? [{ id: 'operadores' as const, rotulo: 'Operadores' }] : []),
     ...(permissoes.suporte ? [{ id: 'suporte' as const, rotulo: 'Suporte' }] : []),
   ];
   const [bloco, setBloco] = useState<Bloco | undefined>(blocos[0]?.id);
@@ -77,6 +86,8 @@ export function Privacidade({ servico, permissoes }: { servico: ServicoPrivacida
       </div>
       {bloco === 'solicitacoes' && <Solicitacoes servico={servico} gerenciar={permissoes.gerenciar} />}
       {bloco === 'descarte' && <Descarte servico={servico} />}
+      {bloco === 'politica' && <PoliticaDaLoja servico={servico} />}
+      {bloco === 'operadores' && <Operadores servico={servico} />}
       {bloco === 'suporte' && <Suporte servico={servico} />}
     </section>
   );
@@ -426,6 +437,7 @@ function DadosTitular({ servico, clienteId }: { servico: ServicoPrivacidade; cli
 
 function Descarte({ servico }: { servico: ServicoPrivacidade }) {
   const [anonimizar, setAnonimizar] = useState(false);
+  const [anonimizarOperadores, setAnonimizarOperadores] = useState(false);
   const [resultado, setResultado] = useState<ResultadoDescarte | null>(null);
   const [confirmando, setConfirmando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -437,7 +449,7 @@ function Descarte({ servico }: { servico: ServicoPrivacidade }) {
     trava.current = true;
     setOcupado(true);
     try {
-      setResultado(await servico.descartar({ simular, anonimizarClientes: anonimizar }));
+      setResultado(await servico.descartar({ simular, anonimizarClientes: anonimizar, anonimizarOperadores }));
       setErro(null);
       setConfirmando(false);
     } catch (e) {
@@ -457,6 +469,10 @@ function Descarte({ servico }: { servico: ServicoPrivacidade }) {
         <input type="checkbox" checked={anonimizar} onChange={(e) => { setAnonimizar(e.target.checked); setConfirmando(false); }} />{' '}
         Incluir a anonimização de clientes sem movimento além do prazo
       </label>
+      <label>
+        <input type="checkbox" checked={anonimizarOperadores} onChange={(e) => { setAnonimizarOperadores(e.target.checked); setConfirmando(false); }} />{' '}
+        Incluir a anonimização de operadores com acesso revogado além do prazo
+      </label>
       <div className="gestao__acoes">
         <button type="button" disabled={ocupado} onClick={() => void rodar(true)}>Simular descarte</button>
         <button type="button" disabled={ocupado} onClick={() => setConfirmando(true)}>Executar descarte</button>
@@ -464,7 +480,10 @@ function Descarte({ servico }: { servico: ServicoPrivacidade }) {
       {confirmando && (
         <div role="alertdialog" aria-label="Confirmar descarte" className="estado estado--alerta">
           <p>
-            Isto apaga as sessões vencidas{anonimizar ? ' e anonimiza os clientes elegíveis, o que não pode ser desfeito' : ''}.
+            Isto apaga as sessões vencidas
+            {anonimizar || anonimizarOperadores
+              ? ` e anonimiza ${[anonimizar && 'os clientes', anonimizarOperadores && 'os operadores'].filter(Boolean).join(' e ')} elegíveis, o que não pode ser desfeito`
+              : ''}.
             A ação fica registrada na auditoria.
           </p>
           <div className="gestao__acoes">
@@ -485,6 +504,10 @@ function Descarte({ servico }: { servico: ServicoPrivacidade }) {
               Clientes sem movimento há mais de {resultado.clienteSemMovimentoMeses} meses: {resultado.clientesElegiveis}
             </li>
             {resultado.anonimizouClientes && <li>Clientes anonimizados: {resultado.clientesAnonimizados}</li>}
+            <li>
+              Operadores com acesso revogado há mais de {resultado.operadorRevogadoMeses} meses: {resultado.operadoresElegiveis}
+            </li>
+            {resultado.anonimizouOperadores && <li>Operadores anonimizados: {resultado.operadoresAnonimizados}</li>}
           </ul>
         </div>
       )}
@@ -537,5 +560,199 @@ function Suporte({ servico }: { servico: ServicoPrivacidade }) {
         </dl>
       )}
     </div>
+  );
+}
+
+const VAZIA: NovaPoliticaPrivacidade = {
+  versao: 0,
+  prazoSolicitacaoDias: 15,
+  sessaoRetencaoDias: 30,
+  clienteSemMovimentoMeses: 60,
+  operadorRevogadoMeses: 12,
+  encarregadoNome: null,
+  encarregadoContato: null,
+  avisoPrivacidade: null,
+};
+
+/** Prazos de retenção e resposta, encarregado e aviso de privacidade da loja (parametrizados, com versão). */
+function PoliticaDaLoja({ servico }: { servico: ServicoPrivacidade }) {
+  const [atual, setAtual] = useState<PoliticaPrivacidade | null>(null);
+  const [f, setF] = useState<NovaPoliticaPrivacidade>(VAZIA);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const trava = useRef(false);
+
+  const carregar = useCallback(() => {
+    servico.politica().then(
+      (p) => {
+        setAtual(p);
+        setF({ ...p });
+        setErro(null);
+      },
+      (e) => setErro(mensagem(e)),
+    );
+  }, [servico]);
+  useEffect(() => {
+    carregar();
+  }, [carregar]);
+
+  const numero = (campo: 'prazoSolicitacaoDias' | 'sessaoRetencaoDias' | 'clienteSemMovimentoMeses' | 'operadorRevogadoMeses') => (e: { target: { value: string } }) =>
+    setF((x) => ({ ...x, [campo]: Number(e.target.value) }));
+  const texto = (campo: 'encarregadoNome' | 'encarregadoContato' | 'avisoPrivacidade') => (e: { target: { value: string } }) =>
+    setF((x) => ({ ...x, [campo]: e.target.value === '' ? null : e.target.value }));
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault();
+    if (trava.current) return;
+    trava.current = true;
+    setOcupado(true);
+    setOk(null);
+    try {
+      const p = await servico.salvarPolitica(f);
+      setAtual(p);
+      setF({ ...p });
+      setErro(null);
+      setOk(`Política salva (versão ${p.versao}).`);
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      trava.current = false;
+      setOcupado(false);
+    }
+  }
+
+  if (!atual && !erro) return <p className="gestao__dica">Carregando…</p>;
+  return (
+    <form className="gestao__form" onSubmit={(e) => void salvar(e)} aria-label="Prazos e aviso de privacidade">
+      {atual?.versao === 0 && (
+        <p className="estado estado--alerta" role="status">
+          Ainda não configurada: valem os padrões provisórios. Valide os prazos com o contador e o jurídico da loja e salve.
+        </p>
+      )}
+      <label>
+        Prazo para responder ao titular (dias)
+        <input type="number" min={1} max={60} value={f.prazoSolicitacaoDias} onChange={numero('prazoSolicitacaoDias')} />
+      </label>
+      <label>
+        Guardar sessões vencidas ou revogadas por (dias)
+        <input type="number" min={1} max={365} value={f.sessaoRetencaoDias} onChange={numero('sessaoRetencaoDias')} />
+      </label>
+      <label>
+        Cliente sem movimento elegível à anonimização após (meses)
+        <input type="number" min={12} max={240} value={f.clienteSemMovimentoMeses} onChange={numero('clienteSemMovimentoMeses')} />
+      </label>
+      <label>
+        Operador com acesso revogado elegível à anonimização após (meses)
+        <input type="number" min={1} max={120} value={f.operadorRevogadoMeses} onChange={numero('operadorRevogadoMeses')} />
+      </label>
+      <label>
+        Encarregado de dados (nome)
+        <input value={f.encarregadoNome ?? ''} maxLength={120} onChange={texto('encarregadoNome')} autoComplete="off" />
+      </label>
+      <label>
+        Contato do encarregado
+        <input value={f.encarregadoContato ?? ''} maxLength={200} onChange={texto('encarregadoContato')} autoComplete="off" />
+      </label>
+      <label>
+        Aviso de privacidade (mostrado no cadastro do cliente)
+        <textarea rows={6} maxLength={4000} value={f.avisoPrivacidade ?? ''} onChange={texto('avisoPrivacidade')} />
+      </label>
+      {erro && <p className="estado estado--erro" role="alert">{erro}</p>}
+      {ok && <p className="estado estado--ok" role="status">{ok}</p>}
+      <div className="gestao__acoes">
+        <button type="submit" className="botao-primario" disabled={ocupado}>Salvar política</button>
+        <button type="button" onClick={carregar}>Descartar alterações</button>
+      </div>
+    </form>
+  );
+}
+
+/** Operadores com acesso revogado: anonimização do cadastro (nome, e-mail e senha) com o motivo registrado. */
+function Operadores({ servico }: { servico: ServicoPrivacidade }) {
+  const [lista, setLista] = useState<OperadorRevogado[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [alvo, setAlvo] = useState<OperadorRevogado | null>(null);
+  const [motivo, setMotivo] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const trava = useRef(false);
+
+  const carregar = useCallback(() => {
+    servico.operadores().then(
+      (l) => {
+        setLista(l);
+        setErro(null);
+      },
+      (e) => setErro(mensagem(e)),
+    );
+  }, [servico]);
+  useEffect(() => {
+    carregar();
+  }, [carregar]);
+
+  async function anonimizar(e: FormEvent) {
+    e.preventDefault();
+    if (!alvo || trava.current) return;
+    if (motivo.trim().length < 5) return setErro('Registre o motivo (ao menos 5 caracteres), sem repetir nome ou e-mail.');
+    trava.current = true;
+    setOcupado(true);
+    try {
+      await servico.anonimizarOperador(alvo.id, motivo.trim());
+      setOk('Cadastro do operador anonimizado.');
+      setAlvo(null);
+      setMotivo('');
+      setErro(null);
+      carregar();
+    } catch (falha) {
+      setErro(mensagem(falha));
+    } finally {
+      trava.current = false;
+      setOcupado(false);
+    }
+  }
+
+  const situacao = (o: OperadorRevogado) =>
+    o.anonimizado ? 'Anonimizado' : !o.elegivel ? 'Ainda tem acesso em outra loja' : o.alemDoPrazo ? 'Elegível (além do prazo)' : 'Elegível (dentro do prazo)';
+
+  return (
+    <>
+      <p className="gestao__dica">
+        Operadores com acesso revogado nesta loja. Só é possível anonimizar quem não tem acesso ativo em nenhuma loja; vendas,
+        caixa e auditoria guardam apenas o identificador.
+      </p>
+      {erro && <p className="estado estado--erro" role="alert">{erro}</p>}
+      {ok && <p className="estado estado--ok" role="status">{ok}</p>}
+      {lista === null && !erro && <p className="gestao__dica">Carregando…</p>}
+      {lista?.length === 0 && <p className="gestao__dica">Nenhum operador com acesso revogado.</p>}
+      <ul className="gestao__lista">
+        {lista?.map((o) => (
+          <li key={o.id} className="gestao__cartao">
+            <strong>{o.nome}</strong> · {o.anonimizado ? '—' : o.email}
+            <div className="gestao__dica">Acesso revogado em {dia(o.revogadoEm)} · {situacao(o)}</div>
+            {o.elegivel && (
+              <button type="button" onClick={() => { setOk(null); setAlvo(o); setMotivo(''); }}>
+                Anonimizar cadastro
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {alvo && (
+        <Janela titulo={`Anonimizar ${alvo.nome}`} aoFechar={() => setAlvo(null)}>
+          <form className="gestao__form" onSubmit={(e) => void anonimizar(e)} aria-label="Anonimizar operador">
+            <p className="estado estado--alerta">O nome, o e-mail e a senha deste operador serão removidos. Não há volta.</p>
+            <label>
+              Motivo
+              <input value={motivo} maxLength={MAX_TEXTO} onChange={(e) => setMotivo(e.target.value)} autoComplete="off" />
+            </label>
+            <div className="gestao__acoes">
+              <button type="submit" className="botao-primario botao-perigo" disabled={ocupado}>Anonimizar</button>
+              <button type="button" onClick={() => setAlvo(null)}>Cancelar</button>
+            </div>
+          </form>
+        </Janela>
+      )}
+    </>
   );
 }

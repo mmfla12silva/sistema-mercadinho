@@ -1,6 +1,7 @@
 import {
   ErroApi,
   type AlteracaoCliente,
+  type AvisoPrivacidade,
   type Cliente,
   type HistoricoCliente,
   type NovoCliente,
@@ -17,6 +18,8 @@ export interface ServicoClientes {
   alterar: (id: string, alteracao: AlteracaoCliente) => Promise<Cliente>;
   fiado: (id: string) => Promise<SituacaoFiadoCliente>;
   historico: (id: string) => Promise<HistoricoCliente>;
+  /** Aviso de privacidade e encarregado da loja, mostrados no cadastro para informar o titular. */
+  aviso?: () => Promise<AvisoPrivacidade>;
 }
 
 export interface PermissoesClientes {
@@ -159,6 +162,10 @@ function NovoClienteForm({ servico, aoCriar, aoCancelar }: { servico: ServicoCli
   const [email, setEmail] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const [aviso, setAviso] = useState<AvisoPrivacidade | null>(null);
+  useEffect(() => {
+    servico.aviso?.().then(setAviso, () => undefined);
+  }, [servico]);
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -200,6 +207,17 @@ function NovoClienteForm({ servico, aoCriar, aoCancelar }: { servico: ServicoCli
         E-mail (opcional)
         <input value={email} onChange={(e) => setEmail(e.target.value)} inputMode="email" autoComplete="off" />
       </label>
+      {aviso && (aviso.avisoPrivacidade || aviso.encarregadoContato) && (
+        <aside role="note" aria-label="Aviso de privacidade" className="gestao__dica">
+          <strong>Aviso de privacidade</strong>
+          {aviso.avisoPrivacidade && <p>{aviso.avisoPrivacidade}</p>}
+          {(aviso.encarregadoNome || aviso.encarregadoContato) && (
+            <p>
+              Dúvidas e pedidos sobre seus dados: {[aviso.encarregadoNome, aviso.encarregadoContato].filter(Boolean).join(' · ')}
+            </p>
+          )}
+        </aside>
+      )}
       {erro && (
         <p role="alert" className="estado estado--erro">
           ✖ {erro}

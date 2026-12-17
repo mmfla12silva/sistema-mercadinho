@@ -9,3 +9,4 @@ não substitui o de homologação exigido pelo card SEC-01.
 | Quando | Ambiente | Verificações | Resultado |
 |---|---|---|---|
 | 2026-12-13 19:39 UTC | local (ensaio) | 12/12 | OK |
+| 2026-12-17 04:40 UTC | desenvolvimento (pilha Docker isolada, 3 lojas) | 22/22 | OK |

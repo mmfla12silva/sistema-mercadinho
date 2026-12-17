@@ -444,7 +444,10 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     const cli = clienteClientes(sessao.loja.id, token, API_URL);
     return { ...priv, buscarClientes: (q, opcoes) => cli.buscar(q, opcoes) };
   }, [sessao.loja.id, token]);
-  const servicoClientes = useMemo<ServicoClientes>(() => clienteClientes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoClientes = useMemo<ServicoClientes>(() => {
+    const priv = clientePrivacidade(sessao.loja.id, token, API_URL);
+    return { ...clienteClientes(sessao.loja.id, token, API_URL), aviso: () => priv.aviso() };
+  }, [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
   const servicoDevolucao = useMemo<ServicoDevolucaoPdv>(() => {
@@ -806,7 +809,8 @@ export function App() {
       <InstalarApp />
       <section aria-live="polite" className="saude">
         {estado.tipo === 'carregando' && <p>Verificando API…</p>}
-        {estado.tipo === 'ok' && (
+        {/* A saúde é lida uma vez, no carregamento: sem conexão ela não vale mais e a faixa de rede já avisa. */}
+        {estado.tipo === 'ok' && online && (
           <p className={`estado ${estado.saude.status === 'UP' ? 'estado--ok' : 'estado--erro'}`}>
             ✔ API: {estado.saude.status} · Banco: {estado.saude.banco}
           </p>

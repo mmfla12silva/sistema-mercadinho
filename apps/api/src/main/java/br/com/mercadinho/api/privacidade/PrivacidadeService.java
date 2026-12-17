@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,35 +38,136 @@ public class PrivacidadeService {
     }
 
     public record Descarte(boolean simulado, int retencaoSessaoDias, int sessoesVencidas, int clienteSemMovimentoMeses,
-                           int clientesElegiveis, boolean anonimizouClientes, int clientesAnonimizados) {
+                           int clientesElegiveis, boolean anonimizouClientes, int clientesAnonimizados,
+                           int operadorRevogadoMeses, int operadoresElegiveis, boolean anonimizouOperadores,
+                           int operadoresAnonimizados) {
+    }
+
+    /** Prazos e textos da loja. {@code versao} 0 = ainda não configurada (valem os padrões provisórios). */
+    public record Politica(int versao, int prazoSolicitacaoDias, int sessaoRetencaoDias, int clienteSemMovimentoMeses,
+                           int operadorRevogadoMeses, String encarregadoNome, String encarregadoContato,
+                           String avisoPrivacidade, OffsetDateTime atualizadaEm) {
+    }
+
+    /** Parte da política que qualquer operador que cadastra clientes pode ler (para informar o titular). */
+    public record Aviso(int versao, String encarregadoNome, String encarregadoContato, String avisoPrivacidade) {
+    }
+
+    /** Operador com acesso revogado na loja. {@code elegivel}: sem acesso ativo em nenhuma loja. */
+    public record Operador(UUID id, String nome, String email, OffsetDateTime revogadoEm, boolean anonimizado,
+                           boolean elegivel, boolean alemDoPrazo) {
     }
 
     public record Suporte(OffsetDateTime geradoEm, String versaoEsquema, int usuariosAtivos, int sessoesAtivas,
                           int clientes, int clientesAnonimizados, int solicitacoesAbertas, int solicitacoesVencidas,
                           Map<String, Integer> auditoriaUltimas24h, int retencaoSessaoDias,
-                          int clienteSemMovimentoMeses, int prazoSolicitacaoDias) {
+                          int clienteSemMovimentoMeses, int prazoSolicitacaoDias, int politicaVersao) {
     }
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
     private final ClienteService clientes;
+    private final PasswordEncoder encoder;
     private final ZoneId fuso;
-    private final int prazoSolicitacaoDias;
-    private final int sessaoRetencaoDias;
-    private final int clienteSemMovimentoMeses;
+    private final int padraoPrazoSolicitacaoDias;
+    private final int padraoSessaoRetencaoDias;
+    private final int padraoClienteSemMovimentoMeses;
+    private final int padraoOperadorRevogadoMeses;
 
-    public PrivacidadeService(JdbcClient jdbc, AuditoriaService auditoria, ClienteService clientes,
+    public PrivacidadeService(JdbcClient jdbc, AuditoriaService auditoria, ClienteService clientes, PasswordEncoder encoder,
                               @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso,
                               @Value("${mercadinho.privacidade.prazo-solicitacao-dias:15}") int prazoSolicitacaoDias,
                               @Value("${mercadinho.privacidade.sessao-retencao-dias:30}") int sessaoRetencaoDias,
-                              @Value("${mercadinho.privacidade.cliente-sem-movimento-meses:60}") int clienteSemMovimentoMeses) {
+                              @Value("${mercadinho.privacidade.cliente-sem-movimento-meses:60}") int clienteSemMovimentoMeses,
+                              @Value("${mercadinho.privacidade.operador-revogado-meses:12}") int operadorRevogadoMeses) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.clientes = clientes;
+        this.encoder = encoder;
         this.fuso = ZoneId.of(fuso);
-        this.prazoSolicitacaoDias = prazoSolicitacaoDias;
-        this.sessaoRetencaoDias = sessaoRetencaoDias;
-        this.clienteSemMovimentoMeses = clienteSemMovimentoMeses;
+        this.padraoPrazoSolicitacaoDias = prazoSolicitacaoDias;
+        this.padraoSessaoRetencaoDias = sessaoRetencaoDias;
+        this.padraoClienteSemMovimentoMeses = clienteSemMovimentoMeses;
+        this.padraoOperadorRevogadoMeses = operadorRevogadoMeses;
+    }
+
+    // ---------- política da loja (prazos, aviso e encarregado) ----------
+
+    /** Política vigente da loja; sem configuração, os padrões provisórios de {@code application.yml} (versão 0). */
+    @Transactional(readOnly = true)
+    public Politica politica(UUID lojaId) {
+        return jdbc.sql("""
+                select versao, prazo_solicitacao_dias, sessao_retencao_dias, cliente_sem_movimento_meses,
+                       operador_revogado_meses, encarregado_nome, encarregado_contato, aviso_privacidade, atualizada_em
+                from loja_politica_privacidade where loja_id = :l
+                """).param("l", lojaId).query(Politica.class).optional()
+                .orElseGet(() -> new Politica(0, padraoPrazoSolicitacaoDias, padraoSessaoRetencaoDias,
+                        padraoClienteSemMovimentoMeses, padraoOperadorRevogadoMeses, null, null, null, null));
+    }
+
+    @Transactional(readOnly = true)
+    public Aviso aviso(UUID lojaId) {
+        Politica p = politica(lojaId);
+        return new Aviso(p.versao(), p.encarregadoNome(), p.encarregadoContato(), p.avisoPrivacidade());
+    }
+
+    /**
+     * Grava os prazos e textos da loja. {@code versaoEsperada} é a versão que o administrador viu (0 se nunca
+     * configurada): outra alteração no meio tempo devolve 409 {@code POLITICA_DESATUALIZADA}. Os limites protegem contra
+     * prazos que apagariam dados cedo demais ou que nunca venceriam.
+     */
+    @Transactional
+    public Politica salvarPolitica(SessaoUsuario ator, int versaoEsperada, Politica n) {
+        intervalo("prazoSolicitacaoDias", n.prazoSolicitacaoDias(), 1, 60);
+        intervalo("sessaoRetencaoDias", n.sessaoRetencaoDias(), 1, 365);
+        intervalo("clienteSemMovimentoMeses", n.clienteSemMovimentoMeses(), 12, 240);
+        intervalo("operadorRevogadoMeses", n.operadorRevogadoMeses(), 1, 120);
+        String nome = limpar(n.encarregadoNome(), 120, "encarregadoNome");
+        String contato = limpar(n.encarregadoContato(), 200, "encarregadoContato");
+        String aviso = limpar(n.avisoPrivacidade(), 4000, "avisoPrivacidade");
+        jdbc.sql("select id from loja where id = :l for update").param("l", ator.lojaId()).query(UUID.class).single();
+        int atual = jdbc.sql("select versao from loja_politica_privacidade where loja_id = :l")
+                .param("l", ator.lojaId()).query(Integer.class).optional().orElse(0);
+        if (atual != versaoEsperada) {
+            throw new NegocioException(HttpStatus.CONFLICT, "POLITICA_DESATUALIZADA",
+                    "A política foi alterada por outra pessoa (versão " + atual + "). Recarregue e confira antes de salvar.");
+        }
+        String sql = atual == 0
+                ? """
+                  insert into loja_politica_privacidade (loja_id, prazo_solicitacao_dias, sessao_retencao_dias,
+                      cliente_sem_movimento_meses, operador_revogado_meses, encarregado_nome, encarregado_contato,
+                      aviso_privacidade, atualizada_por)
+                  values (:l, :a, :b, :c, :d, :e, :f, :g, :u)
+                  """
+                : """
+                  update loja_politica_privacidade set versao = versao + 1, prazo_solicitacao_dias = :a,
+                      sessao_retencao_dias = :b, cliente_sem_movimento_meses = :c, operador_revogado_meses = :d,
+                      encarregado_nome = :e, encarregado_contato = :f, aviso_privacidade = :g, atualizada_em = now(),
+                      atualizada_por = :u where loja_id = :l
+                  """;
+        jdbc.sql(sql).param("l", ator.lojaId()).param("a", n.prazoSolicitacaoDias()).param("b", n.sessaoRetencaoDias())
+                .param("c", n.clienteSemMovimentoMeses()).param("d", n.operadorRevogadoMeses()).param("e", nome)
+                .param("f", contato).param("g", aviso).param("u", ator.usuarioId()).update();
+        auditoria.registrar(ator.lojaId(), ator.usuarioId(), "POLITICA_PRIVACIDADE_ALTERADA", "LOJA", ator.lojaId().toString(),
+                "versao=" + (atual + 1) + " solicitacaoDias=" + n.prazoSolicitacaoDias() + " sessaoDias="
+                        + n.sessaoRetencaoDias() + " clienteMeses=" + n.clienteSemMovimentoMeses() + " operadorMeses="
+                        + n.operadorRevogadoMeses() + " aviso=" + (aviso == null ? 0 : aviso.length()) + "c");
+        return politica(ator.lojaId());
+    }
+
+    private static void intervalo(String campo, int valor, int min, int max) {
+        if (valor < min || valor > max) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "PRAZO_INVALIDO",
+                    "O prazo " + campo + " deve ficar entre " + min + " e " + max + ".");
+        }
+    }
+
+    private static String limpar(String v, int max, String campo) {
+        String t = v == null || v.isBlank() ? null : v.trim();
+        if (t != null && t.length() > max) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "TEXTO_INVALIDO", "O campo " + campo + " aceita até " + max + " caracteres.");
+        }
+        return t;
     }
 
     // ---------- solicitações do titular ----------
@@ -85,7 +187,7 @@ public class PrivacidadeService {
             throw new NegocioException(HttpStatus.NOT_FOUND, "CLIENTE_NAO_ENCONTRADO", "Cliente não encontrado nesta loja.");
         }
         UUID id = UUID.randomUUID();
-        LocalDate prazo = LocalDate.now(fuso).plusDays(prazoSolicitacaoDias);
+        LocalDate prazo = LocalDate.now(fuso).plusDays(politica(ator.lojaId()).prazoSolicitacaoDias());
         jdbc.sql("""
                 insert into solicitacao_titular (id, loja_id, cliente_id, tipo, descricao, prazo_ate, aberta_por)
                 values (:id, :l, :c, :t, :d, :p, :u)
@@ -157,9 +259,11 @@ public class PrivacidadeService {
      * agendado, que nunca anonimiza clientes.
      */
     @Transactional
-    public Descarte descartar(UUID lojaId, UUID operadorId, boolean simular, boolean anonimizarClientes) {
-        OffsetDateTime corteSessao = OffsetDateTime.now().minusDays(sessaoRetencaoDias);
-        OffsetDateTime corteCliente = OffsetDateTime.now().minusMonths(clienteSemMovimentoMeses);
+    public Descarte descartar(UUID lojaId, UUID operadorId, boolean simular, boolean anonimizarClientes,
+                              boolean anonimizarOperadores) {
+        Politica pol = politica(lojaId);
+        OffsetDateTime corteSessao = OffsetDateTime.now().minusDays(pol.sessaoRetencaoDias());
+        OffsetDateTime corteCliente = OffsetDateTime.now().minusMonths(pol.clienteSemMovimentoMeses());
         String filtroSessao = " from sessao where loja_id = :l and (expira_em < :c or (revogada_em is not null and revogada_em < :c))";
         int sessoes = simular
                 ? jdbc.sql("select count(*)" + filtroSessao).param("l", lojaId).param("c", corteSessao).query(Integer.class).single()
@@ -173,12 +277,94 @@ public class PrivacidadeService {
                 }
             }
         }
-        if (!simular && (sessoes > 0 || anonimizados > 0 || operadorId != null)) {
-            auditoria.registrar(lojaId, operadorId, "DESCARTE_RETENCAO_EXECUTADO", "LOJA", lojaId.toString(),
-                    "sessoes=" + sessoes + " clientesAnonimizados=" + anonimizados);
+        List<UUID> operadoresElegiveis = operadoresAlemDoPrazo(lojaId, pol.operadorRevogadoMeses());
+        int operadoresAnonimizados = 0;
+        if (!simular && anonimizarOperadores) {
+            for (UUID id : operadoresElegiveis) {
+                if (anonimizarUsuario(lojaId, operadorId, id, "retencao")) {
+                    operadoresAnonimizados++;
+                }
+            }
         }
-        return new Descarte(simular, sessaoRetencaoDias, sessoes, clienteSemMovimentoMeses, elegiveis.size(),
-                !simular && anonimizarClientes, anonimizados);
+        if (!simular && (sessoes > 0 || anonimizados > 0 || operadoresAnonimizados > 0 || operadorId != null)) {
+            auditoria.registrar(lojaId, operadorId, "DESCARTE_RETENCAO_EXECUTADO", "LOJA", lojaId.toString(),
+                    "sessoes=" + sessoes + " clientesAnonimizados=" + anonimizados + " operadoresAnonimizados="
+                            + operadoresAnonimizados);
+        }
+        return new Descarte(simular, pol.sessaoRetencaoDias(), sessoes, pol.clienteSemMovimentoMeses(), elegiveis.size(),
+                !simular && anonimizarClientes, anonimizados, pol.operadorRevogadoMeses(), operadoresElegiveis.size(),
+                !simular && anonimizarOperadores, operadoresAnonimizados);
+    }
+
+    // ---------- dados de operadores ----------
+
+    /** Operadores com acesso revogado nesta loja, com o que decide se o cadastro pode ser anonimizado. */
+    @Transactional(readOnly = true)
+    public List<Operador> operadores(UUID lojaId) {
+        int meses = politica(lojaId).operadorRevogadoMeses();
+        return jdbc.sql("""
+                select u.id, u.nome, u.email, v.revogado_em, (u.anonimizado_em is not null) as anonimizado,
+                       (u.anonimizado_em is null and not exists
+                           (select 1 from vinculo_loja x where x.usuario_id = u.id and x.ativo)) as elegivel,
+                       (v.revogado_em < :corte) as alem_do_prazo
+                from vinculo_loja v join usuario u on u.id = v.usuario_id
+                where v.loja_id = :l and not v.ativo
+                order by v.revogado_em desc, u.id limit 200
+                """).param("l", lojaId).param("corte", OffsetDateTime.now().minusMonths(meses))
+                .query(Operador.class).list();
+    }
+
+    /** Ids dos operadores revogados nesta loja além do prazo, ainda sem acesso ativo em nenhuma loja e não anonimizados. */
+    private List<UUID> operadoresAlemDoPrazo(UUID lojaId, int meses) {
+        return jdbc.sql("""
+                select u.id from vinculo_loja v join usuario u on u.id = v.usuario_id
+                where v.loja_id = :l and not v.ativo and v.revogado_em < :corte and u.anonimizado_em is null
+                  and not exists (select 1 from vinculo_loja x where x.usuario_id = u.id and x.ativo)
+                order by v.revogado_em, u.id
+                """).param("l", lojaId).param("corte", OffsetDateTime.now().minusMonths(meses)).query(UUID.class).list();
+    }
+
+    /**
+     * Anonimiza o cadastro de um operador cujo acesso foi revogado: nome, e-mail e senha deixam de existir e o
+     * cadastro fica inativo. Registros que o citam (vendas, caixa, auditoria) guardam só o identificador. Recusa com
+     * 409 {@code OPERADOR_COM_ACESSO_ATIVO} se ele ainda tem acesso em alguma loja. Idempotente.
+     */
+    @Transactional
+    public boolean anonimizarOperador(SessaoUsuario ator, UUID usuarioId, String motivo) {
+        String m = motivo == null ? "" : motivo.trim();
+        if (m.length() < 5 || m.length() > 300) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "MOTIVO_INVALIDO",
+                    "Registre o motivo (5 a 300 caracteres), sem repetir nome, e-mail ou documento.");
+        }
+        return anonimizarUsuario(ator.lojaId(), ator.usuarioId(), usuarioId, "motivo=" + m);
+    }
+
+    private boolean anonimizarUsuario(UUID lojaId, UUID atorId, UUID usuarioId, String origem) {
+        Integer vinculo = jdbc.sql("select count(*) from vinculo_loja where usuario_id = :u and loja_id = :l and not ativo")
+                .param("u", usuarioId).param("l", lojaId).query(Integer.class).single();
+        if (vinculo == 0) {
+            throw new NegocioException(HttpStatus.NOT_FOUND, "OPERADOR_NAO_ENCONTRADO",
+                    "Não há operador com acesso revogado nesta loja com esse identificador.");
+        }
+        Boolean ja = jdbc.sql("select anonimizado_em is not null from usuario where id = :u for update")
+                .param("u", usuarioId).query(Boolean.class).single();
+        if (ja) {
+            return false;
+        }
+        Integer ativos = jdbc.sql("select count(*) from vinculo_loja where usuario_id = :u and ativo")
+                .param("u", usuarioId).query(Integer.class).single();
+        if (ativos > 0) {
+            throw new NegocioException(HttpStatus.CONFLICT, "OPERADOR_COM_ACESSO_ATIVO",
+                    "O operador ainda tem acesso ativo em uma loja. Revogue o acesso antes de anonimizar o cadastro.");
+        }
+        jdbc.sql("""
+                update usuario set nome = 'Operador anonimizado', email = :email, senha_hash = :hash, ativo = false,
+                                   anonimizado_em = now() where id = :u
+                """).param("email", "anonimizado-" + usuarioId + "@anonimo.invalid")
+                .param("hash", encoder.encode(UUID.randomUUID().toString())).param("u", usuarioId).update();
+        jdbc.sql("update sessao set revogada_em = coalesce(revogada_em, now()) where usuario_id = :u").param("u", usuarioId).update();
+        auditoria.registrar(lojaId, atorId, "OPERADOR_ANONIMIZADO", "USUARIO", usuarioId.toString(), origem);
+        return true;
     }
 
     // ---------- diagnóstico de suporte ----------
@@ -202,8 +388,9 @@ public class PrivacidadeService {
                     acoes.put(rs.getString("acao"), rs.getInt("n"));
                     return null;
                 }).list();
+        Politica pol = politica(lojaId);
         return new Suporte(OffsetDateTime.now(), versao, usuarios, sessoes, total, anon, abertas, vencidas, acoes,
-                sessaoRetencaoDias, clienteSemMovimentoMeses, prazoSolicitacaoDias);
+                pol.sessaoRetencaoDias(), pol.clienteSemMovimentoMeses(), pol.prazoSolicitacaoDias(), pol.versao());
     }
 
     private int inteiro(String sql, UUID lojaId) {
