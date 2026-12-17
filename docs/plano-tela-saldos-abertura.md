@@ -62,3 +62,24 @@ Sem evidência no navegador: envio por arquivo no navegador (só pela área de t
 pagar e crédito de fornecedor (só fiado foi exercitado; a API tem teste), perfil só de consulta (teste de tela) e a
 caderneta real da loja. Seguem fora do código: ensaio com os dados reais (DISC-01, #1), referência do vencimento (#24,
 #33) e cliente sem CPF/CNPJ.
+
+## 6. Verificação dos itens que ficaram sem evidência
+
+Navegador com a API real (pilha isolada, dados sintéticos), com uma planilha parecida com uma caderneta de papel
+digitada: arquivo com BOM, separador `;`, cabeçalhos "Natureza, Nome, CPF/CNPJ, Nota, Vencimento, Valor Total, Valor
+Pago, Saldo em Aberto", datas dd/mm/aaaa, milhar com ponto, documentos com pontuação e tipo "Crédito" com acento.
+
+- **Envio por arquivo**: o arquivo foi lido, o texto apareceu na área da planilha e a simulação reconheceu as colunas, as
+  datas, os valores e os tipos sem mapeamento explícito. Os totais de controle (a receber R$ 1.030,00, a pagar
+  R$ 900,00, crédito R$ 120,00) fecharam.
+- **Contas a pagar**: a obrigação com fornecedor cadastrado virou conta (R$ 800,00); a de fornecedor sem cadastro ficou
+  segregada, com a orientação de cadastrar e reenviar. **Defeito achado**: a conta importada tem origem `ABERTURA`, que o
+  contrato e a tela de contas a pagar não conheciam; o cartão aparecia com a origem em branco e não havia filtro.
+  Corrigido (`OrigemContaPagar` ganhou `ABERTURA`, rótulo "Saldo de abertura" e opção no filtro), com teste.
+- **Crédito de fornecedor**: só registrado, sem virar conta (R$ 0,00 a importar), como a regra pede.
+- **Perfil só de consulta** (`FINANCEIRO_CONSULTAR`): vê Saldos de abertura sem a aba "Nova carga", lista as cargas e abre a
+  conciliação; simular e importar na API respondem 403.
+- **Reenvio corrigido**: depois de cadastrar o fornecedor e completar o documento na planilha, o reenvio importou só a
+  linha nova (5 já existentes) e não duplicou títulos.
+
+Sem evidência: a caderneta real da loja (o ensaio com os dados reais segue pendente, DISC-01, #1).
