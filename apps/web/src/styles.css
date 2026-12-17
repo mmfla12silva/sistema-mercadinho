@@ -71,6 +71,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .pdv__qtd { width: 6rem; text-align: right; }
 .pdv__total { position: fixed; inset: auto 0 calc(var(--rodape-h) + var(--nav-h)) 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: var(--superficie); border-top: 3px solid var(--cor-primaria); box-shadow: 0 -6px 18px rgb(15 23 42 / 0.1); }
 .pdv__total p { margin: 0; flex: 1 1 14rem; }
+/* Espaço para a barra de total fixa (altura medida em Pdv.tsx); some no layout de duas colunas, onde ela não é fixa. */
+.pdv { padding-bottom: calc(var(--pdv-total-h, 0px) + 0.5rem); }
 .pdv__total strong { font-size: var(--t-total); font-weight: 750; line-height: 1; margin-left: 0.5rem; }
 /* O aviso de conexão também é um <strong> dentro do rodapé: não herda o corpo grande do valor total. */
 .pdv__total p strong.pdv__rede { font-size: inherit; font-weight: 600; line-height: inherit; margin-left: 0; }
@@ -286,7 +288,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .pdv__produto b { line-height: 1.2; font-weight: 600; }
 .pdv__produto span { font-weight: 800; font-size: 1.1rem; }
 @media (min-width: 56rem) {
-  .pdv { display: grid; grid-template-columns: minmax(0, 1fr) 26rem; grid-template-rows: auto minmax(0, 1fr); gap: 0 1.25rem; align-items: start; }
+  .pdv { padding-bottom: 0; display: grid; grid-template-columns: minmax(0, 1fr) 26rem; grid-template-rows: auto minmax(0, 1fr); gap: 0 1.25rem; align-items: start; }
   .pdv__topo { grid-column: 1 / -1; }
   .pdv__esq { min-width: 0; }
   .pdv__dir { position: sticky; top: calc(var(--cabecalho-h) + 0.5rem); display: grid; grid-template-rows: minmax(0, 1fr) auto; max-height: calc(100dvh - var(--cabecalho-h) - var(--rodape-h) - 1.5rem); background: #fff; border: 2px solid var(--borda); border-radius: 0.75rem; overflow: hidden; }

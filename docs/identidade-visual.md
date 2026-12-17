@@ -106,3 +106,19 @@ da API em botões e itens selecionados; prévia, cor sem contraste recusada, Can
 API fora do ar usando a cópia do aparelho; retorno ao padrão sem cópia; transições desligadas com `prefers-reduced-motion`; e o logotipo da
 loja: recusa de tipo, prévia sem gravar, gravação com a versão lida, cabeçalho com a imagem, cópia local sem API e restauração da marca padrão.
 **Continua sem evidência:** Mobile em aparelho/Expo, teclado de tela, áreas seguras e leitor físico.
+
+## Auditoria dos critérios mensuráveis (navegador, API real)
+
+Conferida em 2026-12-17 no Web, com Chrome e API real em pilha isolada, em celular (375 px), tablet (768 px) e desktop
+(1280 px):
+
+| Critério | Resultado |
+|---|---|
+| Cabeçalho e barra inferior fixos sem encobrir conteúdo | PDV, Clientes, Aparência e Financeiro nos três tamanhos, sem rolagem horizontal. **Defeito achado e corrigido**: abaixo de 56 rem a barra de total do PDV é fixa e o conteúdo não reservava a altura dela; no tablet a última linha do carrinho ficava escondida (a barra quebra em mais linhas). Agora a altura medida vira `--pdv-total-h` e vira espaço no fim da página (`useReservaBarraFixa`, com teste) |
+| Foco do leitor no PDV | Depois de cada item incluído (8 leituras, incluindo `3*código` e item repetido) o foco continua no campo de leitura, nos três tamanhos |
+| Foco visível por teclado | 24 elementos percorridos com Tab no PDV, todos com contorno de 3 px e 2 px de distância |
+| Contraste | Botão primário 5,47:1; link 5,47:1; item de menu selecionado 20,97:1; erro 15,61:1, sucesso 15,90:1, alerta 10,08:1; rodapé de conexão e sincronização 15,88:1. Com os temas `#1D4ED8`, `#7C2D12` e `#4D7C0F` o link ficou em 6,70, 9,37 e 4,99; `#FACC15` é recusado pela API (`CONTRASTE_INSUFICIENTE`) |
+| Movimento reduzido | Com `prefers-reduced-motion: reduce`, transições dos botões em `0s` e nenhuma animação |
+
+**Continua sem evidência** (dependem de pessoas ou aparelho): validação das três referências com a loja, Mobile em
+aparelho ou Expo, teclado de tela, áreas seguras reais e leitor físico.

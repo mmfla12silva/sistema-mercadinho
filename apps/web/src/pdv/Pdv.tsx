@@ -14,6 +14,7 @@ import {
   type clienteCatalogo,
 } from '@mercadinho/contracts';
 import { coresDoTexto } from '../layout/cores';
+import { useReservaBarraFixa } from '../layout/reservaBarraFixa';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
   carrinhoVazio,
@@ -190,6 +191,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   const campoRecebimento = useRef<HTMLInputElement>(null);
 
   const busca = useRef<HTMLInputElement>(null);
+  const [barraTotal, setBarraTotal] = useState<HTMLElement | null>(null);
   const edicao = useRef<HTMLInputElement>(null);
   const painelPagamento = useRef<HTMLDivElement>(null);
   const textoAtual = useRef(texto);
@@ -202,6 +204,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   // Promoções: o preço mostrado é o de tabela menos as regras vigentes no instante; o instante avança a cada 30 s
   // para uma promoção que começa ou termina com o carrinho aberto. A API reconfere ao receber a venda.
   const [instante, setInstante] = useState(() => new Date());
+  // A barra de total é fixa em tela estreita: reserva a altura dela no fim da página (último item do carrinho visível).
+  useReservaBarraFixa(barraTotal, '.pdv', '--pdv-total-h');
   useEffect(() => {
     if (!promocoes) return;
     const id = setInterval(() => setInstante(new Date()), 30_000);
@@ -1029,7 +1033,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         </table>
       </section>
 
-      <footer className="pdv__total" aria-label="Total e pagamento">
+      <footer className="pdv__total" ref={setBarraTotal} aria-label="Total e pagamento">
         <div>
           <span>Total</span>
           <strong data-testid="total">{formatarMoeda(total)}</strong>
