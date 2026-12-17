@@ -2574,6 +2574,44 @@ export interface ResultadoDescarte {
   clientesElegiveis: number;
   anonimizouClientes: boolean;
   clientesAnonimizados: number;
+  operadorRevogadoMeses: number;
+  operadoresElegiveis: number;
+  anonimizouOperadores: boolean;
+  operadoresAnonimizados: number;
+}
+
+/** Prazos, encarregado e aviso de privacidade da loja. `versao` 0: ainda não configurada (padrões provisórios). */
+export interface PoliticaPrivacidade {
+  versao: number;
+  prazoSolicitacaoDias: number;
+  sessaoRetencaoDias: number;
+  clienteSemMovimentoMeses: number;
+  operadorRevogadoMeses: number;
+  encarregadoNome: string | null;
+  encarregadoContato: string | null;
+  avisoPrivacidade: string | null;
+  atualizadaEm: string | null;
+}
+
+export type NovaPoliticaPrivacidade = Omit<PoliticaPrivacidade, 'atualizadaEm'>;
+
+/** Parte da política que quem cadastra clientes lê para informar o titular. */
+export interface AvisoPrivacidade {
+  versao: number;
+  encarregadoNome: string | null;
+  encarregadoContato: string | null;
+  avisoPrivacidade: string | null;
+}
+
+/** Operador com acesso revogado na loja; `elegivel` = sem acesso ativo em nenhuma loja e ainda não anonimizado. */
+export interface OperadorRevogado {
+  id: string;
+  nome: string;
+  email: string;
+  revogadoEm: string;
+  anonimizado: boolean;
+  elegivel: boolean;
+  alemDoPrazo: boolean;
 }
 
 /** Diagnóstico para o suporte: contagens e retenção, sem nome, documento, contato nem identificador de pessoa. */
@@ -2590,13 +2628,16 @@ export interface DiagnosticoSuporte {
   retencaoSessaoDias: number;
   clienteSemMovimentoMeses: number;
   prazoSolicitacaoDias: number;
+  politicaVersao: number;
 }
 
 /**
  * Cliente HTTP da privacidade. Registrar e listar: CLIENTE_GERENCIAR ou PRIVACIDADE_GERENCIAR; resolver, exportar e
  * descartar: PRIVACIDADE_GERENCIAR; suporte: PRIVACIDADE_GERENCIAR ou AUDITORIA_CONSULTAR. Erros: TIPO_INVALIDO,
  * DESCRICAO_INVALIDA, DECISAO_INVALIDA, RESOLUCAO_INVALIDA, CLIENTE_NAO_ENCONTRADO, SOLICITACAO_NAO_ENCONTRADA,
- * SOLICITACAO_JA_RESOLVIDA, CLIENTE_COM_FIADO_ABERTO.
+ * SOLICITACAO_JA_RESOLVIDA, CLIENTE_COM_FIADO_ABERTO, PRAZO_INVALIDO, TEXTO_INVALIDO, POLITICA_DESATUALIZADA,
+ * MOTIVO_INVALIDO, OPERADOR_NAO_ENCONTRADO, OPERADOR_COM_ACESSO_ATIVO. Política, operadores e anonimização de operador:
+ * PRIVACIDADE_GERENCIAR; o aviso também vale para CLIENTE_CADASTRAR.
  */
 export function clientePrivacidade(
   lojaId: string,
@@ -2627,11 +2668,28 @@ export function clientePrivacidade(
       chamar<SolicitacaoTitular>(`/solicitacoes/${id(solicitacaoId)}/resolver`, 'POST', { decisao, resolucao }),
     dadosDoTitular: (clienteId: string) => chamar<DadosDoTitular>(`/clientes/${id(clienteId)}/dados-titular`),
     /** Simula por padrão. `simular=false` apaga as sessões vencidas; `anonimizarClientes` também anonimiza os elegíveis. */
-    descartar: (opcoes: { simular: boolean; anonimizarClientes?: boolean }) =>
+    descartar: (opcoes: { simular: boolean; anonimizarClientes?: boolean; anonimizarOperadores?: boolean }) =>
       chamar<ResultadoDescarte>(
-        `/descarte?${new URLSearchParams({ simular: String(opcoes.simular), anonimizarClientes: String(opcoes.anonimizarClientes ?? false) }).toString()}`,
+        `/descarte?${new URLSearchParams({
+          simular: String(opcoes.simular),
+          anonimizarClientes: String(opcoes.anonimizarClientes ?? false),
+          anonimizarOperadores: String(opcoes.anonimizarOperadores ?? false),
+        }).toString()}`,
         'POST',
       ),
+    politica: () => chamar<PoliticaPrivacidade>('/politica'),
+    salvarPolitica: (politica: NovaPoliticaPrivacidade) => chamar<PoliticaPrivacidade>('/politica', 'PUT', politica),
+    aviso: () => chamar<AvisoPrivacidade>('/aviso'),
+    operadores: () => chamar<OperadorRevogado[]>('/operadores'),
+    /** Anonimiza o cadastro de um operador com acesso revogado (204, sem corpo). */
+    anonimizarOperador: async (usuarioId: string, motivo: string): Promise<void> => {
+      const resposta = await fetchImpl(`${raiz}/operadores/${id(usuarioId)}/anonimizar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ motivo }),
+      });
+      if (!resposta.ok) await lerJson<never>(resposta);
+    },
     suporte: () => chamar<DiagnosticoSuporte>('/suporte'),
   };
 }

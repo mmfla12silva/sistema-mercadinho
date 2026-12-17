@@ -1,4 +1,4 @@
-import { ErroApi, type Cliente, type DadosDoTitular, type SolicitacaoTitular } from '@mercadinho/contracts';
+import { ErroApi, type Cliente, type DadosDoTitular, type OperadorRevogado, type PoliticaPrivacidade, type SolicitacaoTitular } from '@mercadinho/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Privacidade, type PermissoesPrivacidade, type ServicoPrivacidade } from './Privacidade';
@@ -23,6 +23,17 @@ const dados: DadosDoTitular = {
   historico: { clienteId: 'c1', fiado: {} as never, vendas: [{} as never, {} as never], titulos: [{} as never] },
 };
 
+const politicaPadrao: PoliticaPrivacidade = {
+  versao: 0, prazoSolicitacaoDias: 15, sessaoRetencaoDias: 30, clienteSemMovimentoMeses: 60, operadorRevogadoMeses: 12,
+  encarregadoNome: null, encarregadoContato: null, avisoPrivacidade: null, atualizadaEm: null,
+};
+const operadorElegivel: OperadorRevogado = {
+  id: 'o1', nome: 'Operador Antigo', email: 'antigo@teste.local', revogadoEm: '2025-01-10T12:00:00Z', anonimizado: false, elegivel: true, alemDoPrazo: true,
+};
+const operadorEmOutraLoja: OperadorRevogado = {
+  id: 'o2', nome: 'Operador Compartilhado', email: 'comp@teste.local', revogadoEm: '2026-12-01T12:00:00Z', anonimizado: false, elegivel: false, alemDoPrazo: false,
+};
+
 function servico(extra: Partial<ServicoPrivacidade> = {}): ServicoPrivacidade {
   return {
     solicitacoes: vi.fn(async () => [solicitacao()]),
@@ -30,14 +41,20 @@ function servico(extra: Partial<ServicoPrivacidade> = {}): ServicoPrivacidade {
     resolverSolicitacao: vi.fn(async (id, decisao, resolucao) =>
       solicitacao({ id, status: decisao, resolucao, resolvidaEm: '2026-12-16T13:00:00Z' })),
     dadosDoTitular: vi.fn(async () => dados),
-    descartar: vi.fn(async ({ simular, anonimizarClientes }) => ({
+    descartar: vi.fn(async ({ simular, anonimizarClientes, anonimizarOperadores }) => ({
       simulado: simular, retencaoSessaoDias: 30, sessoesVencidas: 4, clienteSemMovimentoMeses: 60, clientesElegiveis: 2,
       anonimizouClientes: !!anonimizarClientes && !simular, clientesAnonimizados: anonimizarClientes && !simular ? 2 : 0,
+      operadorRevogadoMeses: 12, operadoresElegiveis: 1, anonimizouOperadores: !!anonimizarOperadores && !simular,
+      operadoresAnonimizados: anonimizarOperadores && !simular ? 1 : 0,
     })),
+    politica: vi.fn(async () => politicaPadrao),
+    salvarPolitica: vi.fn(async (p) => ({ ...p, versao: p.versao + 1, atualizadaEm: '2026-12-17T12:00:00Z' })),
+    operadores: vi.fn(async () => [operadorElegivel, operadorEmOutraLoja]),
+    anonimizarOperador: vi.fn(async () => undefined),
     suporte: vi.fn(async () => ({
       geradoEm: '2026-12-16T12:00:00Z', versaoEsquema: '26', usuariosAtivos: 3, sessoesAtivas: 2, clientes: 10,
       clientesAnonimizados: 1, solicitacoesAbertas: 2, solicitacoesVencidas: 1, auditoriaUltimas24h: { LOGIN: 5 },
-      retencaoSessaoDias: 30, clienteSemMovimentoMeses: 60, prazoSolicitacaoDias: 15,
+      retencaoSessaoDias: 30, clienteSemMovimentoMeses: 60, prazoSolicitacaoDias: 15, politicaVersao: 0,
     })),
     buscarClientes: vi.fn(async (q) => (q ? [maria] : [maria])),
     ...extra,
@@ -213,20 +230,20 @@ describe('Privacidade: descarte e suporte', () => {
     const resultado = await screen.findByRole('status');
     expect(resultado.textContent).toMatch(/Simulação \(nada foi apagado\)/);
     expect(resultado.textContent).toMatch(/Sessões vencidas \(retenção de 30 dias\): 4/);
-    expect(s.descartar).toHaveBeenCalledWith({ simular: true, anonimizarClientes: false });
+    expect(s.descartar).toHaveBeenCalledWith({ simular: true, anonimizarClientes: false, anonimizarOperadores: false });
   });
 
   it('executar pede confirmação antes e avisa quando inclui anonimização', async () => {
     const s = servico();
     render(<Privacidade servico={s} permissoes={tudo} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Descarte por retenção' }));
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getAllByRole('checkbox')[0]!);
     fireEvent.click(screen.getByRole('button', { name: 'Executar descarte' }));
     const aviso = screen.getByRole('alertdialog', { name: 'Confirmar descarte' });
     expect(aviso.textContent).toMatch(/não pode ser desfeito/);
     expect(s.descartar).not.toHaveBeenCalled();
     fireEvent.click(within(aviso).getByRole('button', { name: 'Confirmar execução' }));
-    await waitFor(() => expect(s.descartar).toHaveBeenCalledWith({ simular: false, anonimizarClientes: true }));
+    await waitFor(() => expect(s.descartar).toHaveBeenCalledWith({ simular: false, anonimizarClientes: true, anonimizarOperadores: false }));
     const resultado = await screen.findByRole('status');
     expect(resultado.textContent).toMatch(/Descarte executado/);
     expect(resultado.textContent).toMatch(/Clientes anonimizados: 2/);
@@ -254,5 +271,70 @@ describe('Privacidade: descarte e suporte', () => {
     const s = servico({ suporte: vi.fn(async () => { throw new ErroApi(403, 'ACESSO_NEGADO', 'Sem permissão.'); }) });
     render(<Privacidade servico={s} permissoes={{ atender: false, gerenciar: false, suporte: true }} />);
     expect((await screen.findByRole('alert')).textContent).toMatch(/Sem permissão/);
+  });
+});
+
+describe('Privacidade: prazos e aviso', () => {
+  it('sem configuração avisa que valem os padrões provisórios e salva com a versão que viu', async () => {
+    const s = servico();
+    render(<Privacidade servico={s} permissoes={tudo} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Prazos e aviso' }));
+    expect((await screen.findByRole('status')).textContent).toMatch(/padrões provisórios/);
+    preencher(/responder ao titular/, '10');
+    preencher(/Encarregado de dados/, 'Ana Encarregada');
+    preencher(/Aviso de privacidade/, 'Usamos seus dados só para o fiado.');
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar política' }));
+    await waitFor(() => expect(s.salvarPolitica).toHaveBeenCalledTimes(1));
+    expect(s.salvarPolitica).toHaveBeenCalledWith(expect.objectContaining({
+      versao: 0, prazoSolicitacaoDias: 10, encarregadoNome: 'Ana Encarregada', avisoPrivacidade: 'Usamos seus dados só para o fiado.',
+    }));
+    expect((await screen.findByText(/Política salva \(versão 1\)/))).toBeTruthy();
+  });
+
+  it('mostra o erro da API quando outra pessoa alterou a política', async () => {
+    const s = servico({ salvarPolitica: vi.fn(async () => { throw new ErroApi(409, 'POLITICA_DESATUALIZADA', 'A política foi alterada por outra pessoa.'); }) });
+    render(<Privacidade servico={s} permissoes={tudo} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Prazos e aviso' }));
+    await screen.findByLabelText(/responder ao titular/);
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar política' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/alterada por outra pessoa/);
+  });
+
+  it('quem não gerencia não vê prazos nem operadores', () => {
+    render(<Privacidade servico={servico()} permissoes={{ atender: true, gerenciar: false, suporte: true }} />);
+    expect(screen.queryByRole('tab', { name: 'Prazos e aviso' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Operadores' })).toBeNull();
+  });
+});
+
+describe('Privacidade: operadores', () => {
+  it('só oferece anonimizar quem não tem acesso em outra loja e exige motivo', async () => {
+    const s = servico();
+    render(<Privacidade servico={s} permissoes={tudo} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Operadores' }));
+    await screen.findByText('Operador Antigo');
+    expect(screen.getByText(/Ainda tem acesso em outra loja/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Anonimizar cadastro' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Anonimizar cadastro' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Anonimizar' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Registre o motivo/);
+    expect(s.anonimizarOperador).not.toHaveBeenCalled();
+    preencher('Motivo', 'Pedido do operador');
+    fireEvent.click(screen.getByRole('button', { name: 'Anonimizar' }));
+    await waitFor(() => expect(s.anonimizarOperador).toHaveBeenCalledWith('o1', 'Pedido do operador'));
+    expect((await screen.findByText(/Cadastro do operador anonimizado/))).toBeTruthy();
+  });
+
+  it('o descarte pode incluir operadores e avisa que não tem volta', async () => {
+    const s = servico();
+    render(<Privacidade servico={s} permissoes={tudo} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Descarte por retenção' }));
+    fireEvent.click(screen.getAllByRole('checkbox')[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Executar descarte' }));
+    const aviso = screen.getByRole('alertdialog', { name: 'Confirmar descarte' });
+    expect(aviso.textContent).toMatch(/anonimiza os operadores elegíveis/);
+    fireEvent.click(within(aviso).getByRole('button', { name: 'Confirmar execução' }));
+    await waitFor(() => expect(s.descartar).toHaveBeenCalledWith({ simular: false, anonimizarClientes: false, anonimizarOperadores: true }));
+    expect((await screen.findByRole('status')).textContent).toMatch(/Operadores anonimizados: 1/);
   });
 });

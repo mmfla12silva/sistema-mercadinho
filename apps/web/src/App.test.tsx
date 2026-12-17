@@ -14,6 +14,15 @@ describe('App', () => {
     expect(await screen.findByText(/API: UP · Banco: UP/)).toBeTruthy();
   });
 
+  it('ao perder a conexão some o "API: UP" lido antes, que já não vale', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ status: 'UP', banco: 'UP' })));
+    render(<App />);
+    expect(await screen.findByText(/API: UP · Banco: UP/)).toBeTruthy();
+    window.dispatchEvent(new Event('offline'));
+    await waitFor(() => expect(screen.queryByText(/API: UP · Banco: UP/)).toBeNull());
+    expect(screen.getAllByText(/Sem conexão/).length).toBeGreaterThan(0);
+  });
+
   it('mostra erro quando a API cai', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new Error('rede');

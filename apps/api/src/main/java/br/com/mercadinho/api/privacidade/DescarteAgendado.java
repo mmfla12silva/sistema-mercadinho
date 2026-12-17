@@ -34,7 +34,7 @@ public class DescarteAgendado {
         List<UUID> lojas = jdbc.sql("select id from loja").query(UUID.class).list();
         for (UUID loja : lojas) {
             try {
-                var r = privacidade.descartar(loja, null, false, false);
+                var r = privacidade.descartar(loja, null, false, false, false);
                 LOG.info("descarte agendado loja={} sessoes={}", loja, r.sessoesVencidas());
             } catch (RuntimeException e) {
                 LOG.error("descarte agendado falhou loja={} tipo={}", loja, e.getClass().getSimpleName());

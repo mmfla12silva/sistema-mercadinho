@@ -72,5 +72,7 @@ mercadinho:
     sessao-retencao-dias: ${PRIVACIDADE_SESSAO_RETENCAO_DIAS:30}
     # Cliente sem venda nem alteração por este número de meses, sem fiado em aberto, é elegível à anonimização.
     cliente-sem-movimento-meses: ${PRIVACIDADE_CLIENTE_SEM_MOVIMENTO_MESES:60}
+    # Operador com acesso revogado há mais que isto pode ter o cadastro anonimizado pelo descarte (padrão provisório).
+    operador-revogado-meses: ${PRIVACIDADE_OPERADOR_REVOGADO_MESES:12}
     descarte-agendado: ${PRIVACIDADE_DESCARTE_AGENDADO:true}
     descarte-cron: ${PRIVACIDADE_DESCARTE_CRON:0 30 3 * * *}

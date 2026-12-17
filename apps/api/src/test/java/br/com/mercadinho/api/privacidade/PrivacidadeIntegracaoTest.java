@@ -224,6 +224,172 @@ class PrivacidadeIntegracaoTest {
                 Integer.class, loja1)).isEqualTo(2);
     }
 
+    // ---------- política da loja (prazos, aviso e encarregado) ----------
+
+    static String politicaJson(int versao, int solicitacaoDias, int sessaoDias, int clienteMeses, int operadorMeses, String aviso) {
+        return "{\"versao\":" + versao + ",\"prazoSolicitacaoDias\":" + solicitacaoDias + ",\"sessaoRetencaoDias\":" + sessaoDias
+                + ",\"clienteSemMovimentoMeses\":" + clienteMeses + ",\"operadorRevogadoMeses\":" + operadorMeses
+                + ",\"encarregadoNome\":\"Encarregado de Teste\",\"encarregadoContato\":\"dados@loja.test\",\"avisoPrivacidade\":"
+                + (aviso == null ? "null" : "\"" + aviso + "\"") + "}";
+    }
+
+    ResultActions salvarPolitica(UUID loja, String token, String corpo) throws Exception {
+        return mvc.perform(put("/api/v1/lojas/{l}/privacidade/politica", loja).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(corpo));
+    }
+
+    @Test
+    void politicaDaLojaComecaNosPadroesEhVersionadaValidadaEIsoladaPorLoja() throws Exception {
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/politica", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.versao").value(0))
+                .andExpect(jsonPath("$.prazoSolicitacaoDias").value(15)).andExpect(jsonPath("$.sessaoRetencaoDias").value(30))
+                .andExpect(jsonPath("$.clienteSemMovimentoMeses").value(60)).andExpect(jsonPath("$.operadorRevogadoMeses").value(12));
+        // só o administrador lê e altera a política; o gerente e outra loja não
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/politica", loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(status().isForbidden());
+        salvarPolitica(loja1, gerente, politicaJson(0, 10, 30, 60, 12, null)).andExpect(status().isForbidden());
+        salvarPolitica(loja1, adminOutraLoja, politicaJson(0, 10, 30, 60, 12, null)).andExpect(status().isForbidden());
+        // limites: prazo que apagaria cedo demais ou nunca venceria é recusado
+        salvarPolitica(loja1, admin, politicaJson(0, 0, 30, 60, 12, null)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("PRAZO_INVALIDO"));
+        salvarPolitica(loja1, admin, politicaJson(0, 15, 30, 6, 12, null)).andExpect(status().isBadRequest());
+        salvarPolitica(loja1, admin, politicaJson(0, 15, 400, 60, 12, null)).andExpect(status().isBadRequest());
+
+        salvarPolitica(loja1, admin, politicaJson(0, 5, 100, 36, 6, "Usamos seus dados só para a venda a prazo."))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.versao").value(1)).andExpect(jsonPath("$.prazoSolicitacaoDias").value(5));
+        // versão desatualizada: outra pessoa já alterou
+        salvarPolitica(loja1, admin, politicaJson(0, 20, 30, 60, 12, null)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("POLITICA_DESATUALIZADA"));
+        salvarPolitica(loja1, admin, politicaJson(1, 7, 100, 36, 6, "Usamos seus dados só para a venda a prazo."))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.versao").value(2));
+        // outra loja segue nos padrões
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/politica", loja2).header("Authorization", "Bearer " + adminOutraLoja))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.versao").value(0)).andExpect(jsonPath("$.prazoSolicitacaoDias").value(15));
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'POLITICA_PRIVACIDADE_ALTERADA'",
+                Integer.class, loja1)).isEqualTo(2);
+        // a auditoria registra os prazos e só o tamanho do aviso, nunca o texto
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where acao = 'POLITICA_PRIVACIDADE_ALTERADA' and detalhe like '%venda a prazo%'",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void politicaValeParaPrazoDaSolicitacaoRetencaoDeSessaoAvisoESuporte() throws Exception {
+        salvarPolitica(loja1, admin, politicaJson(0, 5, 100, 36, 6, "Aviso de teste.")).andExpect(status().isOk());
+        // o prazo da solicitação vem da política da loja
+        String cliente = cadastrar(gerente);
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/solicitacoes", loja1).header("Authorization", "Bearer " + gerente)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"clienteId\":\"" + cliente + "\",\"tipo\":\"ACESSO\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.prazoAte").value(java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo")).plusDays(5).toString()));
+        // sessão vencida há 40 dias não é apagada com retenção de 100; a de 120 dias é
+        UUID usuario = usuarioDe(loja1);
+        sessaoAntiga(usuario, loja1, 40);
+        sessaoAntiga(usuario, loja1, 120);
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/descarte", loja1).param("simular", "false").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.retencaoSessaoDias").value(100))
+                .andExpect(jsonPath("$.sessoesVencidas").value(1));
+        // cliente com 40 meses sem movimento é elegível com 36 e não com 60
+        UUID velho = clienteAntigo(loja1, "Cliente Antigo Politica", "39053344705", 40);
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/descarte", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.clienteSemMovimentoMeses").value(36))
+                .andExpect(jsonPath("$.clientesElegiveis").value(1));
+        // o operador de caixa lê o aviso para informar o titular; quem não cadastra clientes não lê
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/aviso", loja1).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avisoPrivacidade").value("Aviso de teste."))
+                .andExpect(jsonPath("$.encarregadoNome").value("Encarregado de Teste"));
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/aviso", loja1).header("Authorization", "Bearer " + adminOutraLoja))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/suporte", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.retencaoSessaoDias").value(100))
+                .andExpect(jsonPath("$.politicaVersao").value(1));
+        assertThat(velho).isNotNull();
+    }
+
+    // ---------- dados de operadores ----------
+
+    @Test
+    void anonimizarOperadorExigeAcessoRevogadoEmTodasAsLojasNaoLogaMaisEAudita() throws Exception {
+        String emailA = criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA);
+        UUID operador = jdbc.queryForObject("select id from usuario where email = ?", UUID.class, emailA);
+        // com acesso ativo: não aparece na lista de revogados e a anonimização é recusada (nada vincula revogado)
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/operadores/{u}/anonimizar", loja1, operador)
+                        .header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Pedido do operador\"}"))
+                .andExpect(status().isNotFound());
+        // revoga na loja 1, mas ele ainda tem acesso ativo na loja 2
+        UUID perfil2 = jdbc.queryForObject("select id from perfil where loja_id = ? and nome = ?", UUID.class, loja2, PerfisPadrao.OPERADOR_CAIXA);
+        jdbc.update("insert into vinculo_loja (id, usuario_id, loja_id, perfil_id) values (?,?,?,?)", UUID.randomUUID(), operador, loja2, perfil2);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/v1/lojas/{l}/usuarios/{u}", loja1, operador)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/operadores", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(operador.toString()))
+                .andExpect(jsonPath("$[0].elegivel").value(false)).andExpect(jsonPath("$[0].alemDoPrazo").value(false));
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/operadores/{u}/anonimizar", loja1, operador)
+                        .header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Pedido do operador\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("OPERADOR_COM_ACESSO_ATIVO"));
+        assertThat(jdbc.queryForObject("select anonimizado_em is null from usuario where id = ?", Boolean.class, operador)).isTrue();
+        // gerente e administrador de outra loja não anonimizam nem listam
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/operadores/{u}/anonimizar", loja1, operador)
+                        .header("Authorization", "Bearer " + gerente).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Tentativa indevida\"}")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/lojas/{l}/privacidade/operadores", loja1).header("Authorization", "Bearer " + adminOutraLoja))
+                .andExpect(status().isForbidden());
+
+        // sem acesso em nenhuma loja: anonimiza, exige motivo, é idempotente e o login deixa de funcionar
+        jdbc.update("update vinculo_loja set ativo = false, revogado_em = now() where usuario_id = ?", operador);
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/operadores/{u}/anonimizar", loja1, operador)
+                        .header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"x\"}")).andExpect(status().isBadRequest());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/v1/lojas/{l}/privacidade/operadores/{u}/anonimizar", loja1, operador)
+                            .header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"motivo\":\"Pedido do operador\"}")).andExpect(status().isNoContent());
+        }
+        var linha = jdbc.queryForMap("select nome, email, ativo, anonimizado_em from usuario where id = ?", operador);
+        assertThat(linha.get("nome")).isEqualTo("Operador anonimizado");
+        assertThat((String) linha.get("email")).doesNotContain(emailA).endsWith("@anonimo.invalid");
+        assertThat(linha.get("ativo")).isEqualTo(false);
+        assertThat(linha.get("anonimizado_em")).isNotNull();
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + emailA + "\",\"senha\":\"" + SENHA + "\",\"lojaId\":\"" + loja1 + "\"}"))
+                .andExpect(status().is4xxClientError());
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where loja_id = ? and acao = 'OPERADOR_ANONIMIZADO'",
+                Integer.class, loja1)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where detalhe like ?", Integer.class, "%" + emailA + "%")).isZero();
+    }
+
+    @Test
+    void descarteAnonimizaOperadoresRevogadosAlemDoPrazoSoQuandoPedido() throws Exception {
+        String velho = criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA);
+        String recente = criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA);
+        UUID idVelho = jdbc.queryForObject("select id from usuario where email = ?", UUID.class, velho);
+        UUID idRecente = jdbc.queryForObject("select id from usuario where email = ?", UUID.class, recente);
+        jdbc.update("update vinculo_loja set ativo = false, revogado_em = now() - interval '14 months' where usuario_id = ?", idVelho);
+        jdbc.update("update vinculo_loja set ativo = false, revogado_em = now() - interval '2 months' where usuario_id = ?", idRecente);
+
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/descarte", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.operadorRevogadoMeses").value(12))
+                .andExpect(jsonPath("$.operadoresElegiveis").value(1)).andExpect(jsonPath("$.operadoresAnonimizados").value(0));
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/descarte", loja1).param("simular", "false").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.operadoresAnonimizados").value(0));
+        assertThat(jdbc.queryForObject("select anonimizado_em is null from usuario where id = ?", Boolean.class, idVelho)).isTrue();
+        mvc.perform(post("/api/v1/lojas/{l}/privacidade/descarte", loja1).param("simular", "false")
+                        .param("anonimizarOperadores", "true").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.operadoresAnonimizados").value(1));
+        assertThat(jdbc.queryForObject("select anonimizado_em is not null from usuario where id = ?", Boolean.class, idVelho)).isTrue();
+        assertThat(jdbc.queryForObject("select anonimizado_em is null from usuario where id = ?", Boolean.class, idRecente)).isTrue();
+    }
+
+    @Test
+    void parametroObrigatorioAusenteOuInvalidoEh400ENaoOFalso401DeSessao() throws Exception {
+        mvc.perform(get("/api/v1/lojas/{l}/dashboard", loja1).header("Authorization", "Bearer " + admin))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("REQUISICAO_INVALIDA"));
+        mvc.perform(get("/api/v1/lojas/{l}/dashboard", loja1).param("de", "nao-e-data").param("ate", "2026-01-01")
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/lojas/{l}/dashboard", loja1)).andExpect(status().isUnauthorized());
+    }
+
     // ---------- suporte e logs ----------
 
     @Test

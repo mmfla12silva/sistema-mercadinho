@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
   Ensaio de privacidade e descarte (SEC-01): demonstra, contra uma API em execução, o atendimento de solicitações de
-  titulares, a exportação de dados, a anonimização, o descarte por retenção e a ausência de dados pessoais em
-  auditoria e diagnóstico de suporte. Imprime PASSOU/FALHOU e registra o ensaio em ops/registro-privacidade.md.
+  titulares, a exportação de dados, a anonimização de clientes e de operadores, a política de prazos da loja, o descarte por
+  retenção e a ausência de dados pessoais em auditoria e diagnóstico de suporte. Imprime PASSOU/FALHOU e registra o ensaio em ops/registro-privacidade.md.
 
 .DESCRIPTION
-  Cria um cliente sintético (prefixo SMK, CPF gerado) na loja do administrador informado e o anonimiza no fim.
+  Cria um cliente e um operador sintéticos (prefixo SMK) na loja do administrador informado e os anonimiza no fim.
   Não apaga sessões nem anonimiza clientes reais: o descarte é executado só como SIMULAÇÃO.
   Recusa URL que não seja local, a menos que -PermitirNaoLocal seja informado (homologação). Nunca use em produção.
   O ensaio local comprova o procedimento; o de homologação (-Ambiente 'homologação') é o que fecha o card SEC-01.
@@ -137,6 +137,36 @@ $aud = Invoke-Api 'GET' "$base/auditoria?limite=200" $null $token
 Registrar 'Auditoria não repete nome, documento nem e-mail do titular' ($aud.Status -eq 200 -and $aud.Texto -notmatch [regex]::Escape($nome) -and $aud.Texto -notmatch $cpf -and $aud.Texto -notmatch [regex]::Escape($mail))
 $sup = Invoke-Api 'GET' "$base/privacidade/suporte" $null $token
 Registrar 'Diagnóstico de suporte só com contagens, sem dados pessoais' ($sup.Status -eq 200 -and $sup.Texto -notmatch [regex]::Escape($Email) -and $sup.Texto -notmatch $cpf)
+
+# 6. política da loja (leitura: o ensaio não altera prazos nem aviso) e aviso para quem cadastra clientes
+$pol = Invoke-Api 'GET' "$base/privacidade/politica" $null $token
+Registrar 'Política de privacidade da loja consultada (prazos e versão)' ($pol.Status -eq 200 -and $pol.Corpo.prazoSolicitacaoDias -gt 0 -and $pol.Corpo.sessaoRetencaoDias -gt 0) "(versão $($pol.Corpo.versao); sessão $($pol.Corpo.sessaoRetencaoDias) dias; cliente $($pol.Corpo.clienteSemMovimentoMeses) meses)"
+$avi = Invoke-Api 'GET' "$base/privacidade/aviso" $null $token
+Registrar 'Aviso de privacidade acessível a quem cadastra clientes' ($avi.Status -eq 200)
+
+# 7. dados de operador: vincula um operador sintético, revoga, anonimiza e confirma que não entra mais
+$perfis = Invoke-Api 'GET' "$base/perfis" $null $token
+$perfilCaixa = @($perfis.Corpo | Where-Object { $_.nome -eq 'Operador de Caixa' })[0]
+$mailOp = "smk-operador-$sufixo@exemplo.test"
+$senhaOp = "Smk-$([guid]::NewGuid().ToString('N'))"
+$op = Invoke-Api 'POST' "$base/usuarios" @{ nome = "SMK Operador $sufixo"; email = $mailOp; senhaInicial = $senhaOp; perfilId = $perfilCaixa.id } $token
+Registrar 'Operador sintético vinculado à loja' ($op.Status -eq 201)
+$recusa = Invoke-Api 'POST' "$base/privacidade/operadores/$($op.Corpo.id)/anonimizar" @{ motivo = 'Ensaio SEC-01' } $token
+Registrar 'Anonimizar operador com acesso ativo é recusado' ($recusa.Status -eq 404 -or $recusa.Status -eq 409)
+$rev = Invoke-Api 'DELETE' "$base/usuarios/$($op.Corpo.id)" $null $token
+Registrar 'Acesso do operador revogado' ($rev.Status -eq 204)
+$lista = Invoke-Api 'GET' "$base/privacidade/operadores" $null $token
+$linhaOp = @($lista.Corpo | Where-Object { $_.id -eq $op.Corpo.id })[0]
+Registrar 'Operador revogado listado como elegível à anonimização' ($lista.Status -eq 200 -and $linhaOp -and $linhaOp.elegivel -eq $true)
+$anonOp = Invoke-Api 'POST' "$base/privacidade/operadores/$($op.Corpo.id)/anonimizar" @{ motivo = 'Ensaio SEC-01: operador sintético' } $token
+Registrar 'Cadastro do operador anonimizado' ($anonOp.Status -eq 204)
+$listaDepois = Invoke-Api 'GET' "$base/privacidade/operadores" $null $token
+$linhaDepois = @($listaDepois.Corpo | Where-Object { $_.id -eq $op.Corpo.id })[0]
+Registrar 'Operador anonimizado sem nome nem e-mail originais' ($linhaDepois.anonimizado -eq $true -and $listaDepois.Texto -notmatch [regex]::Escape($mailOp) -and $listaDepois.Texto -notmatch [regex]::Escape("SMK Operador $sufixo"))
+$entrada = Invoke-Api 'POST' '/api/v1/auth/login' @{ email = $mailOp; senha = $senhaOp }
+Registrar 'Operador anonimizado não consegue mais entrar' ($entrada.Status -ge 400)
+$aud2 = Invoke-Api 'GET' "$base/auditoria?limite=200" $null $token
+Registrar 'Auditoria do operador sem nome nem e-mail' ($aud2.Status -eq 200 -and $aud2.Texto -notmatch [regex]::Escape($mailOp) -and $aud2.Texto -notmatch [regex]::Escape("SMK Operador $sufixo"))
 
 $falhas = @($script:resultados | Where-Object { -not $_.Passou }).Count
 $registro = Join-Path $PSScriptRoot 'registro-privacidade.md'
