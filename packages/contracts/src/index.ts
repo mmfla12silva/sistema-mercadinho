@@ -1573,7 +1573,8 @@ export function clienteDocumentosCompra(
   };
 }
 
-export type OrigemContaPagar = 'COMPRA' | 'DESPESA';
+/** ABERTURA: saldo importado na virada (MIG-02); não é compra recebida nem despesa do período. */
+export type OrigemContaPagar = 'COMPRA' | 'DESPESA' | 'ABERTURA';
 export type SituacaoContaPagar = 'ABERTA' | 'PARCIAL' | 'QUITADA';
 export type MeioPagamentoContaPagar = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'CHEQUE' | 'OUTRO';
 

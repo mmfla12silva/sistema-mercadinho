@@ -35,7 +35,7 @@ const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'NÃ
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
 const dia = (iso: string | null | undefined) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : 'â€”');
 
-const ORIGENS: Record<OrigemContaPagar, string> = { COMPRA: 'Compra', DESPESA: 'Despesa' };
+const ORIGENS: Record<OrigemContaPagar, string> = { COMPRA: 'Compra', DESPESA: 'Despesa', ABERTURA: 'Saldo de abertura' };
 const SITUACOES: Record<SituacaoContaPagar, string> = { ABERTA: 'Aberta', PARCIAL: 'Parcialmente paga', QUITADA: 'Quitada' };
 const MEIOS: Record<MeioPagamentoContaPagar, string> = {
   DINHEIRO: 'Dinheiro',

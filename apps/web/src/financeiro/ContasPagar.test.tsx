@@ -47,6 +47,13 @@ describe('Contas a pagar', () => {
     expect(r).toMatch(/vencido: R\$\s*50,00/);
   });
 
+  it('saldo de abertura importado na virada mostra a origem e pode ser filtrado', async () => {
+    const servico = montar({ gerenciar: true, estornar: true }, {}, [resumo({ origem: 'ABERTURA', descricao: 'NF 123' })]);
+    expect(await screen.findByText(/Conta 7 · Saldo de abertura/)).toBeTruthy();
+    preencher('Origem', 'ABERTURA');
+    await waitFor(() => expect(servico.contas).toHaveBeenLastCalledWith(expect.objectContaining({ origem: 'ABERTURA' })));
+  });
+
   it('paga parcialmente uma parcela, com chave idempotente, e mostra o saldo novo', async () => {
     const servico = montar();
     fireEvent.click(await screen.findByRole('button', { name: /Conta 7/ }));
