@@ -43,4 +43,14 @@ describe('promoções offline', () => {
     const negada = { paraPdv: async () => { throw new ErroApi(403, 'SEM_PERMISSAO', 'sem acesso'); } };
     await expect(carregarPromocoes(negada, arm, escopo)).rejects.toBeInstanceOf(ErroApi);
   });
+
+  it('500 de proxy com a API parada só vale como falta de rede quando o app já está offline', async () => {
+    const arm = armazenamentoMemoria();
+    await sincronizarPromocoes({ paraPdv: async () => [promocao('a')] }, arm, escopo);
+    const proxy500 = { paraPdv: async () => { throw new ErroApi(500, 'ERRO', 'proxy'); } };
+    await expect(carregarPromocoes(proxy500, arm, escopo)).rejects.toBeInstanceOf(ErroApi);
+    const offline = await carregarPromocoes(proxy500, arm, escopo, true);
+    expect(offline?.origem).toBe('local');
+    expect(offline?.promocoes.map((p) => p.id)).toEqual(['a']);
+  });
 });
