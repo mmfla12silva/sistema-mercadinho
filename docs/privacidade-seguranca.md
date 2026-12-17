@@ -118,6 +118,8 @@ pessoais. Registra a linha em [ops/registro-privacidade.md](../ops/registro-priv
 - Registro de solicitações fora do banco para reaplicar anonimizações após restauração (seção 2).
 - Registros de auditoria anteriores a esta entrega, criados com o nome do cliente no detalhe, não podem ser alterados
   (tabela imutável); em produção ainda não há dados reais, então o piloto começa limpo.
-- Telas de atendimento de solicitações e de exportação nos clientes (a API e o ensaio estão prontos; falta interface).
+- ~~Telas de atendimento de solicitações e de exportação~~: entregues no item **Privacidade** do menu (Sistema), com
+  solicitações, dados do titular, descarte (simulação e execução) e diagnóstico do suporte. Plano e verificação em
+  `docs/plano-tela-privacidade.md`.
 - Exportação/anonimização de dados de operadores (`usuario`): hoje a revogação inativa o vínculo, mas o cadastro do
   operador não é anonimizado; decidir o tratamento com a loja.

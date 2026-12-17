@@ -52,7 +52,8 @@ export type Permissao =
   | 'FINANCEIRO_GERENCIAR'
   | 'FECHAMENTO_FINANCEIRO'
   | 'FECHAMENTO_REABRIR'
-  | 'RECEBIVEL_RECEBER';
+  | 'RECEBIVEL_RECEBER'
+  | 'PRIVACIDADE_GERENCIAR';
 
 /** Corpo padrão de erro da API. */
 export interface ErroResposta {
@@ -2526,6 +2527,111 @@ export function clienteClientes(
     /** Saldo em aberto e bloqueio: o PDV avisa antes de fechar a venda. A API revalida na finalização. */
     fiado: (clienteId: string) => chamar<SituacaoFiadoCliente>(`/${id(clienteId)}/fiado`),
     historico: (clienteId: string) => chamar<HistoricoCliente>(`/${id(clienteId)}/historico`),
+  };
+}
+
+// ---------- Privacidade e segurança operacional (SEC-01) ----------
+
+export type TipoSolicitacaoTitular = 'ACESSO' | 'CORRECAO' | 'ANONIMIZACAO';
+export type StatusSolicitacaoTitular = 'ABERTA' | 'ATENDIDA' | 'NEGADA';
+
+/** Pedido de um titular sobre os próprios dados, com o prazo de resposta da loja. */
+export interface SolicitacaoTitular {
+  id: string;
+  clienteId: string;
+  tipo: TipoSolicitacaoTitular;
+  descricao: string | null;
+  status: StatusSolicitacaoTitular;
+  /** Data de calendário (AAAA-MM-DD). */
+  prazoAte: string;
+  abertaPor: string;
+  abertaEm: string;
+  resolvidaPor: string | null;
+  resolvidaEm: string | null;
+  resolucao: string | null;
+}
+
+/** O que a loja guarda sobre o cliente: cadastro sem máscara, vendas e títulos. Uso imediato; não guardar. */
+export interface DadosDoTitular {
+  geradoEm: string;
+  clienteId: string;
+  nome: string | null;
+  documento: string | null;
+  telefone: string | null;
+  email: string | null;
+  ativo: boolean;
+  anonimizado: boolean;
+  criadoEm: string;
+  historico: HistoricoCliente;
+}
+
+export interface ResultadoDescarte {
+  simulado: boolean;
+  retencaoSessaoDias: number;
+  sessoesVencidas: number;
+  clienteSemMovimentoMeses: number;
+  clientesElegiveis: number;
+  anonimizouClientes: boolean;
+  clientesAnonimizados: number;
+}
+
+/** Diagnóstico para o suporte: contagens e retenção, sem nome, documento, contato nem identificador de pessoa. */
+export interface DiagnosticoSuporte {
+  geradoEm: string;
+  versaoEsquema: string;
+  usuariosAtivos: number;
+  sessoesAtivas: number;
+  clientes: number;
+  clientesAnonimizados: number;
+  solicitacoesAbertas: number;
+  solicitacoesVencidas: number;
+  auditoriaUltimas24h: Record<string, number>;
+  retencaoSessaoDias: number;
+  clienteSemMovimentoMeses: number;
+  prazoSolicitacaoDias: number;
+}
+
+/**
+ * Cliente HTTP da privacidade. Registrar e listar: CLIENTE_GERENCIAR ou PRIVACIDADE_GERENCIAR; resolver, exportar e
+ * descartar: PRIVACIDADE_GERENCIAR; suporte: PRIVACIDADE_GERENCIAR ou AUDITORIA_CONSULTAR. Erros: TIPO_INVALIDO,
+ * DESCRICAO_INVALIDA, DECISAO_INVALIDA, RESOLUCAO_INVALIDA, CLIENTE_NAO_ENCONTRADO, SOLICITACAO_NAO_ENCONTRADA,
+ * SOLICITACAO_JA_RESOLVIDA, CLIENTE_COM_FIADO_ABERTO.
+ */
+export function clientePrivacidade(
+  lojaId: string,
+  token: string,
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+) {
+  const raiz = `${baseUrl}/api/v1/lojas/${encodeURIComponent(lojaId)}/privacidade`;
+  const chamar = async <T>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> =>
+    lerJson<T>(
+      await fetchImpl(`${raiz}${caminho}`, {
+        method: metodo,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
+      }),
+    );
+  const id = encodeURIComponent;
+
+  return {
+    solicitacoes: (status?: StatusSolicitacaoTitular) =>
+      chamar<SolicitacaoTitular[]>(status ? `/solicitacoes?${new URLSearchParams({ status }).toString()}` : '/solicitacoes'),
+    abrirSolicitacao: (pedido: { clienteId: string; tipo: TipoSolicitacaoTitular; descricao?: string }) =>
+      chamar<SolicitacaoTitular>('/solicitacoes', 'POST', pedido),
+    resolverSolicitacao: (solicitacaoId: string, decisao: 'ATENDIDA' | 'NEGADA', resolucao: string) =>
+      chamar<SolicitacaoTitular>(`/solicitacoes/${id(solicitacaoId)}/resolver`, 'POST', { decisao, resolucao }),
+    dadosDoTitular: (clienteId: string) => chamar<DadosDoTitular>(`/clientes/${id(clienteId)}/dados-titular`),
+    /** Simula por padrão. `simular=false` apaga as sessões vencidas; `anonimizarClientes` também anonimiza os elegíveis. */
+    descartar: (opcoes: { simular: boolean; anonimizarClientes?: boolean }) =>
+      chamar<ResultadoDescarte>(
+        `/descarte?${new URLSearchParams({ simular: String(opcoes.simular), anonimizarClientes: String(opcoes.anonimizarClientes ?? false) }).toString()}`,
+        'POST',
+      ),
+    suporte: () => chamar<DiagnosticoSuporte>('/suporte'),
   };
 }
 
