@@ -14,6 +14,7 @@ import {
   clienteGestaoAcesso,
   clienteRelatorios,
   type RelatorioOrigem as OrigemRelatorio,
+  clientePrivacidade,
   clientePromocoes,
   clienteConciliacao,
   clienteConfiguracao,
@@ -38,6 +39,7 @@ import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Promocoes, type ServicoPromocoes } from './catalogo/Promocoes';
+import { Privacidade, type ServicoPrivacidade } from './privacidade/Privacidade';
 import { Clientes, type ServicoClientes } from './clientes/Clientes';
 import { Recebimento, type ServicoRecebimento } from './estoque/Recebimento';
 import { PerfisBalanca } from './catalogo/PerfisBalanca';
@@ -66,7 +68,7 @@ import { useConexao } from './offline/conexao';
 import { PainelContingencia } from './offline/PainelContingencia';
 import { esquecerTurno, guardarTurno, lerTurnoGuardado, motivoDaContingencia } from './offline/contingencia';
 import { useContingenciaCaixa, type ContingenciaCaixa } from './offline/contingenciaCaixa';
-import { promocoesDoPdv, type PromocoesDoPdv } from './offline/promocoes';
+import { carregarPromocoes, type PromocoesDoPdv } from './offline/promocoes';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
 import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
@@ -127,9 +129,9 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   // Promoções (CAT-03): vêm da API quando há rede e do aparelho quando não há. A API reconfere o desconto na venda.
   const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
-  // Com a conexão perdida usa a lista do aparelho; um erro da API com rede não apaga a lista já carregada.
+  // Sem rede usa a lista do aparelho (inclusive com a 500 do proxy); um erro da API não apaga a lista já carregada.
   const recarregarPromocoes = useCallback(() => {
-    promocoesDoPdv(promocoesApi, armazenamento, escopo, online).then(setPromocoesCarregadas, () => undefined);
+    carregarPromocoes(promocoesApi, armazenamento, escopo, !online).then(setPromocoesCarregadas, () => undefined);
   }, [promocoesApi, escopo, online]);
   useEffect(() => {
     recarregarPromocoes();
@@ -295,7 +297,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'balanca' | 'recebimento' | 'painel';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'balanca' | 'recebimento' | 'painel';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -432,6 +434,11 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const servicoConciliacao = useMemo<ServicoConciliacao>(() => clienteConciliacao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAjustes = useMemo<ServicoAjustes>(() => clienteEstoque(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoExpediente = useMemo<ServicoExpediente>(() => clienteConfiguracao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoPrivacidade = useMemo<ServicoPrivacidade>(() => {
+    const priv = clientePrivacidade(sessao.loja.id, token, API_URL);
+    const cli = clienteClientes(sessao.loja.id, token, API_URL);
+    return { ...priv, buscarClientes: (q, opcoes) => cli.buscar(q, opcoes) };
+  }, [sessao.loja.id, token]);
   const servicoClientes = useMemo<ServicoClientes>(() => clienteClientes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAcesso = useMemo<ServicoGestaoAcesso>(() => clienteGestaoAcesso(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeDevolver = podePdv && temPermissao(sessao, 'ESTORNO_APROVAR');
@@ -445,6 +452,10 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const podeAparencia = temPermissao(sessao, 'LOJA_CONFIGURAR');
+  const podeGerenciarPrivacidade = temPermissao(sessao, 'PRIVACIDADE_GERENCIAR');
+  const podeAtenderPrivacidade = podeGerenciarPrivacidade || temPermissao(sessao, 'CLIENTE_GERENCIAR');
+  const podeSuportePrivacidade = podeGerenciarPrivacidade || temPermissao(sessao, 'AUDITORIA_CONSULTAR');
+  const podePrivacidade = podeAtenderPrivacidade || podeSuportePrivacidade;
   const podePainel = temPermissao(sessao, 'RELATORIO_CONSULTAR');
   const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(periodoPadrao);
   const [origemAberta, setOrigemAberta] = useState<OrigemRelatorio | null>(null);
@@ -466,7 +477,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'painel' ? podePainel : false;
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'privacidade' ? podePrivacidade : a === 'painel' ? podePainel : false;
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -493,6 +504,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeConciliacao ? [{ id: 'conciliacao', rotulo: 'Conciliação', icone: '🔁', grupo: 'Gestão' }] : []),
     ...(podeFinanceiro ? [{ id: 'financeiro', rotulo: 'Financeiro', icone: '💰', grupo: 'Gestão' }] : []),
     ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊', grupo: 'Gestão' }] : []),
+    ...(podePrivacidade ? [{ id: 'privacidade', rotulo: 'Privacidade', icone: '🔒', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'expediente', rotulo: 'Expediente', icone: '🗓️', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
   ];
@@ -613,6 +625,12 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
             }}
           />
         ))}
+      {aba === 'privacidade' && podePrivacidade && (online ? (
+        <Privacidade
+          servico={servicoPrivacidade}
+          permissoes={{ atender: podeAtenderPrivacidade, gerenciar: podeGerenciarPrivacidade, suporte: podeSuportePrivacidade }}
+        />
+      ) : <SemRede />)}
       {aba === 'expediente' && podeAparencia && <Expediente servico={servicoExpediente} podeEditar={podeAparencia} online={online} />}
       {aba === 'aparencia' && podeAparencia && (
         <Aparencia

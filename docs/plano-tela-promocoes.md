@@ -46,7 +46,24 @@ Pilha `docker compose -p mercadinho-revisao` com dados sintéticos (Arroz 5 kg a
 
 Sem verificação no navegador: promoção acumulável combinada com outra, concorrência entre duas promoções do mesmo produto (prioridade), erro de início no passado vindo da API, devolução de item vendido em promoção e a promoção em contingência sem rede. Esses fluxos têm teste de API ou de PDV; a tela só cadastra.
 
-## 6. Verificação dos quatro fluxos que faltavam (API real, pilha isolada, 16/12/2026)
+## 6. Verificação dos itens que ficaram sem evidência no navegador
+
+Verificados no navegador com a API real, em pilha isolada e dados sintéticos:
+
+| Item | Resultado |
+|---|---|
+| Acúmulo entre promoções | Sabão R$ 20,00 com "10% acumulável" + "preço fixo R$ 17,00 acumulável": a tela mostrou R$ 17,00 e as duas regras na linha; 3 unidades fecharam em R$ 51,00 (desconto R$ 9,00 gravado na venda). |
+| Concorrência por prioridade | Café R$ 30,00 com "20% prioridade 1" e "50% prioridade 9", ambas não acumuláveis: venceu a de prioridade 1 (R$ 24,00). |
+| Devolução de item vendido em promoção | Com as promoções do café e do sabão já encerradas, devolver 1 café e 1 sabão restituiu R$ 41,00 (R$ 24,00 + R$ 17,00), o preço efetivamente pago. |
+| Venda em contingência (sem rede) | Com a API parada e a política da loja habilitada para o terminal, a venda foi guardada com o preço promocional, enviada ao reconectar e aceita pela API (desconto promocional gravado, origem CONTINGENCIA). |
+
+Defeito achado na verificação: `carregarPromocoes` não aceitava a resposta 500 de um proxy com a API parada como
+falta de rede (o catálogo aceita quando o app já está offline). Sem rede, a lista de promoções salva era descartada e o
+PDV deixava de mostrar e enviar o desconto esperado. Corrigido passando `jaOffline` (teste em `promocoes.test.ts`).
+
+Sem evidência no navegador: erro de início no passado vindo da API (a tela valida antes de enviar).
+
+## 7. Verificação complementar dos quatro fluxos (API real, pilha isolada, 16/12/2026)
 
 Pilha isolada (Postgres e API em Docker, dados sintéticos, já encerrada). Arroz 5 kg a R$ 25,00 com duas promoções acumuláveis ("Arroz 10%", prioridade 10, e "Arroz a 22", preço fixo, prioridade 20) e Feijão 1 kg a R$ 10,00 com duas não acumuláveis ("Feijão 20%", prioridade 50, e "Feijão 5%", prioridade 5).
 
@@ -59,11 +76,11 @@ Pilha isolada (Postgres e API em Docker, dados sintéticos, já encerrada). Arro
 
 Defeitos encontrados e corrigidos nesta verificação:
 
-- **Promoções sumiam ao cair a conexão.** O `App` recarregava a lista a cada mudança de `online`. Com a API fora, o proxy responde 5xx, e isso contava como "erro da API": a lista era zerada e o carrinho voltava ao preço de tabela. Agora, com a conexão perdida, o PDV lê a lista salva no aparelho (`promocoesDoPdv`), e um erro da API não apaga a lista já carregada.
+- **Promoções sumiam ao cair a conexão.** O `App` recarregava a lista a cada mudança de `online`. Com a API fora, o proxy responde 5xx, e isso contava como "erro da API": a lista era zerada e o carrinho voltava ao preço de tabela. Agora, com a conexão perdida, o PDV lê a lista salva no aparelho (`carregarPromocoes` com `jaOffline`), e um erro da API não apaga a lista já carregada.
 - **Aviso de conexão em fonte gigante** no quadro do total: a regra do valor total (`.pdv__total strong`) também pegava o aviso. Seletor específico para o aviso.
 - **Devolução sem origem promocional:** a tela calculava certo, mas não explicava ao operador por que o valor era menor que o preço de tabela.
 
-## 7. Contingência com cartão ou Pix e conflito de preço (API real, pilha isolada, 16/12/2026)
+## 8. Contingência com cartão ou Pix e conflito de preço (API real, pilha isolada, 16/12/2026)
 
 Mesma pilha isolada, com a política de contingência da loja gravada pela API (terminal CAIXA-01) e recebida pelo aparelho enquanto havia rede.
 

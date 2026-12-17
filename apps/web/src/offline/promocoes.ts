@@ -36,31 +36,21 @@ export interface PromocoesDoPdv extends PromocoesSalvas {
 
 /**
  * Lista para o PDV: prefere a API (e a guarda) e só usa a salva quando não há rede. Erro da API nunca cai na lista
- * local, como no catálogo. Sem rede e sem lista salva devolve `null`: o PDV não aplica promoções e não as envia como
+ * local, como no catálogo. `jaOffline` (o app já está sem rede) aceita também a 500 que alguns proxies devolvem com a
+ * API parada, como no catálogo. Sem rede e sem lista salva devolve `null`: o PDV não aplica promoções e não as envia como
  * esperadas, e a API aplica as vigentes ao receber a venda.
  */
-export async function carregarPromocoes(api: ApiPromocoes, arm: Armazenamento, escopo: Escopo): Promise<PromocoesDoPdv | null> {
-  try {
-    return { ...(await sincronizarPromocoes(api, arm, escopo)), origem: 'api' };
-  } catch (e) {
-    if (!ehFalhaDeRede(e)) throw e;
-    const salvo = await lerPromocoes(arm, escopo);
-    return salvo ? { ...salvo, origem: 'local' } : null;
-  }
-}
-
-/**
- * Lista para o PDV a cada mudança de conexão. Com a conexão já dada como perdida (`online` falso), nem tenta a API:
- * lê a lista do aparelho. Sem isso, um proxy ou balanceador que responde 5xx com a API fora do ar contava como "erro
- * da API" e a lista sumia justo quando a loja precisava dela. Sem lista salva devolve `null`, como `carregarPromocoes`.
- */
-export async function promocoesDoPdv(
+export async function carregarPromocoes(
   api: ApiPromocoes,
   arm: Armazenamento,
   escopo: Escopo,
-  online: boolean,
+  jaOffline = false,
 ): Promise<PromocoesDoPdv | null> {
-  if (online) return carregarPromocoes(api, arm, escopo);
-  const salvo = await lerPromocoes(arm, escopo);
-  return salvo ? { ...salvo, origem: 'local' } : null;
+  try {
+    return { ...(await sincronizarPromocoes(api, arm, escopo)), origem: 'api' };
+  } catch (e) {
+    if (!ehFalhaDeRede(e, jaOffline)) throw e;
+    const salvo = await lerPromocoes(arm, escopo);
+    return salvo ? { ...salvo, origem: 'local' } : null;
+  }
 }

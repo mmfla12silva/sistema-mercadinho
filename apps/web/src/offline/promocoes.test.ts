@@ -1,7 +1,7 @@
 import { ErroApi, type Promocao } from '@mercadinho/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { armazenamentoMemoria } from './armazenamento';
-import { carregarPromocoes, lerPromocoes, promocoesDoPdv, sincronizarPromocoes } from './promocoes';
+import { carregarPromocoes, lerPromocoes, sincronizarPromocoes } from './promocoes';
 
 const escopo = { lojaId: 'loja-1', usuarioId: 'u-1' };
 const promocao = (id: string): Promocao => ({
@@ -44,21 +44,13 @@ describe('promoções offline', () => {
     await expect(carregarPromocoes(negada, arm, escopo)).rejects.toBeInstanceOf(ErroApi);
   });
 
-  it('com a conexão perdida lê a lista do aparelho sem chamar a API, mesmo que ela responda 5xx', async () => {
+  it('500 de proxy com a API parada só vale como falta de rede quando o app já está offline', async () => {
     const arm = armazenamentoMemoria();
     await sincronizarPromocoes({ paraPdv: async () => [promocao('a')] }, arm, escopo);
-    const api5xx = { paraPdv: vi.fn(async () => { throw new ErroApi(500, 'ERRO', 'API indisponível'); }) };
-    const r = await promocoesDoPdv(api5xx, arm, escopo, false);
-    expect(r?.origem).toBe('local');
-    expect(r?.promocoes.map((p) => p.id)).toEqual(['a']);
-    expect(api5xx.paraPdv).not.toHaveBeenCalled();
-  });
-
-  it('com a conexão perdida e sem lista salva devolve null; online usa a API', async () => {
-    const arm = armazenamentoMemoria();
-    expect(await promocoesDoPdv(semRede, arm, escopo, false)).toBeNull();
-    const r = await promocoesDoPdv({ paraPdv: async () => [promocao('b')] }, arm, escopo, true);
-    expect(r?.origem).toBe('api');
-    expect(r?.promocoes.map((p) => p.id)).toEqual(['b']);
+    const proxy500 = { paraPdv: async () => { throw new ErroApi(500, 'ERRO', 'proxy'); } };
+    await expect(carregarPromocoes(proxy500, arm, escopo)).rejects.toBeInstanceOf(ErroApi);
+    const offline = await carregarPromocoes(proxy500, arm, escopo, true);
+    expect(offline?.origem).toBe('local');
+    expect(offline?.promocoes.map((p) => p.id)).toEqual(['a']);
   });
 });
