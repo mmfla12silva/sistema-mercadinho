@@ -48,3 +48,19 @@ export async function carregarPromocoes(api: ApiPromocoes, arm: Armazenamento, e
     return salvo ? { ...salvo, origem: 'local' } : null;
   }
 }
+
+/**
+ * Lista para o PDV a cada mudança de conexão. Com a conexão já dada como perdida (`online` falso), nem tenta a API:
+ * lê a lista do aparelho. Sem isso, um proxy ou balanceador que responde 5xx com a API fora do ar contava como "erro
+ * da API" e a lista sumia justo quando a loja precisava dela. Sem lista salva devolve `null`, como `carregarPromocoes`.
+ */
+export async function promocoesDoPdv(
+  api: ApiPromocoes,
+  arm: Armazenamento,
+  escopo: Escopo,
+  online: boolean,
+): Promise<PromocoesDoPdv | null> {
+  if (online) return carregarPromocoes(api, arm, escopo);
+  const salvo = await lerPromocoes(arm, escopo);
+  return salvo ? { ...salvo, origem: 'local' } : null;
+}

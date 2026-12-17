@@ -211,6 +211,13 @@ export function Devolucao({ servico, turnoId }: { servico: ServicoDevolucaoPdv; 
                   {formatarQuantidade(Math.round(item.quantidadeDevolvida * MILESIMOS), item.unidade)} · elegível{' '}
                   {formatarQuantidade(Math.round(item.quantidadeElegivel * MILESIMOS), item.unidade)} {item.unidade}
                 </span>
+                {item.promocoes && item.promocoes.length > 0 && (
+                  <span className="devolucao__promocao" role="note">
+                    Vendido em promoção{item.precoUnitario != null ? ` (preço de tabela ${reais(paraCentavos(item.precoUnitario))})` : ''}:{' '}
+                    {item.promocoes.map((a) => `${a.nome} −${reais(paraCentavos(a.desconto))}`).join(' + ')}. A devolução devolve o valor
+                    pago, proporcional ao total da linha ({reais(paraCentavos(item.total))}).
+                  </span>
+                )}
                 <label>
                   Devolver ({item.descricao})
                   <input

@@ -66,7 +66,7 @@ import { useConexao } from './offline/conexao';
 import { PainelContingencia } from './offline/PainelContingencia';
 import { esquecerTurno, guardarTurno, lerTurnoGuardado, motivoDaContingencia } from './offline/contingencia';
 import { useContingenciaCaixa, type ContingenciaCaixa } from './offline/contingenciaCaixa';
-import { carregarPromocoes, type PromocoesDoPdv } from './offline/promocoes';
+import { promocoesDoPdv, type PromocoesDoPdv } from './offline/promocoes';
 import { lerRascunhoCarrinho, salvarRascunhoCarrinho } from './offline/rascunho';
 import { useSincronizacao } from './offline/sincronizacao';
 import { Pdv, type ContingenciaPdv, type ImpressaoPdv, type ServicoClientesPdv, type ServicoVendasPdv } from './pdv/Pdv';
@@ -127,12 +127,13 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   // Promoções (CAT-03): vêm da API quando há rede e do aparelho quando não há. A API reconfere o desconto na venda.
   const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
+  // Com a conexão perdida usa a lista do aparelho; um erro da API com rede não apaga a lista já carregada.
   const recarregarPromocoes = useCallback(() => {
-    carregarPromocoes(promocoesApi, armazenamento, escopo).then(setPromocoesCarregadas, () => setPromocoesCarregadas(null));
-  }, [promocoesApi, escopo]);
+    promocoesDoPdv(promocoesApi, armazenamento, escopo, online).then(setPromocoesCarregadas, () => undefined);
+  }, [promocoesApi, escopo, online]);
   useEffect(() => {
     recarregarPromocoes();
-  }, [recarregarPromocoes, online]);
+  }, [recarregarPromocoes]);
   const promocoesPdv = useMemo(
     () =>
       promocoesCarregadas

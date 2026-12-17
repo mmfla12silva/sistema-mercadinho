@@ -45,3 +45,34 @@ Pilha `docker compose -p mercadinho-revisao` com dados sintéticos (Arroz 5 kg a
 - **Encerrar e cancelar:** motivo exigido (a tela recusa em branco). A vigente passou a **Encerrada** e a agendada a **Cancelada**, ambas com o motivo na lista. Depois disso o PDV vendeu o arroz sem desconto (R$ 25,00 por unidade).
 
 Sem verificação no navegador: promoção acumulável combinada com outra, concorrência entre duas promoções do mesmo produto (prioridade), erro de início no passado vindo da API, devolução de item vendido em promoção e a promoção em contingência sem rede. Esses fluxos têm teste de API ou de PDV; a tela só cadastra.
+
+## 6. Verificação dos quatro fluxos que faltavam (API real, pilha isolada, 16/12/2026)
+
+Pilha isolada (Postgres e API em Docker, dados sintéticos, já encerrada). Arroz 5 kg a R$ 25,00 com duas promoções acumuláveis ("Arroz 10%", prioridade 10, e "Arroz a 22", preço fixo, prioridade 20) e Feijão 1 kg a R$ 10,00 com duas não acumuláveis ("Feijão 20%", prioridade 50, e "Feijão 5%", prioridade 5).
+
+| Fluxo | Resultado no navegador |
+|---|---|
+| Acúmulo | 2 arroz: R$ 50,00 viraram R$ 44,00, com "Arroz 10% + Arroz a 22: −R$ 6,00" (a segunda incide sobre o valor já reduzido). |
+| Prioridade | 2 feijões: venceu a prioridade 5 (5%), não a de maior desconto (20%): R$ 19,00. A venda fechou em R$ 63,00 e a API aceitou o desconto exibido. |
+| Devolução | A tela agora mostra, por item, o preço de tabela e a promoção aplicada na venda. Devolver 1 arroz e 1 feijão deu R$ 31,50 (22,00 + 9,50, proporcional ao total já descontado), e não R$ 35,00. |
+| Contingência | Com a política da loja já recebida e a API fora do ar, a venda de 2 arroz fechou em R$ 44,00 com as promoções do aparelho, ficou guardada e foi enviada ao voltar a rede: venda 2, desconto promocional R$ 6,00, origem `CONTINGENCIA`, sem conflito. |
+
+Defeitos encontrados e corrigidos nesta verificação:
+
+- **Promoções sumiam ao cair a conexão.** O `App` recarregava a lista a cada mudança de `online`. Com a API fora, o proxy responde 5xx, e isso contava como "erro da API": a lista era zerada e o carrinho voltava ao preço de tabela. Agora, com a conexão perdida, o PDV lê a lista salva no aparelho (`promocoesDoPdv`), e um erro da API não apaga a lista já carregada.
+- **Aviso de conexão em fonte gigante** no quadro do total: a regra do valor total (`.pdv__total strong`) também pegava o aviso. Seletor específico para o aviso.
+- **Devolução sem origem promocional:** a tela calculava certo, mas não explicava ao operador por que o valor era menor que o preço de tabela.
+
+## 7. Contingência com cartão ou Pix e conflito de preço (API real, pilha isolada, 16/12/2026)
+
+Mesma pilha isolada, com a política de contingência da loja gravada pela API (terminal CAIXA-01) e recebida pelo aparelho enquanto havia rede.
+
+| Fluxo | Resultado no navegador |
+|---|---|
+| Cartão sem rede, loja só com dinheiro | O diálogo de pagamento já avisa "Só dinheiro", mas ainda deixava escolher crédito e pedir a referência; só ao concluir recusava ("Sem rede a loja só aceita dinheiro"), sem guardar a venda e mantendo o carrinho. **Melhoria feita:** cartão e Pix ficam desabilitados ("sem rede só dinheiro") e a tecla 2, 3 ou 4 mostra o aviso na hora. |
+| Cartão sem rede, loja aceitando cartão e Pix | Política v2: crédito com NSU `NSU-CONT-0001` guardado no aparelho ("contingência nº 1") e enviado ao voltar a rede: venda 1, R$ 10,00, origem `CONTINGENCIA`, pagamento `CARTAO_CREDITO` com a referência gravada; "Tudo sincronizado". |
+| Conflito de preço | As duas promoções do arroz foram encerradas na API sem o aparelho saber. Sem rede, o PDV ainda aplicou R$ 22,00 (lista antiga) e guardou a venda. Ao reconectar a API **recusou e não gravou nada** (só a venda 1 existe): a tela mostrou "1 com problema (R$ 22,00)", "Conflito: precisa de decisão — A promoção de ARROZ não é mais a que o PDV aplicou: o desconto promocional agora é 0.00", e o fechamento do turno ficou bloqueado. "Tentar de novo" voltou 409 sem duplicar. "Descartar com motivo" registrou o motivo, a venda passou a "Descartada" e o fechamento foi liberado. |
+
+Observação: a venda guardada leva o desconto esperado de quando foi feita, então "Tentar de novo" só tem sucesso se a promoção voltar a valer; na prática o caminho é descartar com motivo e refazer a venda no caixa com o preço atual, como a própria tela orienta. O texto da API ("Atualize as promoções e confirme de novo") é genérico e vale para a venda online; na contingência o texto "Como tratar" da tela é o que orienta.
+
+Sem verificação no navegador: a API recusando, ao reconectar, uma venda de cartão cuja política mudou para só dinheiro no meio tempo (tem teste de API).

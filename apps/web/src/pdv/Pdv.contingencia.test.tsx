@@ -100,14 +100,32 @@ describe('PDV sem rede: contingência do caixa (PDV-04)', () => {
     expect(screen.getAllByText(/Arroz 5kg/).length).toBeGreaterThan(0);
   });
 
-  it('Pix sem permissão da loja é recusado em contingência e a venda não é guardada', async () => {
+  it('loja só com dinheiro: cartão e Pix nem podem ser escolhidos sem rede, e a venda não é guardada', async () => {
     const { guardar } = montar({ contingencia: { aceitaCartaoPix: false } });
     await ler();
-    abrirRecebimento('4');
-    fireEvent.change(screen.getByLabelText(/Referência da operação/), { target: { value: 'TX-123' } });
-    await confirmar();
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    for (const nome of [/2 · Cartão de débito/, /3 · Cartão de crédito/, /4 · Pix/]) {
+      expect((screen.getByLabelText(nome) as HTMLInputElement).disabled).toBe(true);
+    }
+    expect((screen.getByLabelText(/1 · Dinheiro/) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.keyDown(painel(), { key: '4' });
     expect(screen.getByRole('alert').textContent).toMatch(/só aceita dinheiro/);
+    expect((screen.getByLabelText(/1 · Dinheiro/) as HTMLInputElement).checked).toBe(true);
+    fireEvent.keyDown(painel(), { key: 'Enter' });
+    expect(screen.queryByLabelText(/Referência da operação/)).toBeNull();
     expect(guardar).not.toHaveBeenCalled();
+  });
+
+  it('com rede ou com a política ligada, cartão e Pix continuam disponíveis', async () => {
+    montar({ contingencia: { aceitaCartaoPix: true } });
+    await ler();
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    expect((screen.getByLabelText(/4 · Pix/) as HTMLInputElement).disabled).toBe(false);
+    cleanup();
+    montar({ online: true, contingencia: { aceitaCartaoPix: false } });
+    await ler();
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    expect((screen.getByLabelText(/4 · Pix/) as HTMLInputElement).disabled).toBe(false);
   });
 
   it('Pix com a política ligada guarda a referência já confirmada', async () => {
