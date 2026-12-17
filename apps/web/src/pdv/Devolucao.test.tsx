@@ -102,4 +102,32 @@ describe('Devolucao', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/Abra o caixa/);
     expect(devolver).not.toHaveBeenCalled();
   });
+
+  it('item vendido em promoção mostra a origem e a prévia usa o total já com desconto, não o preço de tabela', async () => {
+    const el = elegibilidade({
+      saldoFiadoEmAberto: null,
+      politicaExcedenteFiado: null,
+      itens: [{
+        vendaItemId: 'i1', produtoId: 'p1', sku: 'A', descricao: 'Arroz', unidade: 'UN', quantidade: 2, quantidadeDevolvida: 0,
+        quantidadeElegivel: 2, total: 40, valorDevolvido: 0, valorElegivel: 40, precoUnitario: 25, descontoPromocional: 10,
+        promocoes: [
+          { promocaoId: 'pr1', ordem: 1, nome: 'Arroz 20%', tipo: 'PERCENTUAL', valorRegra: 20, quantidadeMinima: 1, prioridade: 10, acumulavel: true, desconto: 10 },
+        ],
+      }],
+      meios: [{ meio: 'DINHEIRO', pago: 40, restituido: 0, elegivel: 40 }],
+    });
+    montar(el);
+    await abrirVenda();
+    const nota = screen.getByRole('note').textContent ?? '';
+    expect(nota).toMatch(/Vendido em promoção \(preço de tabela R\$\s25,00\): Arroz 20% −R\$\s10,00/);
+    expect(nota).toMatch(/proporcional ao total da linha \(R\$\s40,00\)/);
+    preencher(/Devolver \(Arroz\)/, '1');
+    expect(screen.getByText(/Valor devolvido: R\$\s20,00/)).toBeTruthy();
+  });
+
+  it('item sem promoção não mostra a nota', async () => {
+    montar(elegibilidade());
+    await abrirVenda();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
 });

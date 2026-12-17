@@ -180,6 +180,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
   const [referencia, setReferencia] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erroVenda, setErroVenda] = useState<string | null>(null);
+  /** Recusa de uma forma de pagamento já na escolha (ex.: cartão sem rede quando a loja só aceita dinheiro). */
+  const [avisoForma, setAvisoForma] = useState<string | null>(null);
   const [concluida, setConcluida] = useState<Concluida | null>(null);
   const [guardada, setGuardada] = useState<Guardada | null>(null);
   const tentativa = useRef<Tentativa | null>(null);
@@ -471,6 +473,14 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
 
   /** Fiado disponível: com a rede, cliente cadastrado escolhido e sem saldo em aberto. */
   const fiadoLiberado = Boolean(clientes && online && cliente && saldoCliente && !saldoCliente.bloqueado);
+  /** Sem rede e com a contingência liberada só para dinheiro: cartão e Pix não podem ser escolhidos (a API também recusa). */
+  const soDinheiroSemRede = !online && !!contingencia && !contingencia.motivoBloqueio && !contingencia.aceitaCartaoPix;
+  useEffect(() => {
+    if (soDinheiroSemRede && forma !== 'DINHEIRO') setForma('DINHEIRO');
+  }, [soDinheiroSemRede, forma]);
+  useEffect(() => {
+    setAvisoForma(null);
+  }, [painel]);
 
   function iniciarRecebimento(formaEscolhida: FormaEscolhida, pendente: Tentativa | null = null) {
     setForma(formaEscolhida);
@@ -827,7 +837,10 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       limparCarrinho();
     } else if (painel === 'pagamento') {
       const f = FORMAS_PAGAMENTO.find((x) => x.tecla === e.key);
-      if (f) {
+      if (f && soDinheiroSemRede && f.id !== 'DINHEIRO') {
+        e.preventDefault();
+        setAvisoForma('Sem rede a loja só aceita dinheiro: cartão e Pix exigem a confirmação do servidor.');
+      } else if (f) {
         e.preventDefault();
         setForma(f.id);
       } else if (e.key === '5' && clientes && vendas) {
@@ -1074,11 +1087,23 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 <fieldset>
                   <legend>Escolha com {clientes ? '1–5' : '1–4'} ou ↑↓ e confirme com Enter</legend>
                   {FORMAS_PAGAMENTO.map((f) => (
-                    <label key={f.id}>
-                      <input type="radio" name="forma" checked={forma === f.id} onChange={() => setForma(f.id)} />
+                    <label key={f.id} className={soDinheiroSemRede && f.id !== 'DINHEIRO' ? 'is-desabilitado' : undefined}>
+                      <input
+                        type="radio"
+                        name="forma"
+                        checked={forma === f.id}
+                        disabled={soDinheiroSemRede && f.id !== 'DINHEIRO'}
+                        onChange={() => setForma(f.id)}
+                      />
                       {f.tecla} · {f.nome}
+                      {soDinheiroSemRede && f.id !== 'DINHEIRO' ? ' — sem rede só dinheiro' : ''}
                     </label>
                   ))}
+                  {avisoForma && (
+                    <p role="alert" className="pdv__aviso pdv__aviso--erro">
+                      {avisoForma}
+                    </p>
+                  )}
                   {clientes && vendas ? (
                     <label className={fiadoLiberado ? undefined : 'is-desabilitado'}>
                       <input type="radio" name="forma" checked={forma === 'FIADO'} disabled={!fiadoLiberado} onChange={() => setForma('FIADO')} />

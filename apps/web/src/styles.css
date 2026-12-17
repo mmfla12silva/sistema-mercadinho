@@ -72,6 +72,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .pdv__total { position: fixed; inset: auto 0 calc(var(--rodape-h) + var(--nav-h)) 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: var(--superficie); border-top: 3px solid var(--cor-primaria); box-shadow: 0 -6px 18px rgb(15 23 42 / 0.1); }
 .pdv__total p { margin: 0; flex: 1 1 14rem; }
 .pdv__total strong { font-size: var(--t-total); font-weight: 750; line-height: 1; margin-left: 0.5rem; }
+/* O aviso de conexão também é um <strong> dentro do rodapé: não herda o corpo grande do valor total. */
+.pdv__total p strong.pdv__rede { font-size: inherit; font-weight: 600; line-height: inherit; margin-left: 0; }
 .pdv__modal { position: fixed; inset: 0; z-index: 50; overflow: auto; background: rgb(15 23 42 / 0.55); display: grid; place-items: center; padding: 1rem; }
 .pdv__modal-caixa { background: var(--superficie); border-radius: var(--raio-g); padding: 1.25rem; max-width: 30rem; width: 100%; box-shadow: var(--sombra-2); }
 .pdv__modal-caixa h2 { margin-top: 0; }

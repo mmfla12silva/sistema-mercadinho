@@ -129,8 +129,9 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   // Promoções (CAT-03): vêm da API quando há rede e do aparelho quando não há. A API reconfere o desconto na venda.
   const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
+  // Sem rede usa a lista do aparelho (inclusive com a 500 do proxy); um erro da API não apaga a lista já carregada.
   const recarregarPromocoes = useCallback(() => {
-    carregarPromocoes(promocoesApi, armazenamento, escopo, !online).then(setPromocoesCarregadas, () => setPromocoesCarregadas(null));
+    carregarPromocoes(promocoesApi, armazenamento, escopo, !online).then(setPromocoesCarregadas, () => undefined);
   }, [promocoesApi, escopo, online]);
   useEffect(() => {
     recarregarPromocoes();
