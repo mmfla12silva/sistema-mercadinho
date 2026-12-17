@@ -37,6 +37,7 @@ import { cofreDeSessao } from './acesso/cofreSessao';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
+import { Promocoes, type ServicoPromocoes } from './catalogo/Promocoes';
 import { Clientes, type ServicoClientes } from './clientes/Clientes';
 import { Recebimento, type ServicoRecebimento } from './estoque/Recebimento';
 import { PerfisBalanca } from './catalogo/PerfisBalanca';
@@ -293,7 +294,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'balanca' | 'recebimento' | 'painel';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'balanca' | 'recebimento' | 'painel';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -401,6 +402,11 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p), fechamento: fech };
   }, [sessao.loja.id, token]);
   const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoPromocoes = useMemo<ServicoPromocoes>(() => {
+    const promo = clientePromocoes(sessao.loja.id, token, API_URL);
+    const cat = clienteCatalogo(sessao.loja.id, token, API_URL);
+    return { listar: promo.listar, criar: promo.criar, atualizar: promo.atualizar, encerrar: promo.encerrar, buscarProdutos: cat.buscar };
+  }, [sessao.loja.id, token]);
   const servicoRecebimento = useMemo<ServicoRecebimento>(() => {
     const est = clienteEstoque(sessao.loja.id, token, API_URL);
     const cat = clienteCatalogo(sessao.loja.id, token, API_URL);
@@ -459,7 +465,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'painel' ? podePainel : false;
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'painel' ? podePainel : false;
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -475,6 +481,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeReceberMercadoria ? [{ id: 'recebimento', rotulo: 'Recebimento', icone: '🚚', grupo: 'Operação' }] : []),
     ...(podeContar ? [{ id: 'contagem', rotulo: 'Contagem', icone: '📦', grupo: 'Operação', contagem: pendenciasContagem }] : []),
     ...(podeProdutos ? [{ id: 'produtos', rotulo: 'Produtos', icone: '📋', grupo: 'Cadastros' }] : []),
+    ...(podeProdutos ? [{ id: 'promocoes', rotulo: 'Promoções', icone: '🏷️', grupo: 'Cadastros' }] : []),
     ...(podeProdutos ? [{ id: 'balanca', rotulo: 'Balança', icone: '⚖️', grupo: 'Cadastros' }] : []),
     ...(podeClientes ? [{ id: 'clientes', rotulo: 'Clientes', icone: '👥', grupo: 'Cadastros' }] : []),
     ...(podeAcesso ? [{ id: 'acesso', rotulo: 'Acesso', icone: '🔑', grupo: 'Cadastros' }] : []),
@@ -551,6 +558,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         ))}
       {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
       {aba === 'recebimento' && podeReceberMercadoria && (online ? <Recebimento servico={servicoRecebimento} /> : <SemRede />)}
+      {aba === 'promocoes' && podeProdutos && (online ? <Promocoes servico={servicoPromocoes} /> : <SemRede />)}
       {aba === 'balanca' && podeProdutos && (online ? <PerfisBalanca servico={servicoBalanca} podeEditar={podeProdutos} /> : <SemRede />)}
       {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
       {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} documentos={servicoDocumentos} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} permissoesDocumentos={{ registrar: temPermissao(sessao, 'COMPRA_GERENCIAR'), conferir: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR'), obrigacao: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), devolver: temPermissao(sessao, 'COMPRA_GERENCIAR') && temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
