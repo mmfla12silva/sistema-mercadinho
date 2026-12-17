@@ -128,11 +128,11 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
   const recarregarPromocoes = useCallback(() => {
-    carregarPromocoes(promocoesApi, armazenamento, escopo).then(setPromocoesCarregadas, () => setPromocoesCarregadas(null));
-  }, [promocoesApi, escopo]);
+    carregarPromocoes(promocoesApi, armazenamento, escopo, !online).then(setPromocoesCarregadas, () => setPromocoesCarregadas(null));
+  }, [promocoesApi, escopo, online]);
   useEffect(() => {
     recarregarPromocoes();
-  }, [recarregarPromocoes, online]);
+  }, [recarregarPromocoes]);
   const promocoesPdv = useMemo(
     () =>
       promocoesCarregadas
