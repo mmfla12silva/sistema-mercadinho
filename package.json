@@ -3,9 +3,22 @@
   "private": true,
   "type": "module",
   "description": "Monorepo do Sistema Mercadinho: Web/PWA, Desktop, Mobile e contratos compartilhados.",
-  "engines": { "node": ">=20" },
-  "workspaces": ["packages/*", "apps/web", "apps/desktop", "apps/mobile"],
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/web",
+    "apps/desktop",
+    "apps/mobile"
+  ],
   "scripts": {
+    "setup": "node setup-local.mjs",
+    "dev:server": "node setup-local.mjs api",
+    "dev:web": "npm run dev -w @mercadinho/web",
+    "dev:mobile": "npm run start -w @mercadinho/mobile",
+    "dev:electron": "npm run build -w @mercadinho/web && npm run start -w @mercadinho/desktop",
+    "build:electron": "npm run build -w @mercadinho/web && npm run dist -w @mercadinho/desktop",
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
