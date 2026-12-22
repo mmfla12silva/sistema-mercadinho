@@ -33,3 +33,38 @@ por backup e restauração para aparecer no banco nativo.
 Execute cada cliente em um terminal separado enquanto a API estiver rodando.
 A suíte de integração baseada em Testcontainers continua usando o ambiente descrito
 no README principal.
+
+## Instalador Windows com API e Java incluídos
+
+No Windows x64 de desenvolvimento, defina `JAVA_HOME` para um JDK x64 com
+`jlink` e `jmods`. Na raiz, rode `npm ci` e `npm run build:installer`.
+Também é possível usar `build-installer.bat` ou `build-installer.ps1`.
+O resultado fica em `apps/desktop/release/local/`. O banco não é usado
+durante o build. Para preparar o ambiente de desenvolvimento, use
+`setup.bat`, `setup.ps1` ou `./setup.sh`, que chamam `npm run setup`.
+
+No terminal da loja, instale o PostgreSQL 16+ como serviço do Windows.
+Em uma instalação nova, conecte ao PostgreSQL via psql como administrador e crie
+o usuário dedicado e o banco. Execute apenas para os recursos ainda ausentes:
+
+```sql
+CREATE ROLE mercadinho LOGIN;
+\password mercadinho
+CREATE DATABASE mercadinho OWNER mercadinho;
+```
+
+Instale o executável e abra o Mercadinho pelo atalho. Na primeira abertura,
+o aplicativo informa a pasta de configuração e cria `api-local.json`.
+Preencha `DB_PASSWORD` com a senha do usuário dedicado e, para banco novo,
+`BOOTSTRAP_ADMIN_SENHA` com uma senha de 10 a 72 caracteres. O arquivo fica
+na pasta de dados do usuário do Windows, com `api-local.log`. Após o primeiro
+login, remova a senha inicial do arquivo. Restrinja o acesso ao perfil do usuário.
+
+Abra o aplicativo novamente. O Electron aguarda Flyway, bootstrap e saúde antes
+de liberar a interface. A API usa uma porta atribuída pelo Windows e escuta
+somente em loopback. Fechar o aplicativo encerra a JVM. Para um terminal que
+usa API compartilhada, defina `apiUrl` no `config.json` do Desktop.
+
+Antes de atualizar uma loja, faça backup do PostgreSQL. Instale a nova versão
+sobre a anterior e confirme o login e os dados já existentes. Se a API não subir,
+confira o serviço PostgreSQL e o log da pasta de dados do aplicativo.

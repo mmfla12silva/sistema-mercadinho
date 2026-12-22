@@ -23,7 +23,8 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build -w @mercadinho/web && npm run build -w @mercadinho/desktop",
-    "verify": "npm run lint && npm run typecheck && npm run test && npm run build"
+    "verify": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "build:installer": "node build-installer.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
