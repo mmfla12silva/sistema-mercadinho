@@ -1,8 +1,9 @@
 import { consultarSaude } from '@mercadinho/contracts';
-import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { iniciarApiLocal } from './api-local';
 import { arquivoDaInterface } from './arquivos';
 import { criarCofreDeSessao } from './cofre';
 import {
@@ -161,9 +162,29 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(() => {
+  let apiLocal: ReturnType<typeof iniciarApiLocal> | undefined;
+  app.on('before-quit', (evento) => {
+    if (!apiLocal) return;
+    evento.preventDefault();
+    const processo = apiLocal;
+    void processo.parar().finally(() => {
+      apiLocal = undefined;
+      app.quit();
+    });
+  });
+
+  void app.whenReady().then(async () => {
     const config = lerConfig();
-    const apiUrl = escolherApiUrl(process.env.MERCADINHO_API_URL, config);
+    const dados = app.getPath('userData');
+    const pacote = path.join(process.resourcesPath, 'api-local');
+    const externa = process.env.MERCADINHO_API_URL ||
+      (config && typeof config === 'object' && 'apiUrl' in config && config.apiUrl);
+    let apiUrl = escolherApiUrl(process.env.MERCADINHO_API_URL, config);
+    if (app.isPackaged && process.platform === 'win32' && !externa && fs.existsSync(pacote)) {
+      fs.mkdirSync(dados, { recursive: true });
+      apiLocal = iniciarApiLocal(pacote, dados);
+      apiUrl = await apiLocal.aguardar();
+    }
     // Sem permissões de dispositivo para o renderer (câmera, geolocalização etc.).
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
@@ -173,6 +194,11 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) criarJanela();
     });
+  }).catch((erro: unknown) => {
+    const mensagem = erro instanceof SyntaxError ? 'O arquivo api-local.json contém JSON inválido.' :
+      'Confira a configuração da API e se o serviço PostgreSQL está em execução.';
+    dialog.showErrorBox('Sistema Mercadinho — falha ao iniciar', mensagem + '\n\nPasta de configuração e log:\n' + app.getPath('userData'));
+    app.quit();
   });
 
   app.on('window-all-closed', () => {
