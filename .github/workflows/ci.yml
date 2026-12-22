@@ -81,6 +81,18 @@ jobs:
           path: apps/desktop/release/*.exe
           if-no-files-found: error
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - run: npm run build:installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows-api-local
+          path: apps/desktop/release/local/*.exe
+          if-no-files-found: error
+
   compose:
     name: Ambiente local (Docker Compose)
     runs-on: ubuntu-latest
