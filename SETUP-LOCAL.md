@@ -41,7 +41,7 @@ No Windows x64 de desenvolvimento, defina `JAVA_HOME` para um JDK x64 com
 Também é possível usar `build-installer.bat` ou `build-installer.ps1`.
 O resultado fica em `apps/desktop/release/local/`. O banco não é usado
 durante o build. Para preparar o ambiente de desenvolvimento, use
-`setup.bat`, `setup.ps1` ou `./setup.sh`, que chamam `npm run setup`.
+`setup.bat`, `setup.ps1` ou `sh setup.sh`, que chamam `npm run setup`.
 
 No terminal da loja, instale o PostgreSQL 16+ como serviço do Windows.
 Em uma instalação nova, conecte ao PostgreSQL via psql como administrador e crie
