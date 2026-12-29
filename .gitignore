@@ -12,3 +12,5 @@ target/
 .vscode/
 
 ops/.implantacao/
+
+/apps/api/certs/
