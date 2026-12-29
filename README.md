@@ -95,6 +95,10 @@ O estoque de cada produto continua numa **única unidade (a de venda)**; a embal
 - **Fora desta entrega:** vender por caixa ou pacote no PDV, embalagem em pedido de compra (COM-01 recebe na unidade do pedido), impressão de etiqueta e etiqueta com preço unitário embutido. `packages/contracts` traz `clienteBalanca` e as chamadas de embalagem em `clienteCatalogo`; o PDV Web passa a interpretar leituras de 13 dígitos quando online.
 - **Pendências da homologação:** o layout real de cada modelo de balança (prefixo, tamanhos, casas, unidade e dígito) e o conteúdo da etiqueta (peso ou total) precisam ser confirmados com uma etiqueta impressa pelo equipamento da loja antes do piloto; os testes usam um layout sintético.
 
+### Tela Loja (CFG-01)
+
+A aba **Loja** (`LOJA_CONFIGURAR`, `apps/web/src/configuracao/Loja.tsx`) reúne nome da loja, alçadas de desconto, sangria, estorno e ajuste, prazo do fiado, meios de pagamento e terminais, sobre a API `/configuracao`. Exige conexão; a API valida e audita. O código do terminal é o mesmo digitado ao abrir o caixa. Calendário e identificação do cliente continuam em **Expediente**.
+
 ### Identidade visual, layout e tema por loja (UX-02)
 
 Especificação, regras de contraste e pendência de validação com a loja em [docs/identidade-visual.md](docs/identidade-visual.md). `GET/PUT /api/v1/lojas/{lojaId}/tema` guarda a cor primária da loja (padrão verde petróleo `#0F766E`, contraste mínimo 4,5:1 validado na API; gravar exige `LOJA_CONFIGURAR`, versão velha dá `409`). Web, PWA e Desktop trazem a tela Configurações → Aparência (prévia, cancelar, restaurar padrão e confirmar); os quatro canais carregam o tema salvo e guardam a última versão válida para uso sem rede. `packages/contracts` traz `clienteTema` e as regras de cor.
