@@ -47,6 +47,7 @@ import { Clientes, type ServicoClientes } from './clientes/Clientes';
 import { Recebimento, type ServicoRecebimento } from './estoque/Recebimento';
 import { PerfisBalanca } from './catalogo/PerfisBalanca';
 import { Expediente, type ServicoExpediente } from './configuracao/Expediente';
+import { Loja, type ServicoLoja } from './configuracao/Loja';
 import { AprovacaoAjustes, type ServicoAjustes } from './estoque/AprovacaoAjustes';
 import { Compras, type ServicoCompras } from './compras/Compras';
 import type { ServicoDocumentosCompra } from './compras/Documentos';
@@ -301,7 +302,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'abertura' | 'balanca' | 'recebimento' | 'painel' | 'senha';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'abertura' | 'balanca' | 'recebimento' | 'painel' | 'senha' | 'loja';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -438,6 +439,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const servicoConciliacao = useMemo<ServicoConciliacao>(() => clienteConciliacao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAjustes = useMemo<ServicoAjustes>(() => clienteEstoque(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoExpediente = useMemo<ServicoExpediente>(() => clienteConfiguracao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoLoja = useMemo<ServicoLoja>(() => clienteConfiguracao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAbertura = useMemo<ServicoSaldosAbertura>(() => clienteSaldosAbertura(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const podeGerenciarAbertura = temPermissao(sessao, 'FINANCEIRO_GERENCIAR');
   const podeAbertura = podeGerenciarAbertura || temPermissao(sessao, 'FINANCEIRO_CONSULTAR');
@@ -487,7 +489,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'privacidade' ? podePrivacidade : a === 'abertura' ? podeAbertura : a === 'painel' ? podePainel : a === 'senha';
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' || a === 'loja' ? podeAparencia : a === 'privacidade' ? podePrivacidade : a === 'abertura' ? podeAbertura : a === 'painel' ? podePainel : a === 'senha';
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -516,6 +518,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podeAbertura ? [{ id: 'abertura', rotulo: 'Saldos de abertura', icone: '📥', grupo: 'Gestão' }] : []),
     ...(podePainel ? [{ id: 'painel', rotulo: 'Painel', icone: '📊', grupo: 'Gestão' }] : []),
     ...(podePrivacidade ? [{ id: 'privacidade', rotulo: 'Privacidade', icone: '🔒', grupo: 'Sistema' }] : []),
+    ...(podeAparencia ? [{ id: 'loja', rotulo: 'Loja', icone: '🏪', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'expediente', rotulo: 'Expediente', icone: '🗓️', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
     { id: 'senha', rotulo: 'Minha senha', icone: '🔐', grupo: 'Sistema' },
@@ -645,6 +648,14 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
         />
       ) : <SemRede />)}
       {aba === 'senha' && <MinhaSenha trocar={(d) => trocarSenha(token, d, API_URL)} online={online} />}
+      {aba === 'loja' && podeAparencia && (
+        <Loja
+          servico={servicoLoja}
+          online={online}
+          // o nome aparece no cabeçalho: revalida a sessão para adotá-lo sem novo login
+          aoRenomear={() => void consultarSessao(token, API_URL).then(aoRevalidar, () => undefined)}
+        />
+      )}
       {aba === 'expediente' && podeAparencia && <Expediente servico={servicoExpediente} podeEditar={podeAparencia} online={online} />}
       {aba === 'aparencia' && podeAparencia && (
         <Aparencia
@@ -748,7 +759,7 @@ export function App() {
       if (!anterior) return anterior;
       const mudouEscopo = atual.usuario.id !== anterior.sessao.usuario.id || atual.loja.id !== anterior.sessao.loja.id;
       if (mudouEscopo) return anterior; // token de outro usuário ou loja: não adota; o erro de sessão é tratado abaixo
-      if (mesmasPermissoes(atual.permissoes, anterior.sessao.permissoes) && atual.perfil.id === anterior.sessao.perfil.id) return anterior;
+      if (mesmasPermissoes(atual.permissoes, anterior.sessao.permissoes) && atual.perfil.id === anterior.sessao.perfil.id && atual.loja.nome === anterior.sessao.loja.nome) return anterior;
       void cofreDeSessao()?.guardar({ token: anterior.token, expiraEm: anterior.expiraEm, sessao: atual }).catch(() => undefined);
       return { ...anterior, sessao: atual };
     });
