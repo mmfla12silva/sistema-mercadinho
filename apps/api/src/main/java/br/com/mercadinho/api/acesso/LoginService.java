@@ -10,6 +10,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Login inicial (sempre online). Falhas repetidas bloqueiam a conta por um tempo; não é
@@ -25,9 +26,12 @@ public class LoginService {
     private final PasswordEncoder encoder;
     private final SessaoService sessoes;
     private final AuditoriaService auditoria;
+    private final TransactionTemplate tx;
     private final String hashFalso;
 
-    public LoginService(JdbcClient jdbc, PasswordEncoder encoder, SessaoService sessoes, AuditoriaService auditoria) {
+    public LoginService(JdbcClient jdbc, PasswordEncoder encoder, SessaoService sessoes, AuditoriaService auditoria,
+                        TransactionTemplate tx) {
+        this.tx = tx;
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.sessoes = sessoes;
@@ -95,6 +99,37 @@ public class LoginService {
         auditoria.registrar(sessao.lojaId(), sessao.usuarioId(), "LOGOUT", "SESSAO", sessao.sessaoId().toString(), null);
     }
 
+
+    /**
+     * Troca da própria senha. A senha atual errada conta para o bloqueio da conta, como no login; a resposta não é
+     * 401 para o cliente não tratar como sessão expirada. A troca encerra as outras sessões do usuário.
+     */
+    public void trocarSenha(SessaoUsuario sessao, String senhaAtual, String novaSenha) {
+        UsuarioLinha u = jdbc.sql("""
+                select id, ativo, senha_hash, coalesce(bloqueado_ate > now(), false) as bloqueado
+                from usuario where id = :id
+                """).param("id", sessao.usuarioId()).query(UsuarioLinha.class).single();
+        if (u.bloqueado() || !encoder.matches(senhaAtual, u.senhaHash())) {
+            auditoria.registrar(sessao.lojaId(), u.id(), "SENHA_TROCA_NEGADA", "USUARIO", u.id().toString(),
+                    u.bloqueado() ? "conta bloqueada" : "senha atual incorreta");
+            if (!u.bloqueado()) {
+                registrarFalha(u.id());
+            }
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "SENHA_ATUAL_INCORRETA",
+                    "Senha atual incorreta ou conta temporariamente bloqueada.");
+        }
+        Senhas.exigirValida(novaSenha);
+        if (encoder.matches(novaSenha, u.senhaHash())) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "SENHA_IGUAL", "A nova senha deve ser diferente da atual.");
+        }
+        String hash = encoder.encode(novaSenha);
+        tx.executeWithoutResult(s -> {
+            jdbc.sql("update usuario set senha_hash = :h, tentativas_falhas = 0, bloqueado_ate = null where id = :id")
+                    .param("h", hash).param("id", u.id()).update();
+            sessoes.revogarTodasDoUsuario(u.id(), sessao.sessaoId());
+            auditoria.registrar(sessao.lojaId(), u.id(), "SENHA_ALTERADA", "USUARIO", u.id().toString(), null);
+        });
+    }
 
     /**
      * Aprovação presencial de uma ação sensível (ex.: desconto) por outro usuário da mesma loja, que informa as

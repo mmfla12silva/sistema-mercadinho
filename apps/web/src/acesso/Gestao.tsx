@@ -10,6 +10,7 @@ export interface ServicoGestaoAcesso {
   vincular: (u: { nome?: string; email: string; senhaInicial?: string; perfilId: string }) => Promise<UsuarioDaLoja>;
   alterarPerfil: (usuarioId: string, perfilId: string) => Promise<UsuarioDaLoja>;
   revogar: (usuarioId: string) => Promise<void>;
+  redefinirSenha?: (usuarioId: string, novaSenha: string) => Promise<void>;
   perfis: () => Promise<PerfilDaLoja[]>;
   criarPerfil: (p: { nome: string; permissoes: string[] }) => Promise<PerfilDaLoja>;
   atualizarPerfil: (id: string, p: { nome: string; permissoes: string[] }) => Promise<PerfilDaLoja>;
@@ -65,6 +66,9 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
   const [perfilNovo, setPerfilNovo] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [novoAberto, setNovoAberto] = useState(false);
+  const [redefinindo, setRedefinindo] = useState<UsuarioDaLoja | null>(null);
+  const [novaSenha, setNovaSenha] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
 
   const carregar = useCallback(() => {
     servico.usuarios().then(
@@ -118,6 +122,28 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
     }
   }
 
+  function abrirRedefinicao(u: UsuarioDaLoja | null) {
+    setOk(null);
+    setErro(null);
+    setNovaSenha('');
+    setConfirmacao('');
+    setRedefinindo(u);
+  }
+
+  async function redefinir(e: FormEvent) {
+    e.preventDefault();
+    if (!redefinindo || !servico.redefinirSenha) return;
+    if (novaSenha.length < 10 || novaSenha.length > 72) return setErro('A nova senha deve ter de 10 a 72 caracteres.');
+    if (novaSenha !== confirmacao) return setErro('A confirmação não confere com a nova senha.');
+    const { id, email: alvo } = redefinindo;
+    const feito = await executar(() => servico.redefinirSenha!(id, novaSenha), `Senha de ${alvo} redefinida e sessões encerradas.`);
+    if (feito) {
+      setRedefinindo(null);
+      setNovaSenha('');
+      setConfirmacao('');
+    }
+  }
+
   return (
     <div>
       {ok && (
@@ -125,7 +151,7 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
           ✔ {ok}
         </p>
       )}
-      {erro && !novoAberto && (
+      {erro && !novoAberto && !redefinindo && (
         <p role="alert" className="estado estado--erro">
           ✖ {erro}
         </p>
@@ -165,6 +191,11 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
                         ))}
                       </select>
                     )}
+                    {servico.redefinirSenha && u.id !== usuarioAtualId && (
+                      <button type="button" disabled={ocupado} onClick={() => abrirRedefinicao(u)} aria-label={`Redefinir senha de ${u.email}`}>
+                        Redefinir senha
+                      </button>
+                    )}
                     {revogando === u.id ? (
                       <>
                         <button
@@ -192,6 +223,30 @@ function Usuarios({ servico, podePerfis, usuarioAtualId }: { servico: ServicoGes
             </li>
           ))}
         </ul>
+      )}
+
+      {redefinindo && (
+        <Janela titulo={`Redefinir senha de ${redefinindo.email}`} aoFechar={() => abrirRedefinicao(null)}>
+          <form className="gestao__form" onSubmit={(e) => void redefinir(e)} aria-label="Redefinir senha">
+            <p className="gestao__dica">As sessões abertas desse usuário são encerradas. Entregue a senha a ele e peça que a troque em “Minha senha”.</p>
+            {erro && (
+              <p role="alert" className="estado estado--erro">
+                ✖ {erro}
+              </p>
+            )}
+            <label>
+              Nova senha (10 a 72 caracteres)
+              <input type="password" value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} maxLength={72} autoComplete="new-password" />
+            </label>
+            <label>
+              Confirme a nova senha
+              <input type="password" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} maxLength={72} autoComplete="new-password" />
+            </label>
+            <button type="submit" disabled={ocupado}>
+              Redefinir
+            </button>
+          </form>
+        </Janela>
       )}
 
       {novoAberto && (

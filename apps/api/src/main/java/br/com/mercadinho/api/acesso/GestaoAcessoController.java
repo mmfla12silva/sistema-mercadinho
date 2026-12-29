@@ -41,6 +41,9 @@ public class GestaoAcessoController {
     public record AlterarPerfilRequisicao(@NotNull UUID perfilId) {
     }
 
+    public record RedefinirSenhaRequisicao(@NotBlank @Size(max = 200) String novaSenha) {
+    }
+
     public record PerfilRequisicao(
             @NotBlank @Size(max = 60) String nome,
             @NotNull Set<Permissao> permissoes) {
@@ -87,6 +90,17 @@ public class GestaoAcessoController {
                                                          @Valid @RequestBody AlterarPerfilRequisicao req) {
         SessaoUsuario ator = acesso.exigir(lojaId, Permissao.USUARIO_GERENCIAR);
         return gestao.alterarPerfil(ator, usuarioId, req.perfilId());
+    }
+
+    @PutMapping("/lojas/{lojaId}/usuarios/{usuarioId}/senha")
+    @Operation(summary = "Redefine a senha de outro usuário da loja, desbloqueia a conta e encerra as sessões dele. "
+            + "Não alcança quem tem permissões que o operador não tem, quem atua em outra loja (409 USUARIO_EM_OUTRA_LOJA) "
+            + "nem o próprio operador (409 USE_TROCA_DE_SENHA). Auditado")
+    public ResponseEntity<Void> redefinirSenha(@PathVariable UUID lojaId, @PathVariable UUID usuarioId,
+                                               @Valid @RequestBody RedefinirSenhaRequisicao req) {
+        SessaoUsuario ator = acesso.exigir(lojaId, Permissao.USUARIO_GERENCIAR);
+        gestao.redefinirSenha(ator, usuarioId, req.novaSenha());
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/lojas/{lojaId}/usuarios/{usuarioId}")

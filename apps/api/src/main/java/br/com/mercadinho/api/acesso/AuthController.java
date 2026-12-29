@@ -27,6 +27,11 @@ public class AuthController {
             UUID lojaId) {
     }
 
+    public record TrocaSenhaRequisicao(
+            @NotBlank @Size(max = 200) String senhaAtual,
+            @NotBlank @Size(max = 200) String novaSenha) {
+    }
+
     public record UsuarioResumo(UUID id, String nome, String email) {
     }
 
@@ -65,6 +70,14 @@ public class AuthController {
     @Operation(summary = "Revalida a sessão (reconexão) e devolve usuário, loja, perfil e permissões atuais")
     public SessaoResposta sessao() {
         return descrever(acesso.sessaoAtual());
+    }
+
+    @PostMapping("/senha")
+    @Operation(summary = "Troca a própria senha (10 a 72 caracteres) informando a atual; encerra as outras sessões do "
+            + "usuário. 400 SENHA_ATUAL_INCORRETA (conta para o bloqueio), SENHA_INVALIDA ou SENHA_IGUAL. Auditado")
+    public ResponseEntity<Void> trocarSenha(@Valid @RequestBody TrocaSenhaRequisicao req) {
+        login.trocarSenha(acesso.sessaoAtual(), req.senhaAtual(), req.novaSenha());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout")

@@ -102,3 +102,16 @@ describe('Gestao de perfis', () => {
     expect(screen.getByText(/não consulta perfis/)).toBeTruthy();
   });
 });
+
+describe('Gestao: redefinição de senha', () => {
+  it('redefine a senha de outro usuário depois de confirmar', async () => {
+    const redefinirSenha = vi.fn(async () => {});
+    montar({ redefinirSenha });
+    fireEvent.click(await screen.findByRole('button', { name: /^Redefinir senha de/ }));
+    fireEvent.change(screen.getByLabelText(/^Nova senha/), { target: { value: 'senha-nova-4567' } });
+    fireEvent.change(screen.getByLabelText('Confirme a nova senha'), { target: { value: 'senha-nova-4567' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Redefinir' }));
+    await screen.findByText(/redefinida e sessões encerradas/);
+    expect(redefinirSenha).toHaveBeenCalledWith(expect.any(String), 'senha-nova-4567');
+  });
+});

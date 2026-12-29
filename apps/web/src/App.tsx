@@ -25,6 +25,7 @@ import {
   consultarSessao,
   ErroApi,
   sair,
+  trocarSenha,
   temPermissao,
   type LoginResposta,
   type Permissao,
@@ -38,6 +39,7 @@ import { Entrada } from './acesso/Entrada';
 import { cofreDeSessao } from './acesso/cofreSessao';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
 import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
+import { MinhaSenha } from './acesso/MinhaSenha';
 import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
 import { Promocoes, type ServicoPromocoes } from './catalogo/Promocoes';
 import { Privacidade, type ServicoPrivacidade } from './privacidade/Privacidade';
@@ -299,7 +301,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
   );
 }
 
-type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'abertura' | 'balanca' | 'recebimento' | 'painel';
+type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'abertura' | 'balanca' | 'recebimento' | 'painel' | 'senha';
 
 /** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
 function periodoPadrao(): PeriodoPainel {
@@ -485,7 +487,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     };
   }, [sessao.loja.id, token]);
   const permitida = (a: Aba | undefined): a is Aba =>
-    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'privacidade' ? podePrivacidade : a === 'abertura' ? podeAbertura : a === 'painel' ? podePainel : false;
+    a === 'pdv' || a === 'contingencia' ? podePdv : a === 'devolucao' ? podeDevolver : a === 'produtos' || a === 'promocoes' || a === 'balanca' ? podeProdutos : a === 'clientes' ? podeClientes : a === 'receber' ? podeVerReceber : a === 'pagar' ? podeVerPagar : a === 'compras' ? podeVerCompras : a === 'conciliacao' ? podeConciliacao : a === 'ajustes' ? podeVerAjustes : a === 'financeiro' ? podeFinanceiro : a === 'acesso' ? podeAcesso : a === 'perifericos' ? podePdv && !!window.mercadinho : a === 'contagem' ? podeContar : a === 'recebimento' ? podeReceberMercadoria : a === 'aparencia' || a === 'expediente' ? podeAparencia : a === 'privacidade' ? podePrivacidade : a === 'abertura' ? podeAbertura : a === 'painel' ? podePainel : a === 'senha';
   const [aba, setAbaEstado] = useState<Aba>(permitida(abaInicial) ? abaInicial : podePdv ? 'pdv' : podeContar ? 'contagem' : podeProdutos ? 'produtos' : podeFinanceiro ? 'financeiro' : podeAcesso ? 'acesso' : podePainel ? 'painel' : 'contagem');
   const setAba = (a: Aba) => {
     setAbaEstado(a);
@@ -516,6 +518,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     ...(podePrivacidade ? [{ id: 'privacidade', rotulo: 'Privacidade', icone: '🔒', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'expediente', rotulo: 'Expediente', icone: '🗓️', grupo: 'Sistema' }] : []),
     ...(podeAparencia ? [{ id: 'aparencia', rotulo: 'Aparência', icone: '🎨', grupo: 'Sistema' }] : []),
+    { id: 'senha', rotulo: 'Minha senha', icone: '🔐', grupo: 'Sistema' },
   ];
   const resumoTurno = turnoAtual ? `aberto às ${new Date(turnoAtual.abertoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : undefined;
 
@@ -641,6 +644,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           permissoes={{ atender: podeAtenderPrivacidade, gerenciar: podeGerenciarPrivacidade, suporte: podeSuportePrivacidade }}
         />
       ) : <SemRede />)}
+      {aba === 'senha' && <MinhaSenha trocar={(d) => trocarSenha(token, d, API_URL)} online={online} />}
       {aba === 'expediente' && podeAparencia && <Expediente servico={servicoExpediente} podeEditar={podeAparencia} online={online} />}
       {aba === 'aparencia' && podeAparencia && (
         <Aparencia

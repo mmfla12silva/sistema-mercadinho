@@ -129,6 +129,30 @@ public class GestaoAcessoService {
         exigirAdministrador(lojaId);
     }
 
+    /** A senha é global: só redefine quem atua apenas nesta loja, para uma loja não tomar a conta usada em outra. */
+    @Transactional
+    public void redefinirSenha(SessaoUsuario ator, UUID usuarioId, String novaSenha) {
+        UUID lojaId = ator.lojaId();
+        travarLoja(lojaId);
+        UsuarioLoja atual = vinculoAtivo(lojaId, usuarioId);
+        if (usuarioId.equals(ator.usuarioId())) {
+            throw new NegocioException(HttpStatus.CONFLICT, "USE_TROCA_DE_SENHA",
+                    "Para a sua própria senha, use a troca de senha, que pede a senha atual.");
+        }
+        exigirPodeConceder(ator, sessoes.permissoesDoPerfil(atual.perfilId()), "redefinir senha de quem tem");
+        Boolean outraLoja = jdbc.sql("select exists (select 1 from vinculo_loja where usuario_id = :u and ativo and loja_id <> :l)")
+                .param("u", usuarioId).param("l", lojaId).query(Boolean.class).single();
+        if (Boolean.TRUE.equals(outraLoja)) {
+            throw new NegocioException(HttpStatus.CONFLICT, "USUARIO_EM_OUTRA_LOJA",
+                    "O usuário também atua em outra loja: só ele pode trocar a própria senha.");
+        }
+        Senhas.exigirValida(novaSenha);
+        jdbc.sql("update usuario set senha_hash = :h, tentativas_falhas = 0, bloqueado_ate = null where id = :id")
+                .param("h", encoder.encode(novaSenha)).param("id", usuarioId).update();
+        sessoes.revogarTodasDoUsuario(usuarioId, null);
+        auditoria.registrar(lojaId, ator.usuarioId(), "SENHA_REDEFINIDA", "USUARIO", usuarioId.toString(), null);
+    }
+
     // ---------- perfis ----------
 
     @Transactional(readOnly = true)
