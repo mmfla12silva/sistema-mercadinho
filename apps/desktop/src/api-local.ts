@@ -3,7 +3,19 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { join } from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
 
-const chaves = ['DB_URL', 'DB_USER', 'DB_PASSWORD', 'BOOTSTRAP_ADMIN_EMAIL', 'BOOTSTRAP_ADMIN_SENHA'] as const;
+const chaves = ['DB_URL', 'DB_USER', 'DB_PASSWORD', 'BOOTSTRAP_LOJA_NOME', 'BOOTSTRAP_ADMIN_NOME',
+  'BOOTSTRAP_ADMIN_EMAIL', 'BOOTSTRAP_ADMIN_SENHA'] as const;
+
+/** Só as chaves conhecidas; texto vazio é omitido para a API manter o padrão dela. */
+export function ambienteDaConfiguracao(dados: unknown): NodeJS.ProcessEnv {
+  if (!dados || typeof dados !== 'object') throw new Error('Configuração da API local inválida.');
+  const env: NodeJS.ProcessEnv = {};
+  for (const chave of chaves) {
+    const valor = (dados as Record<string, unknown>)[chave];
+    if (typeof valor === 'string' && valor.trim() !== '') env[chave] = valor;
+  }
+  return env;
+}
 
 export function iniciarApiLocal(pacote: string, pastaDados: string) {
   const configuracao = join(pastaDados, 'api-local.json');
@@ -12,18 +24,15 @@ export function iniciarApiLocal(pacote: string, pastaDados: string) {
       DB_URL: 'jdbc:postgresql://127.0.0.1:5432/mercadinho',
       DB_USER: 'mercadinho',
       DB_PASSWORD: '',
+      BOOTSTRAP_LOJA_NOME: 'Mercadinho',
+      BOOTSTRAP_ADMIN_NOME: 'Administrador',
       BOOTSTRAP_ADMIN_EMAIL: 'admin@mercadinho.local',
       BOOTSTRAP_ADMIN_SENHA: '',
     }, null, 2), { flag: 'wx', mode: 0o600 });
   }
 
   const dados: unknown = JSON.parse(readFileSync(configuracao, 'utf8'));
-  const env: NodeJS.ProcessEnv = {};
-  if (!dados || typeof dados !== 'object') throw new Error('Configuração da API local inválida.');
-  for (const chave of chaves) {
-    const valor = (dados as Record<string, unknown>)[chave];
-    if (typeof valor === 'string') env[chave] = valor;
-  }
+  const env = ambienteDaConfiguracao(dados);
   if (!env.DB_PASSWORD || !env.DB_USER ||
       !/^jdbc:postgresql:\/\/(127\.0\.0\.1|localhost):\d+\/[a-zA-Z0-9_]+$/.test(env.DB_URL ?? '')) {
     throw new Error('Configure o usuário, a senha e a URL do PostgreSQL local no arquivo api-local.json.');

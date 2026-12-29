@@ -56,7 +56,10 @@ CREATE DATABASE mercadinho OWNER mercadinho;
 Instale o executável e abra o Mercadinho pelo atalho. Na primeira abertura,
 o aplicativo informa a pasta de configuração e cria `api-local.json`.
 Preencha `DB_PASSWORD` com a senha do usuário dedicado e, para banco novo,
-`BOOTSTRAP_ADMIN_SENHA` com uma senha de 10 a 72 caracteres. O arquivo fica
+`BOOTSTRAP_ADMIN_SENHA` com uma senha de 10 a 72 caracteres. Ainda no banco
+novo, ajuste `BOOTSTRAP_LOJA_NOME` (nome da loja) e `BOOTSTRAP_ADMIN_NOME`;
+esses valores não alteram um banco já criado. Um `api-local.json` de versão
+anterior aceita as duas chaves acrescentadas à mão. O arquivo fica
 na pasta de dados do usuário do Windows, com `api-local.log`. Após o primeiro
 login, remova a senha inicial do arquivo. Restrinja o acesso ao perfil do usuário.
 
