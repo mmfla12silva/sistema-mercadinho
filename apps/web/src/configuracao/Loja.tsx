@@ -161,16 +161,19 @@ export function Loja({ servico, online = true, aoRenomear }: { servico: ServicoL
     <section className="gestao" aria-label="Loja">
       <h2>Loja</h2>
       {!online && <p className="estado estado--alerta">⚠ A configuração da loja precisa de conexão.</p>}
-      {ok && (
-        <p role="status" className="estado estado--ok">
-          ✔ {ok}
-        </p>
-      )}
-      {erro && (
-        <p role="alert" className="estado estado--erro">
-          ✖ {erro}
-        </p>
-      )}
+      {/* preso abaixo do cabeçalho: o retorno das ações do fim da página continua à vista */}
+      <div className="loja__aviso">
+        {ok && (
+          <p role="status" className="estado estado--ok">
+            ✔ {ok}
+          </p>
+        )}
+        {erro && (
+          <p role="alert" className="estado estado--erro">
+            ✖ {erro}
+          </p>
+        )}
+      </div>
       {!config || !politica ? (
         !erro && <p>Carregando configuração…</p>
       ) : (
