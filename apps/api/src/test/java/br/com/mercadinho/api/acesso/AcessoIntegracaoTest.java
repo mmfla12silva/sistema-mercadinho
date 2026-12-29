@@ -280,6 +280,103 @@ class AcessoIntegracaoTest {
         assertThatThrownBy(() -> jdbc.update("delete from auditoria")).isInstanceOf(Exception.class);
     }
 
+    // ---------- troca e redefinição de senha (AUTH-03) ----------
+
+    static final String NOVA = "outra-senha-456";
+
+    @Test
+    void trocaAPropriaSenhaEncerraAsOutrasSessoesEAudita() throws Exception {
+        UUID id = criarUsuario("troca@teste.local", loja1, PerfisPadrao.OPERADOR_CAIXA);
+        String atual = entrar("troca@teste.local", loja1);
+        String outra = entrar("troca@teste.local", loja1);
+
+        trocarSenha(atual, SENHA, NOVA).andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/v1/auth/sessao").header("Authorization", "Bearer " + atual)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/auth/sessao").header("Authorization", "Bearer " + outra)).andExpect(status().isUnauthorized());
+        tentarLogin("troca@teste.local", SENHA, loja1).andExpect(status().isUnauthorized());
+        tentarLogin("troca@teste.local", NOVA, loja1).andExpect(status().isOk());
+        assertThat(auditorias(id, "SENHA_ALTERADA")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where detalhe like ? or detalhe like ?",
+                Integer.class, "%" + NOVA + "%", "%" + SENHA + "%")).isZero();
+    }
+
+    @Test
+    void trocaRecusaSenhaAtualErradaFracaOuIgualEBloqueiaAposCincoErros() throws Exception {
+        UUID id = criarUsuario("erra@teste.local", loja1, PerfisPadrao.OPERADOR_CAIXA);
+        String token = entrar("erra@teste.local", loja1);
+
+        trocarSenha(token, SENHA, "curta").andExpect(status().isBadRequest()).andExpect(jsonPath("$.codigo").value("SENHA_INVALIDA"));
+        trocarSenha(token, SENHA, "ç".repeat(40)).andExpect(jsonPath("$.codigo").value("SENHA_INVALIDA"));
+        trocarSenha(token, SENHA, SENHA).andExpect(jsonPath("$.codigo").value("SENHA_IGUAL"));
+        for (int i = 0; i < 5; i++) {
+            trocarSenha(token, "senha-errada-000", NOVA).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.codigo").value("SENHA_ATUAL_INCORRETA"));
+        }
+        trocarSenha(token, SENHA, NOVA).andExpect(jsonPath("$.codigo").value("SENHA_ATUAL_INCORRETA"));
+        tentarLogin("erra@teste.local", SENHA, loja1).andExpect(status().isUnauthorized());
+        assertThat(auditorias(id, "SENHA_TROCA_NEGADA")).isEqualTo(6);
+        assertThat(auditorias(id, "SENHA_ALTERADA")).isZero();
+    }
+
+    @Test
+    void administradorRedefineSenhaDesbloqueiaEEncerraSessoes() throws Exception {
+        criarUsuario("adm-senha@teste.local", loja1, PerfisPadrao.ADMINISTRADOR);
+        UUID op = criarUsuario("esqueceu@teste.local", loja1, PerfisPadrao.OPERADOR_CAIXA);
+        String adm = entrar("adm-senha@teste.local", loja1);
+        String sessaoDoOperador = entrar("esqueceu@teste.local", loja1);
+        jdbc.update("update usuario set bloqueado_ate = now() + interval '10 minutes' where id = ?", op);
+
+        redefinir(adm, loja1, op, NOVA).andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/v1/auth/sessao").header("Authorization", "Bearer " + sessaoDoOperador))
+                .andExpect(status().isUnauthorized());
+        tentarLogin("esqueceu@teste.local", NOVA, loja1).andExpect(status().isOk());
+        assertThat(auditorias(op, "SENHA_REDEFINIDA")).isZero(); // o operador da ação é o administrador
+        assertThat(jdbc.queryForObject("select count(*) from auditoria where acao = 'SENHA_REDEFINIDA' and alvo_id = ?",
+                Integer.class, op.toString())).isEqualTo(1);
+    }
+
+    @Test
+    void redefinicaoRespeitaPermissaoLojaEAlcada() throws Exception {
+        UUID adm = criarUsuario("alvo-adm@teste.local", loja1, PerfisPadrao.ADMINISTRADOR);
+        UUID op = criarUsuario("alvo-op@teste.local", loja1, PerfisPadrao.OPERADOR_CAIXA);
+        UUID perfilRh = UUID.randomUUID();
+        jdbc.update("insert into perfil (id, loja_id, nome) values (?, ?, 'Só usuários')", perfilRh, loja1);
+        jdbc.update("insert into perfil_permissao (perfil_id, permissao) values (?, 'USUARIO_GERENCIAR')", perfilRh);
+        criarUsuarioComPerfil("rh@teste.local", loja1, perfilRh);
+        String rh = entrar("rh@teste.local", loja1);
+        String admin = entrar("alvo-adm@teste.local", loja1);
+        String operador = entrar("alvo-op@teste.local", loja1);
+
+        redefinir(operador, loja1, adm, NOVA).andExpect(status().isForbidden());
+        redefinir(rh, loja1, adm, NOVA).andExpect(status().isForbidden());
+        redefinir(admin, loja2, op, NOVA).andExpect(status().isForbidden());
+        redefinir(admin, loja1, adm, NOVA).andExpect(jsonPath("$.codigo").value("USE_TROCA_DE_SENHA"));
+        redefinir(admin, loja1, UUID.randomUUID(), NOVA).andExpect(status().isNotFound());
+        redefinir(admin, loja1, op, "curta").andExpect(jsonPath("$.codigo").value("SENHA_INVALIDA"));
+        jdbc.update("insert into vinculo_loja (id, usuario_id, loja_id, perfil_id) values (?, ?, ?, ?)",
+                UUID.randomUUID(), op, loja2, perfilId(loja2, PerfisPadrao.OPERADOR_CAIXA));
+        redefinir(admin, loja1, op, NOVA).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("USUARIO_EM_OUTRA_LOJA"));
+        tentarLogin("alvo-op@teste.local", SENHA, loja1).andExpect(status().isOk());
+    }
+
+    ResultActions trocarSenha(String token, String atual, String nova) throws Exception {
+        return mvc.perform(post("/api/v1/auth/senha").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"senhaAtual\":\"" + atual + "\",\"novaSenha\":\"" + nova + "\"}"));
+    }
+
+    ResultActions redefinir(String token, UUID loja, UUID usuario, String nova) throws Exception {
+        return mvc.perform(put("/api/v1/lojas/{l}/usuarios/{u}/senha", loja, usuario).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"novaSenha\":\"" + nova + "\"}"));
+    }
+
+    int auditorias(UUID usuarioId, String acao) {
+        return jdbc.queryForObject("select count(*) from auditoria where operador_id = ? and acao = ?", Integer.class, usuarioId, acao);
+    }
+
     // ---------- apoio ----------
 
     UUID novaLoja(String nome) {

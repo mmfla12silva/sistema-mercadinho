@@ -101,6 +101,15 @@ public class SessaoService {
                 .param("u", usuarioId).param("l", lojaId).update();
     }
 
+    /** Encerra as sessões do usuário em todas as lojas; {@code excetoSessaoId} (opcional) continua valendo. */
+    public void revogarTodasDoUsuario(UUID usuarioId, UUID excetoSessaoId) {
+        jdbc.sql("""
+                update sessao set revogada_em = now()
+                where usuario_id = :u and revogada_em is null and id is distinct from cast(:exceto as uuid)
+                """)
+                .param("u", usuarioId).param("exceto", excetoSessaoId, java.sql.Types.OTHER).update();
+    }
+
     static String hash(String token) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));

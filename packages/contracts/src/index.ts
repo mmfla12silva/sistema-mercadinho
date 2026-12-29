@@ -154,6 +154,21 @@ export async function sair(token: string, baseUrl = '', fetchImpl: typeof fetch 
   if (!resposta.ok) await lerJson<never>(resposta);
 }
 
+/** Troca a própria senha; a sessão atual continua e as outras do usuário são encerradas. */
+export async function trocarSenha(
+  token: string,
+  dados: { senhaAtual: string; novaSenha: string },
+  baseUrl = '',
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const resposta = await fetchImpl(`${baseUrl}${CAMINHO_AUTH}/senha`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(dados),
+  });
+  if (!resposta.ok) await lerJson<never>(resposta);
+}
+
 /** Atalho para a interface: a permissão só habilita o controle; a API decide de fato. */
 export function temPermissao(sessao: Pick<SessaoResposta, 'permissoes'>, permissao: Permissao): boolean {
   return sessao.permissoes.includes(permissao);
@@ -436,6 +451,11 @@ export function clienteGestaoAcesso(lojaId: string, token: string, baseUrl = '',
     /** Revoga o acesso e encerra as sessões do usuário (204, sem corpo). */
     async revogar(usuarioId: string): Promise<void> {
       const resposta = await enviar(`${loja}/usuarios/${id(usuarioId)}`, 'DELETE');
+      if (!resposta.ok) await lerJson<never>(resposta);
+    },
+    /** Redefine a senha de outro usuário e encerra as sessões dele (204, sem corpo). */
+    async redefinirSenha(usuarioId: string, novaSenha: string): Promise<void> {
+      const resposta = await enviar(`${loja}/usuarios/${id(usuarioId)}/senha`, 'PUT', { novaSenha });
       if (!resposta.ok) await lerJson<never>(resposta);
     },
     perfis: () => chamar<PerfilDaLoja[]>(`${loja}/perfis`),
