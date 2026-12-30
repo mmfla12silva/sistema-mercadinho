@@ -1,5 +1,5 @@
 import { ErroApi, type DevolucaoRegistrada, type ElegibilidadeDevolucao, type VendaRegistrada } from '@mercadinho/contracts';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Devolucao, type ServicoDevolucaoPdv } from './Devolucao';
 
@@ -35,6 +35,47 @@ async function abrirVenda() {
 const preencher = (rotulo: RegExp, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
 
 describe('Devolucao', () => {
+  const antiga = { ...venda, id: 'v-antiga', numero: 3 } as VendaRegistrada;
+  const buscar = (numero: string) => {
+    preencher(/Número da venda/, numero);
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }));
+  };
+
+  it('acha pelo número uma venda que não está entre as recentes', async () => {
+    const vendas = vi.fn(async (filtro?: { numero?: number }) => (filtro?.numero === 3 ? [antiga] : [venda]));
+    const servico = montar(elegibilidade(), { vendas });
+    await screen.findByRole('button', { name: /Venda 7/ });
+    buscar('3');
+    fireEvent.click(await screen.findByRole('button', { name: /Venda 3/ }));
+    expect(vendas).toHaveBeenCalledWith({ numero: 3 });
+    await screen.findByRole('form', { name: 'Registrar devolução' });
+    expect(servico.elegibilidade).toHaveBeenCalledWith('v-antiga');
+  });
+
+  it('avisa quando o número não existe na loja e volta à lista ao apagar', async () => {
+    montar(elegibilidade(), { vendas: vi.fn(async (filtro?: { numero?: number }) => (filtro ? [] : [venda])) });
+    await screen.findByRole('button', { name: /Venda 7/ });
+    buscar('99');
+    expect(await screen.findByText('Venda 99 não encontrada nesta loja.')).toBeTruthy();
+    preencher(/Número da venda/, '');
+    expect(screen.getByRole('button', { name: /Venda 7/ })).toBeTruthy();
+  });
+
+  it('descarta a resposta de um número que o operador já trocou', async () => {
+    let responder: (v: VendaRegistrada[]) => void = () => {};
+    montar(elegibilidade(), {
+      vendas: vi.fn((filtro?: { numero?: number }) =>
+        filtro ? new Promise<VendaRegistrada[]>((r) => (responder = r)) : Promise.resolve([venda]),
+      ),
+    });
+    await screen.findByRole('button', { name: /Venda 7/ });
+    buscar('3');
+    preencher(/Número da venda/, '7');
+    await act(async () => responder([antiga]));
+    expect(screen.queryByRole('button', { name: /Venda 3/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Venda 7/ })).toBeTruthy();
+  });
+
   it('mostra o abatimento do fiado e bloqueia o excedente enquanto a política não existe', async () => {
     const servico = montar(elegibilidade());
     await abrirVenda();

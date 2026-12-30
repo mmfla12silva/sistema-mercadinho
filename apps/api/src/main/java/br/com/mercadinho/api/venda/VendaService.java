@@ -623,15 +623,17 @@ public class VendaService {
      * registrado e o caso segue para a conciliação (FIN-02, #29).
      */
     @Transactional(readOnly = true)
-    public List<Venda> listar(UUID lojaId, UUID turnoId, String referenciaPagamento, int limite, int deslocamento) {
+    public List<Venda> listar(UUID lojaId, UUID turnoId, String referenciaPagamento, Long numero, int limite,
+                              int deslocamento) {
         String ref = referenciaPagamento == null || referenciaPagamento.isBlank() ? null : referenciaPagamento.trim();
         return jdbc.sql(SELECT_VENDA + """
                  where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
+                   and (cast(:n as bigint) is null or numero = :n)
                    and (cast(:r as varchar) is null or exists (select 1 from venda_pagamento p
                         where p.venda_id = venda.id and lower(p.referencia_externa) = lower(:r)))
                  order by criado_em desc, id limit :lim offset :off
                 """)
-                .param("l", lojaId).param("t", turnoId).param("r", ref).param("lim", limite(limite))
+                .param("l", lojaId).param("t", turnoId).param("n", numero).param("r", ref).param("lim", limite(limite))
                 .param("off", Math.max(deslocamento, 0)).query(VendaLinha.class).list().stream()
                 .map(l -> montar(lojaId, l)).toList();
     }

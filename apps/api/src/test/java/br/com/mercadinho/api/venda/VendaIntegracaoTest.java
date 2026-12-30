@@ -376,6 +376,32 @@ class VendaIntegracaoTest {
     }
 
     @Test
+    void vendaForaDasMaisRecentesEhLocalizadaPeloNumeroSomenteNaPropriaLoja() throws Exception {
+        for (int i = 1; i <= 51; i++) {
+            vender(caixa, "num-" + i, turno, "[" + item(arroz, "1", null, null) + "]",
+                    "[" + pagamento("DINHEIRO", "10.00", null) + "]").andExpect(status().isCreated());
+        }
+        // a lista sem filtro traz só as 50 mais recentes: a venda 1 fica de fora
+        JsonNode recentes = corpo(mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()));
+        assertThat(recentes).hasSize(50);
+        assertThat(recentes).noneMatch(v -> v.get("numero").asLong() == 1);
+
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("numero", "1").header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].numero").value(1));
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("numero", "999").header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        // o número é por loja: a outra loja não vê a venda 1 desta, nem na própria lista nem consultando a loja alheia
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja2).param("numero", "1").header("Authorization", "Bearer " + outraLoja))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("numero", "1").header("Authorization", "Bearer " + outraLoja))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/lojas/{l}/vendas", loja1).param("numero", "abc").header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void transacoesSimultaneasComAMesmaReferenciaGravamUmaVendaSo() throws Exception {
         List<String> tokens = new ArrayList<>();
         List<String> turnos = new ArrayList<>();
