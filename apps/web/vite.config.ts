@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -19,6 +19,9 @@ function serviceWorker(): Plugin {
     apply: 'build',
     writeBundle(opcoes) {
       const dir = opcoes.dir ?? 'dist';
+      // Protótipos de layout ficam em public/ só para abrir no servidor de desenvolvimento: nunca são publicados,
+      // nem entram no instalador ou no cache offline.
+      rmSync(join(dir, 'prototipos'), { recursive: true, force: true });
       const arquivos = listar(dir)
         .map((f) => relative(dir, f).split('\\').join('/'))
         .filter((f) => f !== 'sw.js' && !f.endsWith('.map'))
