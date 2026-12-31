@@ -7,7 +7,7 @@ e `apps/api/.../tema` (API).
 ## Pendência de validação com a loja
 
 O primeiro critério da issue exige validar **com a loja** três referências navegáveis e registrar a decisão. Isso não pôde ser
-feito pelo desenvolvimento: **as cores e as estruturas abaixo são a proposta inicial, ainda não aprovada**. As três referências
+feito pelo desenvolvimento: **a direção "Floresta com etiqueta" (MERC-REV-025) foi escolhida no projeto, mas ainda não validada com a loja**. As três referências
 já existem como telas navegáveis para a sessão de validação:
 
 | Referência | Onde navegar |
@@ -22,27 +22,44 @@ Registrar abaixo, depois da sessão com a loja:
 |---|---|---|---|
 | _pendente_ | _pendente_ | _pendente_ | _pendente_ |
 
-Enquanto não houver decisão, vale o padrão: verde petróleo `#0F766E`, azul-escuro `#0F172A`, cinza-claro `#F8FAFC`.
+Enquanto não houver decisão da loja, vale a direção "Floresta com etiqueta" com a cor padrão verde petróleo `#0F766E`.
 
-## Tokens
+## Tokens (Web, PWA e Desktop)
+
+Todos ficam num único bloco `:root` no início de `apps/web/src/styles.css`. `apps/web/src/identidade.test.ts` cobra o que está aqui.
 
 | Token | Valor | Uso |
 |---|---|---|
-| Primária (tema da loja) | `#0F766E` (padrão) | fundo de botões primários, links, item selecionado, contorno de foco |
-| Sobre a primária | `#FFFFFF` | texto dos botões primários |
-| Escura | `#0F172A` | texto, cabeçalho |
-| Fundo claro | `#F8FAFC` | fundo das telas |
+| `--cor-primaria` (tema da loja) | `#0F766E` (padrão) | botões primários, links, item selecionado, foco; o menu e o rodapé são tons escuros derivados dela |
+| `--cor-sobre-primaria` | `#FFFFFF` | texto dos botões primários |
+| `--cor-texto` / `--texto-suave` | `#0F172A` / `#475569` | texto |
+| `--fundo` | `#F4F1E8` | fundo das telas (papel) |
+| `--superficie` | `#FFFEFA` | cartões, campos, janelas |
+| `--cabecalho` / `--linha` | `#FAF6EA` / `#DDD6C1` | cabeçalho e linhas de 1 px |
+| `--etiqueta` / `--etiqueta-tinta` | `#F1E2B0` / `#2A2108` | etiqueta de preço, a única marca própria da interface |
+| `--fonte-mono` | `ui-monospace`, Cascadia Mono, Consolas | preços, quantidades e total |
+| Letra | 12, 14, 16, 20, 24 e 36 px (`--t-xs` a `--t-total`) | nenhum outro tamanho; exceção: o rótulo do menu inferior acompanha a largura do aparelho |
+| Espaço | 4, 8, 12, 16, 24 e 32 px (`--esp-1` a `--esp-6`) | escala de referência |
+| Cantos | 6 px (`--raio`, campos e botões) e 10 px (`--raio-g`, superfícies) | além deles, só círculo |
+| Sombra | só no que flutua (janelas, lista de sugestões, menu "Mais") | superfícies se separam pela borda |
 | Erro / Sucesso / Alerta / Sincronizando | `#B3261E` / `#166534` / `#8A4B00` / `#1D4ED8` | estados; **não mudam com o tema**; sempre com ícone e rótulo (`✖ ✔ ⚠ ↻ ⏸`) |
 | Alvos de toque | mínimo 44 px (Web) e 48 dp (Mobile) | botões e campos |
-| Movimento | 150 a 450 ms, desligado com `prefers-reduced-motion` | menu, troca de tema, realce de linha do carrinho |
+| Movimento | até 450 ms, desligado com `prefers-reduced-motion`; pressionar encolhe a 97% | realce só com mouse; nada se desloca no hover |
 
-Da primária derivam: hover (25% de azul-escuro), fundo de item selecionado (12% da cor sobre branco) e foco. Só esses mudam com o
-tema. Fonte: `system-ui` (Web) e a do sistema (Mobile).
+**Sem enfeites:** nada de código de barras desenhado, picote, entalhe, linha dupla, degradê, título em caixa alta espaçada ou
+serifa. Borda tracejada só indica estado (pendente, sem dados).
+
+Da primária derivam: hover (25% de azul-escuro), fundo de item selecionado (12% da cor sobre branco) e foco. Fonte: `system-ui`
+(Web) e a do sistema (Mobile). O tema da loja também publica `--cor-fundo` (`#F8FAFC`), que a Web não usa mais como fundo.
+
+**Ainda por fazer (MERC-REV-025):** etapa 2 revisa PDV e Produtos; etapa 3, as demais telas, incluindo espaçamentos escritos à
+mão e a amostra "escura" do logotipo, que não corresponde ao cabeçalho claro. O Mobile não mudou.
 
 ## Regra de contraste da cor primária
 
 A cor é usada como fundo de botão (texto branco) e como texto de link (sobre `#F8FAFC`). Por isso a **razão de contraste
-mínima é 4,5:1 nos dois usos** (WCAG 2.1 AA, texto normal). A regra roda na prévia (cliente) e na API (`TemaService`), que
+mínima é 4,5:1 nos dois usos** (WCAG 2.1 AA, texto normal). A conta usa `#F8FAFC`, um pouco mais claro que o papel da
+tela (`#F4F1E8`): uma cor no limite pode ficar um pouco abaixo de 4,5:1 em link solto sobre o papel. A regra roda na prévia (cliente) e na API (`TemaService`), que
 recusa com `400 CONTRASTE_INSUFICIENTE`. A cor padrão tem 5,47:1 com branco e 5,23:1 com o fundo claro. Cor clara (amarelo, cinza-claro) não é aceita.
 
 ## Layout por canal

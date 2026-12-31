@@ -1,0 +1,58 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { paletaDoTema, variaveisCss } from '@mercadinho/contracts';
+
+const css = readFileSync(join(__dirname, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const valores = (propriedade: string) => [...css.matchAll(new RegExp(`(?<![-\\w])${propriedade}:\\s*([^;}]+)`, 'g'))].map((m) => m[1]!.trim());
+
+describe('identidade visual "Floresta com etiqueta" (MERC-REV-025)', () => {
+  it('os tokens ficam num só lugar, com os valores aprovados', () => {
+    expect(css.match(/:root/g)).toHaveLength(1);
+    for (const token of ['--fundo: #f4f1e8', '--superficie: #fffefa', '--cabecalho: #faf6ea', '--linha: #ddd6c1', '--etiqueta: #f1e2b0',
+      '--t-xs: 0.75rem', '--t-sm: 0.875rem', '--t-base: 1rem', '--t-lg: 1.25rem', '--t-xl: 1.5rem', '--t-total: 2.25rem',
+      '--raio: 0.375rem', '--raio-g: 0.625rem']) {
+      expect(css).toContain(`${token};`);
+    }
+    expect(css).not.toContain('--fl-');
+  });
+
+  it('o fundo de papel não é sobrescrito pelo tema da loja, aplicado em tempo de execução', () => {
+    expect(css).toContain('color: var(--cor-texto); background: var(--fundo);');
+    const doTema = Object.keys(variaveisCss(paletaDoTema('#1d4ed8')));
+    for (const token of ['--fundo', '--superficie', '--cabecalho', '--linha', '--etiqueta']) expect(doTema).not.toContain(token);
+    expect(css).not.toContain('var(--cor-fundo)');
+  });
+
+  it('sem sombra, o cartão se separa do fundo pela linha', () => {
+    expect(css).toMatch(/\.gestao__cartao, \.gestao__cartao--fixo \{ border: 1px solid var\(--linha\);/);
+  });
+
+  it('todo tamanho de letra vem da escala', () => {
+    // clamp() do menu inferior acompanha a largura do aparelho; inherit só repete o do pai
+    expect(valores('font-size').filter((v) => !/^(var\(--t-(xs|sm|base|lg|xl|total)\)|inherit|clamp\(.*\))$/.test(v))).toEqual([]);
+  });
+
+  it('cantos só dos dois raios (e círculo)', () => {
+    const parte = '(var\\(--raio(-g)?\\)|0|50%|inherit)';
+    expect(valores('border-radius').filter((v) => !new RegExp(`^${parte}( ${parte})*$`).test(v))).toEqual([]);
+  });
+
+  it('não restam enfeites: código de barras, picote, linha dupla, degradê, caixa alta nem serifa', () => {
+    // a única caixa alta é a do código hexadecimal da cor, na tela de Aparência
+    expect(css.replace(/width: 9rem; text-transform: uppercase;/, '')).not.toMatch(/linear-gradient|\bdouble\b|text-transform: uppercase|Palatino|Georgia/);
+    // tracejado só onde indica estado (pendente, sem dados), nunca como enfeite
+    const tracejados = [...css.matchAll(/([^{}]+)\{[^{}]*dashed[^{}]*\}/g)].map((m) => m[1]!.trim()).filter((s) => !/data-estado/.test(s));
+    expect(tracejados).toEqual([]);
+  });
+
+  it('só janelas, listas suspensas e o menu aberto têm sombra projetada', () => {
+    const projetadas = [...css.matchAll(/([^{}]+)\{[^{}]*?box-shadow:\s*([^;}]+)/g)]
+      .filter((m) => !/^(none|inset|0 0 0 |0 1px 0 |var\(--sombra-1\))/.test(m[2]!.trim()))
+      .map((m) => m[1]!.trim())
+      .filter((s) => !/janela|modal|opcoes|data-mais|tabela|aria-selected/.test(s));
+    expect(projetadas).toEqual([]);
+    expect(css).toContain('--sombra-1: none;');
+  });
+});

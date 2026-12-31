@@ -35,7 +35,7 @@ describe('movimento nos cartões (MERC-REV-026)', () => {
 
   it('o realce de hover só vale onde há mouse, para não ficar preso depois do toque', () => {
     // devolver o fundo original do cartão não é realce
-    const hover = lista.filter((r) => cartoes.test(r.seletor) && r.seletor.includes(':hover') && !/^\s*background: var\(--fl-papel\);\s*$/.test(r.corpo));
+    const hover = lista.filter((r) => cartoes.test(r.seletor) && r.seletor.includes(':hover') && !/^\s*background: var\(--superficie\);\s*$/.test(r.corpo));
     expect(hover.length).toBeGreaterThan(0);
     for (const r of hover) expect(r.media, r.seletor).toContain('(hover: hover)');
   });
