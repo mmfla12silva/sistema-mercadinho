@@ -125,3 +125,20 @@ describe('o menu também é um grupo de abas', () => {
     expect(css).toMatch(/\.shell__nav button\[aria-pressed='true'\] \{[^}]*box-shadow: none;/);
   });
 });
+
+describe('estados preenchidos (MERC-REV-025)', () => {
+  it('a devolução com itens não alarga a página no celular', () => {
+    expect(css).toMatch(/\.devolucao__busca, \.devolucao__form \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(css).toMatch(/\.devolucao label \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(css).toMatch(/\.devolucao__itens li \{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*overflow-wrap: anywhere;/);
+  });
+
+  it('o rótulo do menu inferior com contador quebra a linha em vez de cobrir o vizinho', () => {
+    expect(css).toMatch(/\n {2}\.shell__rotulo \{ max-width: 100%; text-align: center; \}/);
+  });
+
+  it('o aviso de sem conexão fica abaixo do cabeçalho fixo, e no celular rola com a página', () => {
+    expect(css).toMatch(/\n\.faixa-rede \{[^}]*top: var\(--cabecalho-h\);/);
+    expect(css).toMatch(/\n {2}\.faixa-rede \{ position: static; \}/);
+  });
+});
