@@ -3692,12 +3692,13 @@ export function clienteConciliacao(
     importar: (adquirente: string, csv: string, nomeArquivo?: string) =>
       chamar<ArquivoConciliacao>('/arquivos', 'POST', { adquirente, csv, ...(nomeArquivo ? { nomeArquivo } : {}) }),
     arquivo: (arquivoId: string) => chamar<ArquivoConciliacao>(`/arquivos/${encodeURIComponent(arquivoId)}`),
-    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string; limite?: number; deslocamento?: number } = {}) {
+    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string; vendaId?: string; limite?: number; deslocamento?: number } = {}) {
       const p = periodo(filtro.de, filtro.ate);
       if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
       if (filtro.deslocamento) p.set('deslocamento', String(filtro.deslocamento));
       if (filtro.status) p.set('status', filtro.status);
       if (filtro.meio) p.set('meio', filtro.meio);
+      if (filtro.vendaId) p.set('vendaId', filtro.vendaId);
       return chamar<TransacaoConciliacao[]>(`/transacoes${p.size > 0 ? `?${p.toString()}` : ''}`);
     },
     transacao: (transacaoId: string) => chamar<TransacaoConciliacao>(`/transacoes/${encodeURIComponent(transacaoId)}`),

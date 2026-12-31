@@ -762,6 +762,12 @@ describe('clienteConciliacao', () => {
     expect((chamadas[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
+  it('pede à API só as transações da venda informada', async () => {
+    chamadas.length = 0;
+    await clienteConciliacao('l', 'tok', '', f([])).transacoes({ status: 'CONCILIADA', vendaId: 'v1' });
+    expect(chamadas[0]?.url).toBe('/api/v1/lojas/l/conciliacao/transacoes?status=CONCILIADA&vendaId=v1');
+  });
+
   it('expõe o código de erro da API', async () => {
     const c = clienteConciliacao('l', 'tok', '', f({ codigo: 'ARQUIVO_INVALIDO', mensagem: 'linha 2' }, 400));
     await expect(c.importar('Adq X', 'x')).rejects.toMatchObject({ codigo: 'ARQUIVO_INVALIDO' });
