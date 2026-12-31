@@ -25,6 +25,14 @@ export interface StatusRodape {
   semRevalidar?: boolean;
 }
 
+/** Na barra do celular cabem quatro áreas e o "Mais": as de uso em pé, na loja, vêm primeiro. */
+const PREFERIDAS = ['pdv', 'contagem', 'recebimento', 'contingencia'];
+function principais(itens: ItemMenu[]): Set<string> {
+  if (itens.length <= 5) return new Set(itens.map((i) => i.id));
+  const ids = [...PREFERIDAS.filter((id) => itens.some((i) => i.id === id)), ...itens.map((i) => i.id)];
+  return new Set([...new Set(ids)].slice(0, 4));
+}
+
 const CHAVE_MENU = 'mercadinho.menu-recolhido';
 const lerRecolhido = () => {
   try {
@@ -108,10 +116,29 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
   const r = resumoStatus(status);
   const teclado = useTecladoAberto();
   const nav = useRef<HTMLElement>(null);
-  // Na barra inferior (celular) a faixa rola na horizontal: leva a área ativa para a vista ao abrir e ao trocar.
+  // Leva a área ativa para a vista (a lateral rola quando há muitas áreas).
   useEffect(() => {
     nav.current?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
   }, [ativo]);
+  const fixas = principais(itens);
+  const guardadas = itens.filter((i) => !fixas.has(i.id));
+  const pendentesGuardadas = guardadas.reduce((soma, i) => soma + (i.contagem ?? 0), 0);
+  const [mais, setMais] = useState(false);
+  const botaoMais = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mais) return;
+    const alvo = nav.current?.querySelector<HTMLElement>('button[aria-pressed="true"]') ?? nav.current?.querySelector<HTMLElement>('button[aria-pressed]');
+    alvo?.focus();
+    const fora = (e: Event) => {
+      if (!nav.current?.contains(e.target as Node)) setMais(false);
+    };
+    document.addEventListener('pointerdown', fora);
+    document.addEventListener('focusin', fora);
+    return () => {
+      document.removeEventListener('pointerdown', fora);
+      document.removeEventListener('focusin', fora);
+    };
+  }, [mais]);
 
   return (
     <div className="shell" data-canal={canal} data-menu={recolhido ? 'recolhido' : 'aberto'} data-teclado={teclado ? 'aberto' : 'fechado'}>
@@ -152,7 +179,18 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
         </div>
       </header>
 
-      <nav ref={nav} aria-label="Áreas" className="shell__nav abas">
+      <nav
+        ref={nav}
+        aria-label="Áreas"
+        className="shell__nav abas"
+        data-mais={mais ? 'aberto' : 'fechado'}
+        onKeyDown={(e) => {
+          if (mais && e.key === 'Escape') {
+            setMais(false);
+            botaoMais.current?.focus();
+          }
+        }}
+      >
         <button type="button" className="shell__alternar" aria-expanded={!recolhido} aria-label={recolhido ? 'Expandir menu' : 'Recolher menu'} onClick={() => setRecolhido((v) => !v)}>
           <span aria-hidden="true">{recolhido ? '»' : '«'}</span>
         </button>
@@ -163,7 +201,18 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
                 {i.grupo}
               </span>
             )}
-          <button type="button" aria-pressed={ativo === i.id} aria-current={ativo === i.id ? 'page' : undefined} onClick={() => aoSelecionar(i.id)}>
+          <button
+            type="button"
+            data-principal={fixas.has(i.id) ? '' : undefined}
+            aria-pressed={ativo === i.id}
+            aria-current={ativo === i.id ? 'page' : undefined}
+            onClick={() => {
+              // O item guardado some ao fechar: o foco volta para "Mais" em vez de se perder.
+              if (mais && !fixas.has(i.id)) botaoMais.current?.focus();
+              setMais(false);
+              aoSelecionar(i.id);
+            }}
+          >
             <span className="shell__icone" aria-hidden="true">
               <Icone id={i.id} alternativo={i.icone} />
             </span>
@@ -174,6 +223,17 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
           </button>
           </Fragment>
         ))}
+        {guardadas.length > 0 && (
+          <button ref={botaoMais} type="button" className="shell__mais" aria-expanded={mais} data-atual={guardadas.some((i) => i.id === ativo) ? '' : undefined} onClick={() => setMais((v) => !v)}>
+            <span className="shell__icone" aria-hidden="true">
+              {mais ? '✕' : '☰'}
+            </span>
+            <span className="shell__rotulo">
+              Mais
+              {pendentesGuardadas ? ` (${pendentesGuardadas})` : ''}
+            </span>
+          </button>
+        )}
       </nav>
 
       <div className="shell__conteudo" id="conteudo" tabIndex={-1}>

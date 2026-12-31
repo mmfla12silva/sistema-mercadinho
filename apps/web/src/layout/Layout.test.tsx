@@ -93,3 +93,57 @@ describe('resumoStatus', () => {
     expect(resumoStatus({ online: true, pendencias: 0, comProblema: 0, sincronizando: true })).toMatchObject({ estado: 'sincronizando', sincronizacao: expect.stringContaining('Sincronizando') });
   });
 });
+
+const muitas = [
+  { id: 'pdv', rotulo: 'PDV', icone: 'a' },
+  { id: 'devolucao', rotulo: 'Devolução', icone: 'b' },
+  { id: 'contingencia', rotulo: 'Contingência', icone: 'c' },
+  { id: 'recebimento', rotulo: 'Recebimento', icone: 'd' },
+  { id: 'contagem', rotulo: 'Contagem', icone: 'e' },
+  { id: 'produtos', rotulo: 'Produtos', icone: 'f', contagem: 3 },
+];
+const botao = (nome: RegExp | string) => screen.getByRole('button', { name: nome });
+const fixos = () => [...document.querySelectorAll('nav button[data-principal]')].map((b) => b.querySelector('.shell__rotulo')!.textContent);
+
+describe('menu no celular', () => {
+  it('fixa quatro áreas, na ordem do menu, e guarda as demais em "Mais"', () => {
+    montar({ itens: muitas });
+    expect(fixos()).toEqual(['PDV', 'Contingência', 'Recebimento', 'Contagem']);
+    expect(botao(/^Mais/).getAttribute('aria-expanded')).toBe('false');
+    expect(botao(/^Mais/).textContent).toContain('(3)'); // pendências escondidas continuam à vista
+  });
+
+  it('sem sobra não há "Mais"', () => {
+    montar({ itens: muitas.slice(0, 5) });
+    expect(screen.queryByRole('button', { name: /^Mais/ })).toBeNull();
+  });
+
+  it('abre, leva o foco à área atual, e fecha ao escolher, com Esc ou clicando fora', () => {
+    const escolher = montar({ itens: muitas });
+    const nav = screen.getByRole('navigation', { name: 'Áreas' });
+    const aberto = () => nav.getAttribute('data-mais') === 'aberto';
+
+    fireEvent.click(botao(/^Mais/));
+    expect(aberto()).toBe(true);
+    expect(document.activeElement).toBe(botao('PDV'));
+
+    fireEvent.click(botao(/Produtos/));
+    expect(escolher).toHaveBeenCalledWith('produtos');
+    expect(aberto()).toBe(false);
+    expect(document.activeElement).toBe(botao(/^Mais/));
+
+    fireEvent.click(botao(/^Mais/));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(aberto()).toBe(false);
+    expect(document.activeElement).toBe(botao(/^Mais/));
+
+    fireEvent.click(botao(/^Mais/));
+    fireEvent.pointerDown(screen.getByText('conteúdo'));
+    expect(aberto()).toBe(false);
+  });
+
+  it('marca "Mais" quando a área atual está guardada', () => {
+    montar({ itens: muitas, ativo: 'produtos' });
+    expect(botao(/^Mais/).hasAttribute('data-atual')).toBe(true);
+  });
+});
