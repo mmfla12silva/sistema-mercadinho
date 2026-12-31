@@ -7,7 +7,8 @@ export interface ItemMenu {
   id: string;
   rotulo: string;
   /** Símbolo decorativo; o rótulo é quem nomeia o item. */
-  icone: string;
+  /** Símbolo de texto para item sem desenho em `Icones`. */
+  icone?: string;
   /** Grupo do menu lateral (Operação, Cadastros, Sistema); o título aparece quando o grupo muda. Só na lateral. */
   grupo?: string;
   /** Pendências a mostrar ao lado do rótulo. */

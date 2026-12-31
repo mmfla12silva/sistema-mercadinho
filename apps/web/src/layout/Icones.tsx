@@ -78,9 +78,89 @@ const TRACOS: Record<string, ReactNode> = {
       <circle cx="15" cy="7.8" r="1" />
     </>
   ),
+  promocoes: (
+    <>
+      <path d="M6 18 18 6" />
+      <circle cx="7.5" cy="7.5" r="2.5" />
+      <circle cx="16.5" cy="16.5" r="2.5" />
+    </>
+  ),
+  balanca: (
+    <>
+      <path d="M12 4v16M7 20h10M5 7h14" />
+      <path d="M5 7 2.5 13a2.6 2.6 0 0 0 5 0zM19 7l-2.5 6a2.6 2.6 0 0 0 5 0z" />
+    </>
+  ),
+  clientes: (
+    <>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3 20a6 6 0 0 1 12 0" />
+      <path d="M15.5 5.2a3.2 3.2 0 0 1 0 5.8M18 14.6A6 6 0 0 1 21 20" />
+    </>
+  ),
+  compras: (
+    <>
+      <path d="M5 8h14l-1 12H6z" />
+      <path d="M9 8V6.5a3 3 0 0 1 6 0V8" />
+    </>
+  ),
+  pagar: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 16V8M8.5 11.5 12 8l3.5 3.5" />
+    </>
+  ),
+  receber: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 8v8M8.5 12.5 12 16l3.5-3.5" />
+    </>
+  ),
+  ajustes: (
+    <>
+      <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+      <circle cx="16" cy="7" r="2.5" />
+      <circle cx="8" cy="17" r="2.5" />
+    </>
+  ),
+  conciliacao: (
+    <>
+      <path d="M4 9h14l-3.5-3.5M20 15H6l3.5 3.5" />
+    </>
+  ),
+  abertura: (
+    <>
+      <path d="M12 3v11M7.5 9.5 12 14l4.5-4.5" />
+      <path d="M4 14v5h16v-5" />
+    </>
+  ),
+  privacidade: (
+    <>
+      <path d="M12 3 5 6v5c0 4.5 3 8.2 7 10 4-1.8 7-5.5 7-10V6z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
+  loja: (
+    <>
+      <path d="M4 10v10h16V10" />
+      <path d="M3 10 5 4h14l2 6zM10 20v-6h4v6" />
+    </>
+  ),
+  expediente: (
+    <>
+      <rect x="4" y="5.5" width="16" height="14.5" rx="2" />
+      <path d="M4 10h16M8 3v5M16 3v5" />
+    </>
+  ),
+  senha: (
+    <>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14v2.5" />
+    </>
+  ),
 };
 
-export function Icone({ id, alternativo }: { id: string; alternativo: string }) {
+export function Icone({ id, alternativo = '' }: { id: string; alternativo?: string }) {
   const tracos = TRACOS[id];
   if (!tracos) return <>{alternativo}</>;
   return (
