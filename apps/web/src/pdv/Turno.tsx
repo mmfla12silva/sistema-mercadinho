@@ -75,6 +75,9 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
   const [enviando, setEnviando] = useState(false);
   const [fechado, setFechado] = useState<FechamentoTurno | null>(null);
   const tentativa = useRef<{ assinatura: string; chave: string } | null>(null);
+  // quem abre pelo F10 já digita o valor, sem passar pelo mouse ou pelo Tab
+  const campoContado = useRef<HTMLInputElement>(null);
+  useEffect(() => campoContado.current?.focus(), []);
 
   useEffect(() => {
     let ativo = true;
@@ -152,7 +155,7 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
       )}
       <label>
         Valor contado no caixa (R$)
-        <input value={contado} onChange={(e) => setContado(e.target.value)} inputMode="decimal" autoComplete="off" />
+        <input ref={campoContado} value={contado} onChange={(e) => setContado(e.target.value)} inputMode="decimal" autoComplete="off" />
       </label>
       <label>
         Justificativa da diferença (se houver)

@@ -58,6 +58,13 @@ describe('FecharTurno', () => {
   });
 });
 
+describe('FecharTurno: cursor', () => {
+  it('abre com o cursor no valor contado, pronto para digitar', () => {
+    render(<FecharTurno turno={turno} caixa={{ conciliacao: () => new Promise<never>(() => undefined), fecharTurno: vi.fn() }} aoFechar={vi.fn()} aoVoltar={vi.fn()} />);
+    expect(document.activeElement).toBe(screen.getByLabelText('Valor contado no caixa (R$)'));
+  });
+});
+
 describe('FecharTurno: Esc volta ao PDV', () => {
   const abrirTela = (fecharTurno = vi.fn()) => {
     const aoVoltar = vi.fn();
