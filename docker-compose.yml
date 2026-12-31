@@ -27,6 +27,9 @@ services:
       DB_USER: ${DB_USER:-mercadinho}
       DB_PASSWORD: ${DB_PASSWORD:-mercadinho_dev}
       # Primeiro administrador (só cria em banco sem usuários). Defina no .env, fora do Git.
+      # Limite de falhas de login por endereço: a API só aceita o endereço informado pelo nginx do serviço web.
+      PROXY_CONFIAVEL: ${PROXY_CONFIAVEL:-web}
+      LOGIN_ORIGEM_MAX_FALHAS: ${LOGIN_ORIGEM_MAX_FALHAS:-30}
       BOOTSTRAP_LOJA_NOME: ${BOOTSTRAP_LOJA_NOME:-Mercadinho}
       BOOTSTRAP_ADMIN_NOME: ${BOOTSTRAP_ADMIN_NOME:-Administrador}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}

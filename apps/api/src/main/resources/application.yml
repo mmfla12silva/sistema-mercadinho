@@ -43,6 +43,12 @@ mercadinho:
   seguranca:
     # Duração da sessão em horas. A API revalida a sessão, o usuário, a loja e o perfil a cada requisição.
     sessao-horas: ${SESSAO_HORAS:12}
+    # Falhas de login por endereço dentro da janela antes de responder 429; 0 desliga. Soma-se ao bloqueio por conta.
+    login-origem:
+      max-falhas: ${LOGIN_ORIGEM_MAX_FALHAS:30}
+      janela-minutos: ${LOGIN_ORIGEM_JANELA_MINUTOS:15}
+    # Nomes ou IPs do proxy que informa o endereço do cliente em X-Real-IP (no Compose, o serviço web).
+    proxy-confiavel: ${PROXY_CONFIAVEL:}
   caixa:
     # Sangria até este valor (R$) é lançada direto; acima dele fica pendente até alguém com CAIXA_AUTORIZAR
     # autorizar. Valor provisório: a política de autorização da loja ainda precisa ser definida.
