@@ -145,6 +145,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
         </label>
         <button
           type="button"
+          className="botao-primario"
           onClick={() => {
             setNovo(true);
             setSelecionado(null);

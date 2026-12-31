@@ -52,8 +52,15 @@ serifa. Borda tracejada só indica estado (pendente, sem dados).
 Da primária derivam: hover (25% de azul-escuro), fundo de item selecionado (12% da cor sobre branco) e foco. Fonte: `system-ui`
 (Web) e a do sistema (Mobile). O tema da loja também publica `--cor-fundo` (`#F8FAFC`), que a Web não usa mais como fundo.
 
-**Ainda por fazer (MERC-REV-025):** etapa 2 revisa PDV e Produtos; etapa 3, as demais telas, incluindo espaçamentos escritos à
-mão e a amostra "escura" do logotipo, que não corresponde ao cabeçalho claro. O Mobile não mudou.
+### PDV e Produtos
+
+- Cartão de produto: nome em 14 px (600), etiqueta de preço embaixo em `--fonte-mono`, altura mínima de 88 px, vão de 8 px.
+- Carrinho e total num painel só; total em 36 px mono (24 px no celular) e Pagamento com 48 px de altura.
+- Listagem de produtos: tabela num cartão com linhas de 1 px, linhas de pelo menos 44 px e "Novo produto" como botão principal.
+- No `styles.css`, as duas telas têm uma seção cada: um seletor aparece uma vez por `@media` e os espaços vêm da escala.
+
+**Ainda por fazer (MERC-REV-025):** etapa 3, as demais telas, incluindo regras repetidas, espaçamentos escritos à mão e a
+amostra "escura" do logotipo, que não corresponde ao cabeçalho claro. O Mobile não mudou.
 
 ## Regra de contraste da cor primária
 

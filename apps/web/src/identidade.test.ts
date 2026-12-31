@@ -56,3 +56,38 @@ describe('identidade visual "Floresta com etiqueta" (MERC-REV-025)', () => {
     expect(css).toContain('--sombra-1: none;');
   });
 });
+
+describe('PDV e Produtos: uma regra por seletor (MERC-REV-025, etapa 2)', () => {
+  /** [@media, seletor, corpo] de cada regra das duas telas. */
+  const regras = () => {
+    const saida: { media: string; seletor: string; corpo: string }[] = [];
+    const pilha: string[] = [];
+    let inicio = 0;
+    for (let i = 0; i < css.length; i++) {
+      if (css[i] === '{') {
+        pilha.push(css.slice(inicio, i).trim());
+        inicio = i + 1;
+      } else if (css[i] === '}') {
+        const seletor = pilha.pop() ?? '';
+        if (!seletor.startsWith('@') && /pdv|tabela-produtos/.test(seletor)) {
+          saida.push({ media: pilha.filter((p) => p.startsWith('@media')).join(' '), seletor, corpo: css.slice(inicio, i) });
+        }
+        inicio = i + 1;
+      }
+    }
+    return saida;
+  };
+
+  it('nenhum seletor é declarado duas vezes no mesmo @media', () => {
+    const chaves = regras().flatMap((r) => r.seletor.split(/,\s*(?![^()]*\))/).map((s) => `${r.media} ${s.trim()}`));
+    expect(chaves.filter((c, i) => chaves.indexOf(c) !== i)).toEqual([]);
+  });
+
+  it('margens, respiros e vãos vêm da escala de espaço', () => {
+    const soltos = regras().flatMap((r) => [...r.corpo.matchAll(/(?<![-\w])((?:margin|padding)(?:-\w+)?|(?:row-|column-)?gap):\s*([^;]+)/g)]
+      // medidas calculadas (alturas das barras fixas, área segura) e o "esconder só para a visão" ficam fora
+      .filter((m) => /\d(rem|px|em)/.test(m[2]!.replace(/(calc|env|var)\([^()]*(\([^()]*\))?[^()]*\)/g, '')))
+      .map((m) => `${r.seletor} { ${m[1]}: ${m[2]!.trim()} }`));
+    expect(soltos).toEqual([]);
+  });
+});
