@@ -29,6 +29,7 @@ import {
 import { comprovanteDaVenda, pedeGaveta } from './comprovante';
 import { indexarPromocoes, precificarCarrinho } from './precificacao';
 import { montarVenda, novaChaveOperacao, validarPagamento } from './venda';
+import { useJanelaModal } from '../layout/useJanelaModal';
 import {
   MILESIMOS,
   QUANTIDADE_MAXIMA_MILESIMOS,
@@ -243,6 +244,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     else if (painel === 'recebimento') campoRecebimento.current?.select();
     else painelPagamento.current?.focus();
   }, [painel]);
+  useJanelaModal(painelPagamento, painel !== 'venda');
 
   // Qualquer mudança no carrinho invalida a forma de pagamento já escolhida.
   function alterar(acao: Parameters<typeof despachar>[0]) {
@@ -1081,7 +1083,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       </div>
 
       {painel !== 'venda' && (
-        <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : painel === 'recebimento' ? 'Recebimento' : painel === 'comprovante' ? 'Comprovante' : 'Limpar carrinho'}>
+        <div className="pdv__modal" role="dialog" aria-modal="true" aria-label={painel === 'pagamento' ? 'Forma de pagamento' : painel === 'recebimento' ? 'Recebimento' : painel === 'comprovante' ? 'Comprovante' : 'Limpar carrinho'} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
           <div ref={painelPagamento} tabIndex={-1} onKeyDown={aoTeclarPainel} className="pdv__modal-caixa">
             {painel === 'pagamento' ? (
               <>

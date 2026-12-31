@@ -1,16 +1,13 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useJanelaModal } from './useJanelaModal';
 
 /**
  * Janela central para editar um item aberto a partir de um cartão (layout F). Fecha com Esc, com o botão ou clicando
- * fora; o foco vai para a janela ao abrir e volta ao cartão de origem ao fechar. Não substitui o modal do PDV.
+ * fora; o foco vai para a janela ao abrir, fica preso nela e volta ao cartão de origem ao fechar.
  */
 export function Janela({ titulo, aoFechar, children }: { titulo: string; aoFechar: () => void; children: ReactNode }) {
   const caixa = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const anterior = document.activeElement as HTMLElement | null;
-    caixa.current?.focus();
-    return () => anterior?.focus?.();
-  }, []);
+  useJanelaModal(caixa);
   return (
     <div className="janela" onMouseDown={(e) => e.target === e.currentTarget && aoFechar()}>
       <div
