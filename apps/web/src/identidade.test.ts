@@ -91,3 +91,10 @@ describe('PDV e Produtos: uma regra por seletor (MERC-REV-025, etapa 2)', () => 
     expect(soltos).toEqual([]);
   });
 });
+
+describe('clientes encontrados no pagamento', () => {
+  it('a lista não mostra marcadores e cada cliente ocupa a largura toda, alinhado à esquerda', () => {
+    expect(css).toMatch(/\.pdv__cliente ul \{[^}]*list-style: none;/);
+    expect(css).toMatch(/\.pdv__cliente li button \{[^}]*width: 100%;[^}]*text-align: left;/);
+  });
+});
