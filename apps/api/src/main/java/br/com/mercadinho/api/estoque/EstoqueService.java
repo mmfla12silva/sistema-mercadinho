@@ -75,7 +75,7 @@ public class EstoqueService {
     }
 
     public record Saldo(UUID produtoId, String sku, String descricao, Unidade unidade, BigDecimal quantidade,
-                        OffsetDateTime atualizadoEm) {
+                        BigDecimal estoqueMinimo, OffsetDateTime atualizadoEm) {
     }
 
     public record Movimento(UUID id, UUID produtoId, String tipo, BigDecimal quantidade, String origemTipo,
@@ -326,16 +326,20 @@ public class EstoqueService {
 
     /** Saldo por produto; produto sem movimento aparece com saldo zero. Sem texto, lista a loja inteira. */
     @Transactional(readOnly = true)
-    public List<Saldo> saldos(UUID lojaId, String texto, int limite, int deslocamento) {
+    public List<Saldo> saldos(UUID lojaId, String texto, List<UUID> produtoIds, int limite, int deslocamento) {
+        boolean todos = produtoIds == null || produtoIds.isEmpty();
         String termo = texto == null ? "" : texto.trim().toLowerCase();
         String like = "%" + termo.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         return jdbc.sql("""
                 select p.id as produto_id, p.sku, p.descricao, p.unidade, coalesce(s.quantidade, 0) as quantidade,
-                       s.atualizado_em
+                       coalesce(pol.estoque_minimo, 0) as estoque_minimo, s.atualizado_em
                 from produto p left join estoque_saldo s on s.produto_id = p.id
+                left join produto_estoque_politica pol on pol.produto_id = p.id
                 where p.loja_id = :l and (:vazio or lower(p.descricao) like :like or lower(p.sku) like :like)
+                  and (:todos or p.id in (:ids))
                 order by lower(p.descricao), p.id limit :lim offset :off
                 """).param("l", lojaId).param("vazio", termo.isEmpty()).param("like", like)
+                .param("todos", todos).param("ids", todos ? List.of(new UUID(0, 0)) : produtoIds)
                 .param("lim", limite(limite)).param("off", Math.max(deslocamento, 0))
                 .query(Saldo.class).list();
     }
@@ -344,8 +348,9 @@ public class EstoqueService {
     public Saldo saldo(UUID lojaId, UUID produtoId) {
         return jdbc.sql("""
                 select p.id as produto_id, p.sku, p.descricao, p.unidade, coalesce(s.quantidade, 0) as quantidade,
-                       s.atualizado_em
+                       coalesce(pol.estoque_minimo, 0) as estoque_minimo, s.atualizado_em
                 from produto p left join estoque_saldo s on s.produto_id = p.id
+                left join produto_estoque_politica pol on pol.produto_id = p.id
                 where p.id = :p and p.loja_id = :l
                 """).param("p", produtoId).param("l", lojaId).query(Saldo.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "PRODUTO_NAO_ENCONTRADO",

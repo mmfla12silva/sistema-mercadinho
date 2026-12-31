@@ -730,3 +730,20 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
   .shell__nav[data-mais='aberto'] .shell__grupo { display: block; grid-column: 1 / -1; padding: 0.5rem 0.25rem 0.1rem; font-size: 0.75rem; }
   .shell__nav[data-mais='aberto'] .shell__mais { position: sticky; bottom: 0; background: var(--fl-menu-ativo); grid-column: 1 / -1; grid-template-rows: auto; grid-auto-flow: column; justify-content: center; gap: 0.5rem; }
 }
+
+/* MERC-REV-023: listagem de produtos em tabela; abaixo de 48rem cada linha vira um cartão com os rótulos. */
+.gestao__etiqueta--alerta { background: #fdf3e0; color: #5c3200; }
+.gestao__etiqueta--erro { background: #fdecea; color: #8a1c12; }
+.tabela-produtos { background: var(--superficie); }
+.tabela-produtos th, .tabela-produtos td { padding: 0.5rem 0.75rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--borda-suave); }
+.tabela-produtos td:first-child { overflow-wrap: anywhere; }
+.tabela-produtos .gestao__sku { display: block; }
+.tabela-produtos__nome { text-align: left; font-weight: 700; padding: 0; min-height: 2rem; }
+@media (max-width: 47.99rem) {
+  .tabela-produtos, .tabela-produtos tbody { display: block; }
+  .tabela-produtos thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tabela-produtos tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--borda); }
+  .tabela-produtos td { display: block; padding: 0; border: 0; }
+  .tabela-produtos td:first-child, .tabela-produtos td:last-child { grid-column: 1 / -1; }
+  .tabela-produtos td[data-rotulo]::before { content: attr(data-rotulo); display: block; font-size: var(--t-sm); color: var(--texto-suave); }
+}

@@ -112,9 +112,10 @@ public class EstoqueController {
     @GetMapping("/estoque/saldos")
     @Operation(summary = "Saldo por produto (por descrição ou SKU); produto sem movimento tem saldo zero")
     public List<Saldo> saldos(@PathVariable UUID lojaId, @RequestParam(required = false) String q,
+                              @RequestParam(name = "produtoId", required = false) List<UUID> produtoIds,
                               @RequestParam(defaultValue = "50") int limite, @RequestParam(defaultValue = "0") int deslocamento) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return estoque.saldos(lojaId, q, limite, deslocamento);
+        return estoque.saldos(lojaId, q, produtoIds, limite, deslocamento);
     }
 
     @GetMapping("/estoque/saldos/{produtoId}")

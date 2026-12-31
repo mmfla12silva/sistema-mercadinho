@@ -404,7 +404,10 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     const fech = clienteFechamento(sessao.loja.id, token, API_URL);
     return { apurar: (de, ate) => fech.apurar(de, ate), fluxoCaixa: (p) => fin.fluxoCaixa(p), fechamento: fech };
   }, [sessao.loja.id, token]);
-  const servicoProdutos = useMemo<ServicoProdutos>(() => clienteCatalogo(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const servicoProdutos = useMemo<ServicoProdutos>(() => {
+    const est = clienteEstoque(sessao.loja.id, token, API_URL);
+    return { ...clienteCatalogo(sessao.loja.id, token, API_URL), saldos: (ids) => est.saldos({ produtoIds: ids, limite: ids.length }) };
+  }, [sessao.loja.id, token]);
   const servicoPromocoes = useMemo<ServicoPromocoes>(() => {
     const promo = clientePromocoes(sessao.loja.id, token, API_URL);
     const cat = clienteCatalogo(sessao.loja.id, token, API_URL);

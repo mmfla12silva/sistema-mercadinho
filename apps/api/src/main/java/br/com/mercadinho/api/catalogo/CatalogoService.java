@@ -41,6 +41,20 @@ public class CatalogoService {
                                 boolean pesavel, String codigoBalanca) {
     }
 
+    public enum FiltroEstoque { BAIXO, ESGOTADO }
+
+    public enum Ordem {
+        DESCRICAO("lower(p.descricao), p.id"),
+        PRECO("p.preco_atual, lower(p.descricao), p.id"),
+        SALDO("coalesce(s.quantidade, 0), lower(p.descricao), p.id");
+
+        private final String sql;
+
+        Ordem(String sql) {
+            this.sql = sql;
+        }
+    }
+
     private static final int LIMITE_PADRAO = 50;
     private static final int LIMITE_MAXIMO = 200;
 
@@ -56,26 +70,43 @@ public class CatalogoService {
 
     /** Busca por descrição, SKU ou código (parcial). Sem texto, lista a loja inteira em ordem alfabética. */
     @Transactional(readOnly = true)
-    public List<Produto> buscar(UUID lojaId, String texto, boolean incluirInativos, int limite, int deslocamento) {
-        String termo = texto == null ? "" : texto.trim();
+    public List<Produto> buscar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque, Ordem ordem,
+                                int limite, int deslocamento) {
         int lim = limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
-        String like = "%" + termo.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        List<ProdutoLinha> linhas = jdbc.sql("""
+        List<ProdutoLinha> linhas = filtrados("""
                 select p.id, p.sku, p.descricao, p.unidade, p.preco_atual as preco, p.ativo, p.pesavel, p.codigo_balanca
+                """, "order by " + ordem.sql + " limit :lim offset :off", lojaId, texto, incluirInativos, estoque)
+                .param("lim", lim).param("off", Math.max(deslocamento, 0))
+                .query(ProdutoLinha.class).list();
+        return linhas.stream().map(l -> completar(lojaId, l)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public long contar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque) {
+        return filtrados("select count(*)\n", "", lojaId, texto, incluirInativos, estoque).query(Long.class).single();
+    }
+
+    /** O mesmo recorte para a página e para o total. `colunas` e `fim` são trechos fixos do código, nunca da requisição. */
+    private JdbcClient.StatementSpec filtrados(String colunas, String fim, UUID lojaId, String texto, boolean incluirInativos,
+                                               FiltroEstoque estoque) {
+        String termo = texto == null ? "" : texto.trim();
+        String like = "%" + termo.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return jdbc.sql(colunas + """
                 from produto p
+                left join estoque_saldo s on s.produto_id = p.id
+                left join produto_estoque_politica pol on pol.produto_id = p.id
                 where p.loja_id = :loja and (p.ativo or :inativos)
                   and (:vazio
                        or lower(p.descricao) like :like
                        or lower(p.sku) like :like
                        or exists (select 1 from produto_codigo c where c.produto_id = p.id and lower(c.codigo) like :like))
-                order by lower(p.descricao), p.id
-                limit :lim offset :off
-                """)
+                  and (:estoque = ''
+                       or (:estoque = 'ESGOTADO' and coalesce(s.quantidade, 0) <= 0)
+                       or (:estoque = 'BAIXO' and pol.estoque_minimo > 0 and coalesce(s.quantidade, 0) < pol.estoque_minimo))
+                """ + fim)
                 .param("loja", lojaId).param("inativos", incluirInativos)
                 .param("vazio", termo.isEmpty()).param("like", like)
-                .param("lim", lim).param("off", Math.max(deslocamento, 0))
-                .query(ProdutoLinha.class).list();
-        return linhas.stream().map(l -> completar(lojaId, l)).toList();
+                .param("estoque", estoque == null ? "" : estoque.name());
     }
 
     @Transactional(readOnly = true)
