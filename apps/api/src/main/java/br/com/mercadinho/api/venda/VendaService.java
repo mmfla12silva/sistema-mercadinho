@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -125,7 +126,7 @@ public class VendaService {
                                  BigDecimal total, BigDecimal descontoPromocional, List<AplicacaoRegistrada> promocoes) {
     }
 
-    private record ItemLinha(UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
+    private record ItemLinha(UUID vendaId, UUID id, UUID produtoId, String sku, String descricao, Unidade unidade,
                              BigDecimal quantidade, BigDecimal precoUnitario, BigDecimal desconto, BigDecimal total,
                              BigDecimal descontoPromocional) {
     }
@@ -142,6 +143,9 @@ public class VendaService {
 
     /** `repetido` é verdadeiro quando a chave já tinha uma venda concluída (reenvio): nada novo foi gravado. */
     public record ResultadoVenda(Venda venda, boolean repetido) {
+    }
+
+    private record PagamentoLinha(UUID vendaId, UUID id, Meio meio, BigDecimal valor, String referenciaExterna) {
     }
 
     private record VendaLinha(UUID id, long numero, UUID turnoId, UUID operadorId, String status, BigDecimal subtotal,
@@ -614,7 +618,7 @@ public class VendaService {
         VendaLinha l = jdbc.sql(SELECT_VENDA + " where id = :id and loja_id = :l")
                 .param("id", id).param("l", lojaId).query(VendaLinha.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "VENDA_NAO_ENCONTRADA", "Venda não encontrada."));
-        return montar(lojaId, l);
+        return montar(lojaId, List.of(l)).get(0);
     }
 
     /**
@@ -626,7 +630,7 @@ public class VendaService {
     public List<Venda> listar(UUID lojaId, UUID turnoId, String referenciaPagamento, Long numero, int limite,
                               int deslocamento) {
         String ref = referenciaPagamento == null || referenciaPagamento.isBlank() ? null : referenciaPagamento.trim();
-        return jdbc.sql(SELECT_VENDA + """
+        return montar(lojaId, jdbc.sql(SELECT_VENDA + """
                  where loja_id = :l and (cast(:t as uuid) is null or turno_id = :t)
                    and (cast(:n as bigint) is null or numero = :n)
                    and (cast(:r as varchar) is null or exists (select 1 from venda_pagamento p
@@ -634,27 +638,36 @@ public class VendaService {
                  order by criado_em desc, id limit :lim offset :off
                 """)
                 .param("l", lojaId).param("t", turnoId).param("n", numero).param("r", ref).param("lim", limite(limite))
-                .param("off", Math.max(deslocamento, 0)).query(VendaLinha.class).list().stream()
-                .map(l -> montar(lojaId, l)).toList();
+                .param("off", Math.max(deslocamento, 0)).query(VendaLinha.class).list());
     }
 
-    private Venda montar(UUID lojaId, VendaLinha l) {
+    /** Itens, promoções e pagamentos de todas as vendas vêm em uma consulta cada, qualquer que seja a quantidade. */
+    private List<Venda> montar(UUID lojaId, List<VendaLinha> vendas) {
+        if (vendas.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> ids = vendas.stream().map(VendaLinha::id).toList();
         List<ItemLinha> linhasItens = jdbc.sql("""
-                select id, produto_id, sku, descricao, unidade, quantidade, preco_unitario, desconto, total,
+                select venda_id, id, produto_id, sku, descricao, unidade, quantidade, preco_unitario, desconto, total,
                        desconto_promocional
-                from venda_item where venda_id = :v and loja_id = :l order by sku, id
-                """).param("v", l.id()).param("l", lojaId).query(ItemLinha.class).list();
+                from venda_item where venda_id in (:v) and loja_id = :l order by sku, id
+                """).param("v", ids).param("l", lojaId).query(ItemLinha.class).list();
         Map<UUID, List<AplicacaoRegistrada>> aplicacoes = promocoes.aplicacoesDosItens(lojaId,
                 linhasItens.stream().map(ItemLinha::id).toList());
-        List<ItemRegistrado> itens = linhasItens.stream().map(i -> new ItemRegistrado(i.id(), i.produtoId(), i.sku(),
-                i.descricao(), i.unidade(), i.quantidade(), i.precoUnitario(), i.desconto(), i.total(),
-                i.descontoPromocional(), aplicacoes.getOrDefault(i.id(), List.of()))).toList();
-        List<PagamentoRegistrado> pagamentos = jdbc.sql("""
-                select id, meio, valor, referencia_externa from venda_pagamento
-                where venda_id = :v and loja_id = :l order by meio, id
-                """).param("v", l.id()).param("l", lojaId).query(PagamentoRegistrado.class).list();
-        return new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(), l.descontoTotal(), l.descontoAprovadorId(),
-                l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(), l.realizadaEm(), itens, pagamentos, l.clienteId(), l.fiado(), l.descontoPromocional());
+        Map<UUID, List<ItemRegistrado>> itens = linhasItens.stream().collect(Collectors.groupingBy(ItemLinha::vendaId,
+                Collectors.mapping(i -> new ItemRegistrado(i.id(), i.produtoId(), i.sku(), i.descricao(), i.unidade(),
+                        i.quantidade(), i.precoUnitario(), i.desconto(), i.total(), i.descontoPromocional(),
+                        aplicacoes.getOrDefault(i.id(), List.of())), Collectors.toList())));
+        Map<UUID, List<PagamentoRegistrado>> pagamentos = jdbc.sql("""
+                select venda_id, id, meio, valor, referencia_externa from venda_pagamento
+                where venda_id in (:v) and loja_id = :l order by meio, id
+                """).param("v", ids).param("l", lojaId).query(PagamentoLinha.class).list().stream()
+                .collect(Collectors.groupingBy(PagamentoLinha::vendaId, Collectors.mapping(
+                        p -> new PagamentoRegistrado(p.id(), p.meio(), p.valor(), p.referenciaExterna()), Collectors.toList())));
+        return vendas.stream().map(l -> new Venda(l.id(), l.numero(), l.turnoId(), l.operadorId(), l.status(), l.subtotal(),
+                l.descontoTotal(), l.descontoAprovadorId(), l.total(), l.totalPago(), l.troco(), l.criadoEm(), l.origem(),
+                l.realizadaEm(), itens.getOrDefault(l.id(), List.of()), pagamentos.getOrDefault(l.id(), List.of()),
+                l.clienteId(), l.fiado(), l.descontoPromocional())).toList();
     }
 
     // ---------- apoio ----------
