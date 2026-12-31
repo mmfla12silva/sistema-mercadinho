@@ -66,7 +66,7 @@ describe('logotipo da loja (Aparência)', () => {
     escolher(arquivo(Uint8Array.from(atob(PNG_B64), (c) => c.charCodeAt(0)), 'logo.png', 'image/png'));
     await waitFor(() => expect(screen.getByText(/Prévia de logo.png/)).toBeTruthy());
     const amostras = document.querySelectorAll('.logo-loja__amostra .marca__logo');
-    expect(amostras).toHaveLength(4); // completo e compacto, sobre fundo escuro e sobre fundo claro
+    expect(amostras).toHaveLength(4); // completo e compacto, sobre o fundo do cabeçalho e sobre o da entrada
     expect(amostras[0]?.getAttribute('src')).toBe(`data:image/png;base64,${PNG_B64}`);
     expect(salvar).not.toHaveBeenCalled();
     // o cabeçalho (Marca) ainda mostra o que está gravado
