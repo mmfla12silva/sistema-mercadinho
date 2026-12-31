@@ -1,11 +1,12 @@
 import { consultarSaude } from '@mercadinho/contracts';
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { iniciarApiLocal } from './api-local';
+import { garantirConfiguracao, iniciarApiLocal, lerConfiguracao } from './api-local';
 import { arquivoDaInterface } from './arquivos';
 import { criarCofreDeSessao } from './cofre';
+import { criarControleApi } from './controle-api';
 import {
   CABECALHOS_NAO_ENCAMINHADOS,
   CANAIS,
@@ -19,6 +20,7 @@ import {
   validarPedidoImpressao,
   validarSessaoGuardada,
 } from './ipc';
+import { criarAcoesDoSistema, modeloDoMenu } from './sistema';
 import { lerConfigPerifericos } from './perifericos/config';
 import { criarPerifericos } from './perifericos/servico';
 
@@ -51,13 +53,16 @@ function respostaSegura(resposta: Response): Response {
   return new Response(resposta.body, { status: resposta.status, statusText: resposta.statusText, headers: cabecalhos });
 }
 
-function registrarInterface(apiUrl: string): void {
+/** `obterApi` devolve nulo enquanto a API local está parada; a porta muda a cada reinício. */
+function registrarInterface(obterApi: () => string | null): void {
   protocol.handle(ESQUEMA, async (requisicao) => {
     const url = new URL(requisicao.url);
     if (url.host !== HOST_INTERFACE) return new Response(null, { status: 404 });
 
-    const destinoApi = urlDaApi(requisicao.url, apiUrl);
+    const apiUrl = obterApi();
+    const destinoApi = urlDaApi(requisicao.url, apiUrl ?? '');
     if (destinoApi) {
+      if (apiUrl === null) return Response.error();
       const cabecalhos = new Headers(requisicao.headers);
       for (const nome of CABECALHOS_NAO_ENCAMINHADOS) cabecalhos.delete(nome);
       const comCorpo = requisicao.method !== 'GET' && requisicao.method !== 'HEAD';
@@ -117,7 +122,7 @@ function confiavel(evento: IpcMainInvokeEvent): boolean {
   return origemConfiavel(evento.senderFrame?.url) && evento.senderFrame === evento.sender.mainFrame;
 }
 
-function registrarIpc(apiUrl: string, config: unknown): void {
+function registrarIpc(obterApi: () => string | null, config: unknown): void {
   const perifericos = criarPerifericos(lerConfigPerifericos(config));
   const cofre = criarCofreDeSessao(path.join(app.getPath('userData'), 'sessao.bin'), {
     disponivel: () => safeStorage.isEncryptionAvailable(),
@@ -128,7 +133,12 @@ function registrarIpc(apiUrl: string, config: unknown): void {
     throw new Error('Chamada IPC não autorizada');
   };
 
-  ipcMain.handle(CANAIS.consultarSaude, (e) => (confiavel(e) ? consultarSaude(apiUrl) : negar()));
+  ipcMain.handle(CANAIS.consultarSaude, (e) => {
+    if (!confiavel(e)) return negar();
+    const apiUrl = obterApi();
+    if (apiUrl === null) throw new Error('A API local está parada.');
+    return consultarSaude(apiUrl);
+  });
   ipcMain.handle(CANAIS.sessaoLer, (e) => (confiavel(e) ? cofre.ler() : negar()));
   ipcMain.handle(CANAIS.sessaoGuardar, (e, valor: unknown) => {
     if (!confiavel(e)) return negar();
@@ -162,16 +172,74 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  let apiLocal: ReturnType<typeof iniciarApiLocal> | undefined;
+  let apiLocal: ReturnType<typeof criarControleApi> | undefined;
   app.on('before-quit', (evento) => {
     if (!apiLocal) return;
     evento.preventDefault();
-    const processo = apiLocal;
-    void processo.parar().finally(() => {
+    const controle = apiLocal;
+    void controle.parar().finally(() => {
       apiLocal = undefined;
       app.quit();
     });
   });
+
+  const titulo = 'Sistema Mercadinho';
+  const caixaDeMensagem = (opcoes: MessageBoxOptions) =>
+    janelaPrincipal ? dialog.showMessageBox(janelaPrincipal, opcoes) : dialog.showMessageBox(opcoes);
+  const avisar = async (mensagem: string) => {
+    await caixaDeMensagem({ type: 'warning', title: titulo, message: mensagem, buttons: ['OK'] });
+  };
+  const confirmar = async (mensagem: string) =>
+    (await caixaDeMensagem({ type: 'question', title: titulo, message: mensagem, buttons: ['Reiniciar', 'Cancelar'], defaultId: 1, cancelId: 1 })).response === 0;
+
+  /** Cria o controle da API embutida e o menu Sistema que o opera. */
+  function montarSistema(pacote: string, dados: string, local: boolean, motivo: string) {
+    let reiniciando = false;
+    let jaEsteveNoAr = false;
+    const controle = local
+      ? criarControleApi({
+          preparar: () => {
+            const env = lerConfiguracao(dados);
+            return () => iniciarApiLocal(pacote, dados, env);
+          },
+          aoCair: () => void acoes.reiniciar('A API local parou de responder. Reiniciar agora?\n\nO registro da falha fica em Sistema > Ver logs.'),
+        })
+      : undefined;
+    const acoes = criarAcoesDoSistema({
+      pasta: dados,
+      garantirConfiguracao: () => garantirConfiguracao(dados),
+      existe: fs.existsSync,
+      abrir: (arquivo) => shell.openPath(arquivo),
+      avisar,
+      confirmar,
+      reiniciarApi: async () => {
+        const resultado = await controle!.reiniciar();
+        // Aberta sem API, a interface ficou na tela de erro: recarrega uma única vez, quando a API sobe.
+        if (resultado === 'ok' && !jaEsteveNoAr) {
+          jaEsteveNoAr = true;
+          janelaPrincipal?.webContents.reload();
+        }
+        return resultado;
+      },
+      aoMudarEstado: (valor) => {
+        reiniciando = valor;
+        janelaPrincipal?.setProgressBar(valor ? 2 : -1);
+        montarMenu();
+      },
+    });
+    function montarMenu() {
+      Menu.setApplicationMenu(Menu.buildFromTemplate(modeloDoMenu({
+        indisponivel: local ? null : motivo,
+        reiniciando,
+        desenvolvimento: !app.isPackaged,
+        abrirConfiguracao: () => void acoes.abrirConfiguracao(),
+        verLogs: () => void acoes.verLogs(),
+        reiniciar: () => void acoes.reiniciar(),
+      })));
+    }
+    montarMenu();
+    return { controle, marcarNoAr: () => (jaEsteveNoAr = true) };
+  }
 
   void app.whenReady().then(async () => {
     const config = lerConfig();
@@ -179,25 +247,33 @@ if (!app.requestSingleInstanceLock()) {
     const pacote = path.join(process.resourcesPath, 'api-local');
     const externa = process.env.MERCADINHO_API_URL ||
       (config && typeof config === 'object' && 'apiUrl' in config && config.apiUrl);
-    let apiUrl = escolherApiUrl(process.env.MERCADINHO_API_URL, config);
-    if (app.isPackaged && process.platform === 'win32' && !externa && fs.existsSync(pacote)) {
-      fs.mkdirSync(dados, { recursive: true });
-      apiLocal = iniciarApiLocal(pacote, dados);
-      apiUrl = await apiLocal.aguardar();
+    const urlFixa = escolherApiUrl(process.env.MERCADINHO_API_URL, config);
+    const local = app.isPackaged && process.platform === 'win32' && !externa && fs.existsSync(pacote);
+    const sistema = montarSistema(pacote, dados, local,
+      externa ? 'API compartilhada: atalhos locais indisponíveis' : 'Sem API embutida: atalhos locais indisponíveis');
+    apiLocal = sistema.controle;
+    if (sistema.controle) {
+      try {
+        await sistema.controle.reiniciar();
+        sistema.marcarNoAr();
+      } catch (erro) {
+        // A janela abre assim mesmo, para o menu Sistema permitir corrigir a configuração e tentar de novo.
+        await avisar(`${erro instanceof Error ? erro.message : 'Falha ao iniciar a API local.'}\n\nCorrija em Sistema > Abrir configurações e use Sistema > Reiniciar API local.\n\nPasta: ${dados}`);
+      }
     }
+    const controle = sistema.controle;
+    const obterApi = controle ? () => controle.url() : () => urlFixa;
     // Sem permissões de dispositivo para o renderer (câmera, geolocalização etc.).
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
-    registrarInterface(apiUrl);
-    registrarIpc(apiUrl, config);
+    registrarInterface(obterApi);
+    registrarIpc(obterApi, config);
     criarJanela();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) criarJanela();
     });
-  }).catch((erro: unknown) => {
-    const mensagem = erro instanceof SyntaxError ? 'O arquivo api-local.json contém JSON inválido.' :
-      'Confira a configuração da API e se o serviço PostgreSQL está em execução.';
-    dialog.showErrorBox('Sistema Mercadinho — falha ao iniciar', mensagem + '\n\nPasta de configuração e log:\n' + app.getPath('userData'));
+  }).catch(() => {
+    dialog.showErrorBox('Sistema Mercadinho — falha ao iniciar', 'Confira a configuração da API.\n\nPasta de configuração e log:\n' + app.getPath('userData'));
     app.quit();
   });
 
