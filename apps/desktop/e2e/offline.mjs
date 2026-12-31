@@ -100,7 +100,8 @@ async function parar() {
 }
 const ok = (c, m) => { console.log(`${c ? 'OK  ' : 'FALHA'} ${m}`); if (!c) process.exitCode = 1; };
 
-const texto = (t) => `document.body.innerText.includes(${JSON.stringify(t)})`;
+// O innerText aplica o text-transform do CSS (títulos em maiúsculas): compara sem diferenciar caixa.
+const texto = (t) => `document.body.innerText.toLowerCase().includes(${JSON.stringify(t.toLowerCase())})`;
 const preencherNome = (campo, valor) => `(()=>{const i=document.querySelector('input[name=${campo}]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(valor)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`;
 const preencherRotulo = (rotulo, valor) => `(()=>{const l=[...document.querySelectorAll('label')].find(l=>l.textContent.trim().startsWith(${JSON.stringify(rotulo)}));const i=l.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(valor)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`;
 const clicar = (rotulo) => `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(rotulo)}));if(!b)return false;b.click();return true})()`;
