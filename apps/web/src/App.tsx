@@ -810,7 +810,8 @@ export function App() {
     };
   }, []);
 
-  const avisosGerais = (
+  /** Na entrada a saúde aparece sempre; depois dela, só quando há problema (o rodapé já diz "Conectado"). */
+  const avisosGerais = (logado: boolean) => (
     <>
       {!online && (
         <p role="status" className="estado estado--alerta faixa-rede">
@@ -821,7 +822,7 @@ export function App() {
       <section aria-live="polite" className="saude">
         {estado.tipo === 'carregando' && <p>Verificando API…</p>}
         {/* A saúde é lida uma vez, no carregamento: sem conexão ela não vale mais e a faixa de rede já avisa. */}
-        {estado.tipo === 'ok' && online && (
+        {estado.tipo === 'ok' && online && !(logado && estado.saude.status === 'UP' && estado.saude.banco === 'UP') && (
           <p className={`estado ${estado.saude.status === 'UP' ? 'estado--ok' : 'estado--erro'}`}>
             ✔ API: {estado.saude.status} · Banco: {estado.saude.banco}
           </p>
@@ -843,7 +844,7 @@ export function App() {
         abaInicial={retorno?.aba}
         aoMudarAba={(a) => (abaAtual.current = a)}
         aoEncerrar={encerrarEmSegundoPlano}
-        avisosGerais={avisosGerais}
+        avisosGerais={avisosGerais(true)}
         tema={tema}
         logo={logo}
       />
@@ -853,7 +854,7 @@ export function App() {
   return (
     <LogoContext.Provider value={logo.url}>
     <main>
-      {avisosGerais}
+      {avisosGerais(false)}
       {recuperacao === 'verificando' ? (
         <p role="status">Verificando a sessão deste terminal…</p>
       ) : recuperacao === 'indisponivel' ? (

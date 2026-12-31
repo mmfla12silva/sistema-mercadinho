@@ -863,7 +863,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
     <div className="pdv" onKeyDown={aoTeclarVenda}>
       <header className="pdv__topo">
         <h1>PDV</h1>
-        <p>
+        <p className="pdv__quem">
           {loja} · {operador}
         </p>
         <p className={`pdv__turno ${turno ? 'pdv__turno--ok' : 'pdv__turno--alerta'}`}>
@@ -878,6 +878,12 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
             {contingencia.situacao}
           </p>
         )}
+        <details className="pdv__atalhos" onToggle={() => busca.current?.focus()}>
+          <summary>Atalhos do teclado</summary>
+          <p id="pdv-ajuda" className="pdv__ajuda">
+            Enter adiciona · 3*código define a quantidade · ↑↓ linha · +/− ajusta · F4 quantidade · Delete remove · F2 pagamento · F8 limpa
+          </p>
+        </details>
         {!online && (
           <p className="pdv__turno--alerta" role="status">
             ⚠ Sem conexão com o servidor: {contingencia && !contingencia.motivoBloqueio ? 'vendas avulsas seguem em contingência; pagamento, caixa e fiscal só são confirmados com a rede.' : 'venda, pagamento, caixa e fiscal só são confirmados com a rede.'}
@@ -902,9 +908,6 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           aria-describedby="pdv-ajuda"
           aria-controls={opcoes ? 'pdv-opcoes' : undefined}
         />
-        <p id="pdv-ajuda" className="pdv__ajuda">
-          Enter adiciona · 3*código define a quantidade · ↑↓ linha · +/− ajusta · F4 quantidade · Delete remove · F2 pagamento · F8 limpa
-        </p>
         <div role="status" aria-live="polite" className={aviso ? `pdv__aviso pdv__aviso--${aviso.nivel}` : 'pdv__aviso'}>
           {aviso?.texto}
         </div>

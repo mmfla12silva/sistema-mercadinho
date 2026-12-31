@@ -50,9 +50,16 @@ label { font-weight: 600; font-size: var(--t-sm); }
 
 .pdv__topo { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; }
 .pdv__topo p { margin: 0; }
+/* MERC-REV-022: o topo cabe numa linha. O cabeçalho geral já mostra loja e operador nas telas largas, e os
+   atalhos abrem sob demanda (e não aparecem onde só há toque). */
+.pdv__atalhos { margin-left: auto; font-size: var(--t-sm); color: var(--texto-suave); }
+.pdv__atalhos summary { cursor: pointer; padding: 0.35rem 0; }
+.pdv__atalhos[open] { flex-basis: 100%; }
+@media (min-width: 48rem) { .pdv__quem { display: none; } }
+@media (pointer: coarse) { .pdv__atalhos { display: none; } }
 .pdv__turno--ok { color: var(--sem-sucesso); }
 .pdv__turno--alerta { color: var(--sem-alerta); }
-.pdv__entrada { display: grid; gap: 0.25rem; margin: 0.75rem 0; position: relative; }
+.pdv__entrada { display: grid; gap: 0.25rem; margin: 0.25rem 0 0.75rem; position: relative; }
 .pdv__entrada input { font-size: 1.25rem; width: 100%; }
 .pdv__ajuda { margin: 0; font-size: var(--t-sm); color: var(--texto-suave); }
 .pdv__aviso { min-height: 1.5rem; padding: 0.25rem 0; }

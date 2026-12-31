@@ -66,6 +66,20 @@ describe('PDV: carrinho por teclado', () => {
     expect(total()).toBe('R$ 24,90');
   });
 
+  // MERC-REV-022: os atalhos ficam recolhidos para o campo de leitura subir.
+  it('atalhos do teclado ficam recolhidos, abrem sob demanda e devolvem o foco à leitura', () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    const resumo = screen.getByText('Atalhos do teclado');
+    const atalhos = resumo.closest('details')!;
+    expect(atalhos.open).toBe(false);
+    expect(atalhos.textContent).toMatch(/F2 pagamento/);
+    expect(campo().getAttribute('aria-describedby')).toBe('pdv-ajuda');
+    resumo.focus();
+    atalhos.open = true;
+    fireEvent(atalhos, new Event('toggle'));
+    expect(document.activeElement).toBe(campo());
+  });
+
   it('código desconhecido avisa, mantém o carrinho e devolve o código para correção', async () => {
     render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
     await ler('7891000100103');
