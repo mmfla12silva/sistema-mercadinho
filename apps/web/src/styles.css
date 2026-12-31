@@ -700,3 +700,24 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
 .pdv__modal-caixa .pdv__cliente { margin: 0.75rem 0; display: grid; gap: 0.5rem; }
 .pdv__modal-caixa .pdv__cliente > summary { font-weight: 650; cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
 .pdv__modal-caixa .pdv__cliente[open] > summary { margin-bottom: var(--esp-1); }
+
+/* ---------- Carrinho e total sempre dentro da coluna (MERC-REV-016) ---------- */
+/* Sem coluna declarada, a grade crescia até a largura mínima da tabela e o overflow cortava o total e os botões. */
+.pdv__nome { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.pdv__carrinho td:first-child { overflow-wrap: anywhere; }
+.pdv__unit { white-space: nowrap; }
+.pdv__carrinho td s { display: block; font-weight: 400; color: var(--texto-suave); }
+.pdv__carrinho .pdv__qtd { width: 4.5rem; padding: 0 0.4rem; }
+.pdv__total > div { flex-wrap: wrap; min-width: 0; }
+@media (min-width: 56rem) {
+  .pdv__dir { grid-template-columns: minmax(0, 1fr); }
+}
+.pdv__total strong.pdv__total-longo, .pdv__dir .pdv__total strong.pdv__total-longo { font-size: 2.25rem; }
+@media (max-width: 47.99rem) {
+  .pdv__total strong.pdv__total-longo, .pdv__dir .pdv__total strong.pdv__total-longo { font-size: 1.25rem; }
+  /* no celular as colunas ficam mais justas para o nome do produto ter espaço */
+  .pdv__carrinho th, .pdv__carrinho td { padding-left: 0.35rem; padding-right: 0.35rem; }
+  .pdv__carrinho .num { font-size: 0.875rem; }
+}
+/* O nome da promoção mudou para a célula do produto: mantém a cor de desconto sobre o cinza do SKU. */
+.pdv__carrinho td:first-child small.pdv__promo { color: var(--sem-sucesso); font-weight: 600; }

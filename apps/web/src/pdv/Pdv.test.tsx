@@ -45,6 +45,17 @@ describe('PDV: carrinho por teclado', () => {
     expect(screen.getByText(/Nenhum turno aberto/)).toBeTruthy();
   });
 
+  // MERC-REV-016: com colunas demais a tabela alargava o carrinho e cortava o total e os botões.
+  it('carrinho junta o preço unitário ao produto e guarda o nome completo', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    await ler('7891000100103');
+    const tabela = within(screen.getByRole('table'));
+    expect(tabela.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Produto', 'Qtd.', 'Total', 'Remover']);
+    const produto = within(tabela.getAllByRole('row')[1]!).getAllByRole('cell')[0]!;
+    expect(produto.textContent?.replace(/\s/g, ' ')).toContain('ARROZ5 · R$ 24,90 / UN');
+    expect(within(produto).getByTitle('Arroz 5kg').textContent).toBe('Arroz 5kg');
+  });
+
   it('código desconhecido avisa, mantém o carrinho e devolve o código para correção', async () => {
     render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
     await ler('7891000100103');

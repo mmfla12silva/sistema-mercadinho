@@ -967,7 +967,6 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
             <tr>
               <th scope="col">Produto</th>
               <th scope="col" className="num">Qtd.</th>
-              <th scope="col" className="num">Unit.</th>
               <th scope="col" className="num">Total</th>
               <th scope="col" className="pdv__acao">
                 <span className="pdv__so-leitor">Remover</span>
@@ -977,7 +976,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           <tbody>
             {carrinho.itens.length === 0 && (
               <tr>
-                <td colSpan={5}>Carrinho vazio. Passe o leitor ou digite um código.</td>
+                <td colSpan={4}>Carrinho vazio. Passe o leitor ou digite um código.</td>
               </tr>
             )}
             {carrinho.itens.map((item, i) => (
@@ -988,7 +987,16 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 onClick={() => setSelecionado(i)}
               >
                 <td>
-                  {item.descricao} <small>{item.sku}</small>
+                  {/* Nome em até duas linhas (completo no title); o preço unitário fica aqui para a tabela caber na coluna. */}
+                  <span className="pdv__nome" title={item.descricao}>{item.descricao}</span>
+                  <small>
+                    {item.sku} · <span className="pdv__unit">{formatarMoeda(item.precoCentavos)} / {item.unidade}</span>
+                  </small>
+                  {precificado.linhas[i] && precificado.linhas[i].descontoPromocionalCentavos > 0 && (
+                    <small className="pdv__promo" data-testid={`promocao-${item.sku}`}>
+                      {precificado.linhas[i].aplicadas.map((a) => a.nome).join(' + ')}: −{formatarMoeda(precificado.linhas[i].descontoPromocionalCentavos)}
+                    </small>
+                  )}
                 </td>
                 <td className="num">
                   {editando !== null && i === indiceValido ? (
@@ -1008,15 +1016,11 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                     </>
                   )}
                 </td>
-                <td className="num">{formatarMoeda(item.precoCentavos)}</td>
                 <td className="num">
                   {precificado.linhas[i] && precificado.linhas[i].descontoPromocionalCentavos > 0 ? (
                     <>
-                      <s aria-label={`Sem promoção: ${formatarMoeda(precificado.linhas[i].brutoCentavos)}`}>{formatarMoeda(precificado.linhas[i].brutoCentavos)}</s>{' '}
+                      <s aria-label={`Sem promoção: ${formatarMoeda(precificado.linhas[i].brutoCentavos)}`}>{formatarMoeda(precificado.linhas[i].brutoCentavos)}</s>
                       {formatarMoeda(precificado.linhas[i].totalCentavos)}
-                      <small className="pdv__promo" data-testid={`promocao-${item.sku}`}>
-                        {precificado.linhas[i].aplicadas.map((a) => a.nome).join(' + ')}: −{formatarMoeda(precificado.linhas[i].descontoPromocionalCentavos)}
-                      </small>
                     </>
                   ) : (
                     formatarMoeda(totalItem(item))
@@ -1036,7 +1040,8 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       <footer className="pdv__total" ref={setBarraTotal} aria-label="Total e pagamento">
         <div>
           <span>Total</span>
-          <strong data-testid="total">{formatarMoeda(total)}</strong>
+          {/* Acima de R$ 99.999,99 o número diminui para não passar da coluna. */}
+          <strong data-testid="total" className={formatarMoeda(total).length > 12 ? 'pdv__total-longo' : undefined}>{formatarMoeda(total)}</strong>
         </div>
         {precificado.descontoPromocionalCentavos > 0 && (
           <p data-testid="desconto-promocional">Promoções aplicadas: −{formatarMoeda(precificado.descontoPromocionalCentavos)} (já descontado do total)</p>
