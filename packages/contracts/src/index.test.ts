@@ -294,6 +294,16 @@ describe('clienteCaixa', () => {
 });
 
 describe('clienteVendas', () => {
+  it('consulta a venda pelo número', async () => {
+    let url = '';
+    const f = (async (u: string) => {
+      url = u;
+      return new Response('[]', { status: 200 });
+    }) as unknown as typeof fetch;
+    await clienteVendas('l', 'tok', '', f).vendas({ numero: 7 });
+    expect(url).toBe('/api/v1/lojas/l/vendas?numero=7');
+  });
+
   const chamadas: { url: string; init?: RequestInit }[] = [];
   const f = (corpo: unknown, status = 200) =>
     (async (url: string, init?: RequestInit) => {

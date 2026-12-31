@@ -123,15 +123,17 @@ public class VendaController {
     }
 
     @GetMapping
-    @Operation(summary = "Lista vendas (filtros: turnoId, referenciaPagamento), da mais recente à mais antiga. Com "
+    @Operation(summary = "Lista vendas (filtros: turnoId, referenciaPagamento, numero), da mais recente à mais antiga. Com numero "
+            + "localiza a venda da loja pelo número do comprovante, por mais antiga que seja. Com "
             + "referenciaPagamento localiza a venda pela transação de cartão ou Pix após um timeout; lista vazia "
             + "significa que nada foi registrado e o caso segue para a conciliação")
     public List<Venda> listar(@PathVariable UUID lojaId, @RequestParam(required = false) UUID turnoId,
                               @RequestParam(required = false) String referenciaPagamento,
+                              @RequestParam(required = false) Long numero,
                               @RequestParam(defaultValue = "50") int limite,
                               @RequestParam(defaultValue = "0") int deslocamento) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return vendas.listar(lojaId, turnoId, referenciaPagamento, limite, deslocamento);
+        return vendas.listar(lojaId, turnoId, referenciaPagamento, numero, limite, deslocamento);
     }
 
     @GetMapping("/{vendaId}")

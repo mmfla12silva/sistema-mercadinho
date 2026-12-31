@@ -458,7 +458,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
     const vendas = clienteVendas(sessao.loja.id, token, API_URL);
     const devolucoes = clienteDevolucoes(sessao.loja.id, token, API_URL);
     return {
-      vendas: () => vendas.vendas(),
+      vendas: (filtro) => vendas.vendas(filtro),
       elegibilidade: (id) => devolucoes.elegibilidadeDevolucao(id),
       devolver: (id, d) => devolucoes.devolver(id, d),
     };

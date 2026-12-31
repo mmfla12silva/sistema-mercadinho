@@ -2429,8 +2429,10 @@ export function clienteVendas(
      */
     finalizar: (venda: NovaVenda) => chamar<VendaRegistrada>('', 'POST', venda),
     venda: (vendaId: string) => chamar<VendaRegistrada>(`/${encodeURIComponent(vendaId)}`),
-    vendas(filtro: { turnoId?: string; referenciaPagamento?: string } = {}) {
+    /** As 50 mais recentes; `numero` localiza a venda da loja pelo número do comprovante, mesmo antiga. */
+    vendas(filtro: { turnoId?: string; referenciaPagamento?: string; numero?: number } = {}) {
       const p = new URLSearchParams();
+      if (filtro.numero !== undefined) p.set('numero', String(filtro.numero));
       if (filtro.turnoId) p.set('turnoId', filtro.turnoId);
       if (filtro.referenciaPagamento) p.set('referenciaPagamento', filtro.referenciaPagamento);
       return chamar<VendaRegistrada[]>(p.size > 0 ? `?${p.toString()}` : '');

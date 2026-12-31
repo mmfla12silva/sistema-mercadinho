@@ -13,7 +13,8 @@ import { exigeReferencia, previaDevolucao, sugerirRestituicao } from './calculoD
 import { novaChaveOperacao } from './venda';
 
 export interface ServicoDevolucaoPdv {
-  vendas: () => Promise<VendaRegistrada[]>;
+  /** Sem filtro, as vendas mais recentes; com `numero`, a venda da loja com aquele número. */
+  vendas: (filtro?: { numero: number }) => Promise<VendaRegistrada[]>;
   elegibilidade: (vendaId: string) => Promise<ElegibilidadeDevolucao>;
   devolver: (vendaId: string, devolucao: NovaDevolucao) => Promise<DevolucaoRegistrada>;
 }
@@ -38,6 +39,10 @@ const mensagem = (e: unknown): string =>
 export function Devolucao({ servico, turnoId }: { servico: ServicoDevolucaoPdv; turnoId: string | null }) {
   const [vendas, setVendas] = useState<VendaRegistrada[] | null>(null);
   const [numero, setNumero] = useState('');
+  // resultado da busca por número: `venda` nula quando a loja não tem venda com ele
+  const [busca, setBusca] = useState<{ numero: number; venda: VendaRegistrada | null } | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  const pedidoBusca = useRef(0);
   const [venda, setVenda] = useState<VendaRegistrada | null>(null);
   const [elegibilidade, setElegibilidade] = useState<ElegibilidadeDevolucao | null>(null);
   const [quantidades, setQuantidades] = useState<Record<string, string>>({});
@@ -56,9 +61,37 @@ export function Devolucao({ servico, turnoId }: { servico: ServicoDevolucaoPdv; 
   useEffect(carregarLista, [carregarLista]);
 
   const visiveis = useMemo(() => {
+    if (busca) return busca.venda ? [busca.venda] : [];
     const n = numero.trim();
     return (vendas ?? []).filter((v) => !n || String(v.numero).includes(n)).sort((a, b) => b.numero - a.numero);
-  }, [vendas, numero]);
+  }, [vendas, numero, busca]);
+
+  // mudar o número abandona a busca anterior, inclusive uma resposta que ainda esteja a caminho
+  function digitarNumero(texto: string) {
+    pedidoBusca.current += 1;
+    setNumero(texto);
+    setBusca(null);
+    setBuscando(false);
+  }
+
+  async function buscar(e: FormEvent) {
+    e.preventDefault();
+    const texto = numero.trim();
+    if (!texto) return;
+    setErro(null);
+    const n = Number(texto);
+    if (!/^\d+$/.test(texto) || !Number.isSafeInteger(n)) return setErro('Digite só o número da venda.');
+    const pedido = ++pedidoBusca.current;
+    setBuscando(true);
+    try {
+      const achada = (await servico.vendas({ numero: n })).find((v) => v.numero === n) ?? null;
+      if (pedido === pedidoBusca.current) setBusca({ numero: n, venda: achada });
+    } catch (falha) {
+      if (pedido === pedidoBusca.current) setErro(mensagem(falha));
+    } finally {
+      if (pedido === pedidoBusca.current) setBuscando(false);
+    }
+  }
 
   async function escolher(v: VendaRegistrada) {
     setErro(null);
@@ -173,14 +206,20 @@ export function Devolucao({ servico, turnoId }: { servico: ServicoDevolucaoPdv; 
 
       {!venda || !elegibilidade || !previa ? (
         <div className="devolucao__busca">
-          <label>
-            Número da venda
-            <input value={numero} onChange={(e) => setNumero(e.target.value)} inputMode="numeric" autoComplete="off" />
-          </label>
-          {vendas === null ? (
+          <form onSubmit={(e) => void buscar(e)} role="search" className="devolucao__numero">
+            <label>
+              Número da venda
+              <input value={numero} onChange={(e) => digitarNumero(e.target.value)} inputMode="numeric" autoComplete="off" />
+            </label>
+            <button type="submit" disabled={buscando || !numero.trim()}>
+              {buscando ? 'Buscando…' : 'Buscar'}
+            </button>
+          </form>
+          {!busca && <p>A lista mostra as vendas recentes. Para uma mais antiga, digite o número e toque em Buscar.</p>}
+          {!busca && vendas === null ? (
             <p>Carregando vendas…</p>
           ) : visiveis.length === 0 ? (
-            <p>Nenhuma venda recente encontrada.</p>
+            <p role="status">{busca ? `Venda ${busca.numero} não encontrada nesta loja.` : 'Nenhuma venda recente encontrada.'}</p>
           ) : (
             <ul className="devolucao__vendas">
               {visiveis.map((v) => (
