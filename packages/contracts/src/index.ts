@@ -311,9 +311,15 @@ export interface NovoProduto {
   codigoBalanca?: string;
 }
 
+export type FiltroEstoque = 'BAIXO' | 'ESGOTADO';
+export type OrdemProdutos = 'DESCRICAO' | 'PRECO' | 'SALDO';
+
 export interface BuscaProdutos {
   q?: string;
   incluirInativos?: boolean;
+  /** Filtro e ordem por estoque exigem permissão de consulta de saldo. */
+  estoque?: FiltroEstoque;
+  ordem?: OrdemProdutos;
   limite?: number;
   deslocamento?: number;
 }
@@ -344,10 +350,21 @@ export function clienteCatalogo(
       const p = new URLSearchParams();
       if (filtro.q) p.set('q', filtro.q);
       if (filtro.incluirInativos) p.set('incluirInativos', 'true');
+      if (filtro.estoque) p.set('estoque', filtro.estoque);
+      if (filtro.ordem) p.set('ordem', filtro.ordem);
       if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
       if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
       const qs = p.toString();
       return chamar<Produto[]>(qs ? `?${qs}` : '');
+    },
+    /** Quantos produtos o mesmo filtro de `buscar` alcança, para mostrar o total além da página. */
+    resumo(filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque'> = {}) {
+      const p = new URLSearchParams();
+      if (filtro.q) p.set('q', filtro.q);
+      if (filtro.incluirInativos) p.set('incluirInativos', 'true');
+      if (filtro.estoque) p.set('estoque', filtro.estoque);
+      const qs = p.toString();
+      return chamar<{ total: number }>(`/resumo${qs ? `?${qs}` : ''}`);
     },
     /** Busca exata por código de barras ou SKU; rejeita com ErroApi 404 se não existir. */
     porCodigo: (codigo: string) => chamar<Produto>(`/codigo/${id(codigo)}`),
@@ -842,6 +859,8 @@ export interface SaldoEstoque {
   descricao: string;
   unidade: Unidade;
   quantidade: number;
+  /** Zero quando a loja não definiu mínimo para o produto. */
+  estoqueMinimo: number;
   /** Ausente quando o produto ainda não teve movimento. */
   atualizadoEm?: string | null;
 }
@@ -1118,9 +1137,10 @@ export function clienteEstoque(
     recebimentos: (limite?: number, deslocamento?: number) =>
       chamar<Recebimento[]>(`/estoque/recebimentos${paginacao(new URLSearchParams(), limite, deslocamento)}`),
     recebimento: (recebimentoId: string) => chamar<Recebimento>(`/estoque/recebimentos/${id(recebimentoId)}`),
-    saldos(filtro: { q?: string; limite?: number; deslocamento?: number } = {}) {
+    saldos(filtro: { q?: string; produtoIds?: string[]; limite?: number; deslocamento?: number } = {}) {
       const p = new URLSearchParams();
       if (filtro.q) p.set('q', filtro.q);
+      for (const produto of filtro.produtoIds ?? []) p.append('produtoId', produto);
       return chamar<SaldoEstoque[]>(`/estoque/saldos${paginacao(p, filtro.limite, filtro.deslocamento)}`);
     },
     saldo: (produtoId: string) => chamar<SaldoEstoque>(`/estoque/saldos/${id(produtoId)}`),

@@ -1,12 +1,13 @@
-import { ErroApi, type DadosEmbalagem, type EmbalagemProduto, type NovoProduto, type PrecoHistorico, type Produto, type Unidade } from '@mercadinho/contracts';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { coresDoTexto } from '../layout/cores';
+import { ErroApi, type BuscaProdutos, type DadosEmbalagem, type EmbalagemProduto, type FiltroEstoque, type NovoProduto, type OrdemProdutos, type PrecoHistorico, type Produto, type SaldoEstoque, type Unidade } from '@mercadinho/contracts';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Janela } from '../layout/Janela';
 import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoProdutos {
-  buscar: (filtro: { q?: string; incluirInativos?: boolean; limite?: number; deslocamento?: number }) => Promise<Produto[]>;
+  buscar: (filtro: BuscaProdutos) => Promise<Produto[]>;
+  resumo: (filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque'>) => Promise<{ total: number }>;
+  saldos: (produtoIds: string[]) => Promise<SaldoEstoque[]>;
   criar: (produto: NovoProduto) => Promise<Produto>;
   atualizar: (id: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) => Promise<Produto>;
   alterarPreco: (id: string, preco: number, motivo?: string) => Promise<Produto>;
@@ -27,6 +28,17 @@ export function lerFator(texto: string): number | null {
   const n = Number(t);
   return n > 0 ? n : null;
 }
+const numero = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+
+/** Situação em texto e ícone (não depende de cor). Sem saldo lido, não afirma nada sobre o estoque. */
+function situacao(p: Produto, s: SaldoEstoque | undefined): { texto: string; tom: string } {
+  if (!p.ativo) return { texto: '⏸ Inativo', tom: '' };
+  if (!s) return { texto: '✔ Ativo', tom: ' gestao__etiqueta--ok' };
+  if (s.quantidade <= 0) return { texto: '✖ Esgotado', tom: ' gestao__etiqueta--erro' };
+  if (s.quantidade < s.estoqueMinimo) return { texto: '⚠ Abaixo do mínimo', tom: ' gestao__etiqueta--alerta' };
+  return { texto: '✔ Normal', tom: ' gestao__etiqueta--ok' };
+}
+
 const separarCodigos = (texto: string): string[] => [...new Set(texto.split(/[\s,;]+/).map((c) => c.trim()).filter(Boolean))];
 
 /**
@@ -39,14 +51,53 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
   const [ok, setOk] = useState<string | null>(null);
   const [selecionado, setSelecionado] = useState<Produto | null>(null);
   const [novo, setNovo] = useState(false);
+  const [estoque, setEstoque] = useState<FiltroEstoque | ''>('');
+  const [ordem, setOrdem] = useState<OrdemProdutos>('DESCRICAO');
+  const [total, setTotal] = useState<number | null>(null);
+  const [saldos, setSaldos] = useState<Map<string, SaldoEstoque>>(new Map());
+  const [semSaldo, setSemSaldo] = useState(false);
 
+  const filtro = useMemo(
+    () => ({ q: busca.trim() || undefined, incluirInativos: inativos, ...(estoque ? { estoque } : {}) }),
+    [busca, inativos, estoque],
+  );
   const buscarPagina = useCallback(
-    (limite: number, deslocamento: number) => servico.buscar({ q: busca.trim() || undefined, incluirInativos: inativos, limite, deslocamento }),
-    [servico, busca, inativos],
+    (limite: number, deslocamento: number) => servico.buscar({ ...filtro, ...(ordem === 'DESCRICAO' ? {} : { ordem }), limite, deslocamento }),
+    [servico, filtro, ordem],
   );
   const pagina = useListaPaginada(buscarPagina);
   const { lista } = pagina;
   const erro = pagina.falha ? mensagem(pagina.falha) : null;
+
+  useEffect(() => {
+    let vivo = true;
+    servico.resumo(filtro).then((r) => vivo && setTotal(r.total), () => vivo && setTotal(null));
+    return () => {
+      vivo = false;
+    };
+  }, [servico, filtro, lista]);
+
+  useEffect(() => {
+    if (!lista?.length) return;
+    let vivo = true;
+    const ids = lista.map((p) => p.id);
+    const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
+    Promise.all(lotes.map((l) => servico.saldos(l))).then(
+      (respostas) => {
+        if (!vivo) return;
+        setSaldos(new Map(respostas.flat().map((s) => [s.produtoId, s])));
+        setSemSaldo(false);
+      },
+      () => {
+        if (!vivo) return;
+        setSaldos(new Map());
+        setSemSaldo(true);
+      },
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [servico, lista]);
 
   const aoSalvar = (p: Produto, texto: string) => {
     setOk(texto);
@@ -73,6 +124,22 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
           Buscar (descrição, SKU ou código)
           <input value={busca} onChange={(e) => setBusca(e.target.value)} autoComplete="off" />
         </label>
+        <label>
+          Estoque
+          <select value={estoque} onChange={(e) => setEstoque(e.target.value as FiltroEstoque | '')}>
+            <option value="">Todos</option>
+            <option value="BAIXO">Abaixo do mínimo</option>
+            <option value="ESGOTADO">Esgotados</option>
+          </select>
+        </label>
+        <label>
+          Ordenar por
+          <select value={ordem} onChange={(e) => setOrdem(e.target.value as OrdemProdutos)}>
+            <option value="DESCRICAO">Nome</option>
+            <option value="PRECO">Menor preço</option>
+            <option value="SALDO">Menor saldo</option>
+          </select>
+        </label>
         <label className="gestao__marca">
           <input type="checkbox" checked={inativos} onChange={(e) => setInativos(e.target.checked)} /> Mostrar inativos
         </label>
@@ -93,31 +160,63 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
       ) : lista.length === 0 ? (
         <p>Nenhum produto encontrado.</p>
       ) : (
-        <ul className="gestao__cartoes" aria-label="Lista de produtos">
-          {lista.map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                className="gestao__cartao"
-                onClick={() => {
-                  setSelecionado(p);
-                  setNovo(false);
-                  setOk(null);
-                }}
-              >
-                <span className="gestao__foto" aria-hidden="true" style={coresDoTexto(p.descricao)}>
-                  {p.descricao.trim().charAt(0).toUpperCase()}
-                </span>
-                <strong>{p.descricao}</strong>
-                <span className="gestao__sku">{p.sku}</span>
-                <span className="gestao__preco">
-                  {reais(p.preco)} <small>/ {p.unidade}</small>
-                </span>
-                <span className={p.ativo ? 'gestao__etiqueta gestao__etiqueta--ok' : 'gestao__etiqueta'}>{p.ativo ? '✔ Ativo' : '⏸ Inativo'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {total !== null && (
+            <p className="gestao__dica" aria-live="polite">
+              {total === 1 ? '1 produto' : `${numero(total)} produtos`}
+            </p>
+          )}
+          {semSaldo && (
+            <p role="alert" className="estado estado--alerta">
+              ⚠ Não foi possível ler o saldo do estoque. Os produtos aparecem sem saldo e sem mínimo.
+            </p>
+          )}
+          <table className="tabela-produtos" aria-label="Lista de produtos">
+            <thead>
+              <tr>
+                <th scope="col">Produto</th>
+                <th scope="col">Saldo</th>
+                <th scope="col">Mínimo</th>
+                <th scope="col">Preço</th>
+                <th scope="col">Situação</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lista.map((p) => {
+                const saldo = saldos.get(p.id);
+                const { texto, tom } = situacao(p, saldo);
+                return (
+                  <tr key={p.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className="gestao__link tabela-produtos__nome"
+                        onClick={() => {
+                          setSelecionado(p);
+                          setNovo(false);
+                          setOk(null);
+                        }}
+                      >
+                        {p.descricao}
+                      </button>
+                      <span className="gestao__sku">
+                        {p.sku}
+                        {p.codigos[0] ? ` · ${p.codigos[0].codigo}` : ''}
+                        {p.codigos.length > 1 ? ` (+${p.codigos.length - 1})` : ''}
+                      </span>
+                    </td>
+                    <td data-rotulo="Saldo" className="num">{saldo ? `${numero(saldo.quantidade)} ${p.unidade}` : '—'}</td>
+                    <td data-rotulo="Mínimo" className="num">{saldo && saldo.estoqueMinimo > 0 ? numero(saldo.estoqueMinimo) : '—'}</td>
+                    <td data-rotulo="Preço" className="num">{reais(p.preco)}</td>
+                    <td>
+                      <span className={`gestao__etiqueta${tom}`}>{texto}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
       )}
       <AvisoListaParcial pagina={pagina} nome="produtos" />
 

@@ -2,6 +2,8 @@ package br.com.mercadinho.api.catalogo;
 
 import br.com.mercadinho.api.acesso.Acesso;
 import br.com.mercadinho.api.acesso.Permissao;
+import br.com.mercadinho.api.catalogo.CatalogoService.FiltroEstoque;
+import br.com.mercadinho.api.catalogo.CatalogoService.Ordem;
 import br.com.mercadinho.api.catalogo.CatalogoService.PrecoHistorico;
 import br.com.mercadinho.api.catalogo.CatalogoService.Produto;
 import io.swagger.v3.oas.annotations.Operation;
@@ -69,6 +71,13 @@ public class CatalogoController {
     private static final Set<Permissao> LEITURA = Set.of(
             Permissao.CATALOGO_GERENCIAR, Permissao.PDV_OPERAR, Permissao.ESTOQUE_MOVIMENTAR, Permissao.CONTAGEM_REGISTRAR);
 
+    /** Filtrar ou ordenar pelo estoque revela saldo: exige as permissões de consulta de saldo (o caixa fica de fora). */
+    private static final Set<Permissao> LEITURA_ESTOQUE = Set.of(Permissao.CATALOGO_GERENCIAR, Permissao.ESTOQUE_MOVIMENTAR,
+            Permissao.CONTAGEM_REGISTRAR, Permissao.AJUSTE_APROVAR, Permissao.RELATORIO_CONSULTAR);
+
+    public record Resumo(long total) {
+    }
+
     private final Acesso acesso;
     private final CatalogoService catalogo;
 
@@ -82,10 +91,28 @@ public class CatalogoController {
     public List<Produto> buscar(@PathVariable UUID lojaId,
                                 @RequestParam(required = false) String q,
                                 @RequestParam(defaultValue = "false") boolean incluirInativos,
+                                @RequestParam(required = false) FiltroEstoque estoque,
+                                @RequestParam(defaultValue = "DESCRICAO") Ordem ordem,
                                 @RequestParam(defaultValue = "50") int limite,
                                 @RequestParam(defaultValue = "0") int deslocamento) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return catalogo.buscar(lojaId, q, incluirInativos, limite, deslocamento);
+        if (estoque != null || ordem == Ordem.SALDO) {
+            acesso.exigirAlguma(lojaId, LEITURA_ESTOQUE);
+        }
+        return catalogo.buscar(lojaId, q, incluirInativos, estoque, ordem, limite, deslocamento);
+    }
+
+    @GetMapping("/resumo")
+    @Operation(summary = "Total de produtos que a busca com o mesmo filtro alcança")
+    public Resumo resumo(@PathVariable UUID lojaId,
+                         @RequestParam(required = false) String q,
+                         @RequestParam(defaultValue = "false") boolean incluirInativos,
+                         @RequestParam(required = false) FiltroEstoque estoque) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        if (estoque != null) {
+            acesso.exigirAlguma(lojaId, LEITURA_ESTOQUE);
+        }
+        return new Resumo(catalogo.contar(lojaId, q, incluirInativos, estoque));
     }
 
     @GetMapping("/codigo/{codigo}")

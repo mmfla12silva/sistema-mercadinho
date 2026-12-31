@@ -293,6 +293,57 @@ class CatalogoIntegracaoTest {
         if (sku != null) r.andExpect(jsonPath("$[0].sku").value(sku));
     }
 
+    // ---------- MERC-REV-023: listagem operacional com saldo, mínimo, filtro e ordem ----------
+
+    @Test
+    void listagemFiltraEOrdenaPeloEstoqueEContaOsResultados() throws Exception {
+        String normal = criar(gerente, loja1, "N-1", "Normal", "UN", "3.00").get("id").asText();
+        String baixo = criar(gerente, loja1, "B-1", "Baixo", "UN", "9.00").get("id").asText();
+        String zerado = criar(gerente, loja1, "Z-1", "Zerado", "UN", "1.00").get("id").asText();
+        estoque(loja1, normal, "20", "5");
+        estoque(loja1, baixo, "2", "5");
+
+        assertThat(skus("")).containsExactly("B-1", "N-1", "Z-1");
+        assertThat(skus("?estoque=BAIXO")).containsExactly("B-1");
+        assertThat(skus("?estoque=ESGOTADO")).containsExactly("Z-1");
+        assertThat(skus("?ordem=PRECO")).containsExactly("Z-1", "N-1", "B-1");
+        assertThat(skus("?ordem=SALDO")).containsExactly("Z-1", "B-1", "N-1");
+
+        listar(gerente, "/resumo").andExpect(status().isOk()).andExpect(jsonPath("$.total").value(3));
+        listar(gerente, "/resumo?estoque=BAIXO").andExpect(jsonPath("$.total").value(1));
+        listar(gerente, "/resumo?q=zera").andExpect(jsonPath("$.total").value(1));
+
+        mvc.perform(get("/api/v1/lojas/{l}/estoque/saldos?produtoId={a}&produtoId={b}", loja1, baixo, zerado)
+                        .header("Authorization", "Bearer " + gerente))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].quantidade").value(2.0)).andExpect(jsonPath("$[0].estoqueMinimo").value(5.0))
+                .andExpect(jsonPath("$[1].quantidade").value(0)).andExpect(jsonPath("$[1].estoqueMinimo").value(0));
+    }
+
+    @Test
+    void operadorDeCaixaNaoFiltraNemOrdenaPeloEstoque() throws Exception {
+        String caixa = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
+        listar(caixa, "").andExpect(status().isOk());
+        listar(caixa, "?estoque=BAIXO").andExpect(status().isForbidden());
+        listar(caixa, "?ordem=SALDO").andExpect(status().isForbidden());
+        listar(caixa, "/resumo?estoque=ESGOTADO").andExpect(status().isForbidden());
+        listar(gerente, "?ordem=OUTRA").andExpect(status().isBadRequest());
+    }
+
+    ResultActions listar(String token, String sufixo) throws Exception {
+        return mvc.perform(get("/api/v1/lojas/" + loja1 + "/produtos" + sufixo).header("Authorization", "Bearer " + token));
+    }
+
+    List<String> skus(String sufixo) throws Exception {
+        return corpo(listar(gerente, sufixo).andExpect(status().isOk())).findValuesAsText("sku");
+    }
+
+    void estoque(UUID loja, String produto, String saldo, String minimo) {
+        jdbc.update("insert into estoque_saldo (produto_id, loja_id, quantidade) values (?::uuid, ?, ?::numeric)", produto, loja, saldo);
+        jdbc.update("insert into produto_estoque_politica (produto_id, loja_id, estoque_minimo, atualizado_por) "
+                + "values (?::uuid, ?, ?::numeric, (select usuario_id from vinculo_loja where loja_id = ? limit 1))", produto, loja, minimo, loja);
+    }
+
     ResultActions alterarPreco(String id, String preco, String motivo) throws Exception {
         return alterarComToken(gerente, loja1, id, preco, motivo);
     }

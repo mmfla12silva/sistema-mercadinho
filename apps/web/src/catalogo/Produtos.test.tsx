@@ -10,6 +10,8 @@ const arroz = { id: 'p1', sku: 'ARR1', descricao: 'Arroz 5kg', unidade: 'UN', pr
 function montar(extra: Partial<ServicoProdutos> = {}) {
   const servico: ServicoProdutos = {
     buscar: vi.fn(async () => [arroz]),
+    resumo: vi.fn(async () => ({ total: 1 })),
+    saldos: vi.fn(async () => [{ produtoId: 'p1', sku: 'ARR1', descricao: 'Arroz 5kg', unidade: 'UN' as const, quantidade: 2, estoqueMinimo: 5 }]),
     criar: vi.fn(async (p) => ({ ...arroz, id: 'p2', sku: p.sku, descricao: p.descricao })),
     atualizar: vi.fn(async (_id, d) => ({ ...arroz, ...d })),
     alterarPreco: vi.fn(async (_id, preco) => ({ ...arroz, preco })),
@@ -26,6 +28,34 @@ function montar(extra: Partial<ServicoProdutos> = {}) {
 const preencher = (rotulo: RegExp | string, valor: string) => fireEvent.change(screen.getByLabelText(rotulo), { target: { value: valor } });
 
 describe('Produtos', () => {
+  // MERC-REV-023 (#93): listagem em tabela com código, saldo, mínimo e situação por texto.
+  it('mostra em tabela o código, o saldo, o mínimo, a situação e o total de produtos', async () => {
+    const servico = montar();
+    const tabela = await screen.findByRole('table', { name: 'Lista de produtos' });
+    await waitFor(() => expect(tabela.textContent).toMatch(/Abaixo do mínimo/));
+    const linha = screen.getByRole('button', { name: 'Arroz 5kg' }).closest('tr')!;
+    expect([...linha.cells].map((c) => c.textContent!.replace(/\u00a0/g, ' '))).toEqual(['Arroz 5kgARR1 · 7891', '2 UN', '5', 'R$ 25,90', '⚠ Abaixo do mínimo']);
+    expect(screen.getByText('1 produto')).toBeTruthy();
+    expect(servico.saldos).toHaveBeenCalledWith(['p1']);
+  });
+
+  it('filtra por situação do estoque e ordena', async () => {
+    const servico = montar();
+    await screen.findByRole('table', { name: 'Lista de produtos' });
+    preencher('Estoque', 'BAIXO');
+    preencher('Ordenar por', 'SALDO');
+    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, estoque: 'BAIXO', ordem: 'SALDO', limite: 51, deslocamento: 0 }));
+    expect(servico.resumo).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, estoque: 'BAIXO' });
+  });
+
+  it('saldo indisponível não esconde a lista nem finge estoque zero', async () => {
+    montar({ saldos: vi.fn().mockRejectedValue(new Error('rede')) });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/saldo/i));
+    const linha = screen.getByRole('button', { name: 'Arroz 5kg' }).closest('tr')!;
+    expect(linha.textContent).not.toMatch(/Esgotado/);
+    expect(linha.cells[1]!.textContent).toBe('—');
+  });
+
   it('lista os produtos e busca por texto incluindo inativos', async () => {
     const servico = montar();
     expect(await screen.findByText('Arroz 5kg')).toBeTruthy();
@@ -147,7 +177,7 @@ describe('Produtos: lista maior que uma página', () => {
   const todos = Array.from({ length: 133 }, (_, i) => ({ ...arroz, id: `n${i}`, sku: `S${i}`, descricao: `Produto ${String(i + 1).padStart(3, '0')}` }));
   // Como a API: corta no limite pedido (máximo 200) a partir do deslocamento.
   const paginada = () => vi.fn<ServicoProdutos['buscar']>(async ({ limite = 50, deslocamento = 0 }) => todos.slice(deslocamento, deslocamento + Math.min(limite, 200)));
-  const cartoes = () => screen.getByRole('list', { name: 'Lista de produtos' }).children.length;
+  const cartoes = () => screen.getByRole('table', { name: 'Lista de produtos' }).querySelectorAll('tbody tr').length;
   const carregarMais = async (esperados: number) => {
     fireEvent.click(await screen.findByRole('button', { name: 'Carregar mais' }));
     await waitFor(() => expect(cartoes()).toBe(esperados));
