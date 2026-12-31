@@ -5,8 +5,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { garantirConfiguracao, iniciarApiLocal, lerConfiguracao } from './api-local';
 import { arquivoDaInterface } from './arquivos';
+import { assistirConfiguracao, mostrarInicializacao } from './assistente';
 import { criarCofreDeSessao } from './cofre';
 import { criarControleApi } from './controle-api';
+import { apagarSenhaInicial, explicarFalha, precisaConfigurar } from './provisionar';
 import {
   CABECALHOS_NAO_ENCAMINHADOS,
   CANAIS,
@@ -173,6 +175,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   let apiLocal: ReturnType<typeof criarControleApi> | undefined;
+  let preparando = false;
   app.on('before-quit', (evento) => {
     if (!apiLocal) return;
     evento.preventDefault();
@@ -252,15 +255,6 @@ if (!app.requestSingleInstanceLock()) {
     const sistema = montarSistema(pacote, dados, local,
       externa ? 'API compartilhada: atalhos locais indisponíveis' : 'Sem API embutida: atalhos locais indisponíveis');
     apiLocal = sistema.controle;
-    if (sistema.controle) {
-      try {
-        await sistema.controle.reiniciar();
-        sistema.marcarNoAr();
-      } catch (erro) {
-        // A janela abre assim mesmo, para o menu Sistema permitir corrigir a configuração e tentar de novo.
-        await avisar(`${erro instanceof Error ? erro.message : 'Falha ao iniciar a API local.'}\n\nCorrija em Sistema > Abrir configurações e use Sistema > Reiniciar API local.\n\nPasta: ${dados}`);
-      }
-    }
     const controle = sistema.controle;
     const obterApi = controle ? () => controle.url() : () => urlFixa;
     // Sem permissões de dispositivo para o renderer (câmera, geolocalização etc.).
@@ -268,7 +262,33 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     registrarInterface(obterApi);
     registrarIpc(obterApi, config);
-    criarJanela();
+    if (sistema.controle) {
+      preparando = true;
+      if (precisaConfigurar(dados) && !(await assistirConfiguracao(dados))) {
+        app.quit();
+        return;
+      }
+      const inicializando = mostrarInicializacao();
+      try {
+        await sistema.controle.reiniciar();
+        sistema.marcarNoAr();
+        try {
+          apagarSenhaInicial(dados);
+        } catch {
+          // Não impede o uso: a senha sai do arquivo na próxima abertura.
+        }
+        criarJanela();
+        inicializando.destroy();
+      } catch (erro) {
+        inicializando.destroy();
+        const registro = path.join(dados, 'api-local.log');
+        const causa = explicarFalha(fs.existsSync(registro) ? fs.readFileSync(registro, 'utf8') : '');
+        // A janela abre assim mesmo, para o menu Sistema permitir corrigir a configuração e tentar de novo.
+        await avisar(`${causa ?? (erro instanceof Error ? erro.message : 'Falha ao iniciar a API local.')}\n\nCorrija em Sistema > Abrir configurações e use Sistema > Reiniciar API local.\n\nPasta: ${dados}`);
+      }
+    }
+    if (!janelaPrincipal) criarJanela();
+    preparando = false;
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) criarJanela();
     });
@@ -278,6 +298,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // Durante a preparação não há janela principal: fechar o assistente não pode encerrar o que vem depois.
+    if (!preparando && process.platform !== 'darwin') app.quit();
   });
 }
