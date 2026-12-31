@@ -318,6 +318,8 @@ main:has(.pdv) { max-width: 92rem; }
 .janela__caixa { box-sizing: border-box; background: #fff; border-radius: 1rem; width: min(34rem, 100%); max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1rem 1.1rem; box-shadow: 0 20px 50px rgb(15 23 42 / 0.4); outline: none; }
 .janela__topo { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
 .janela__topo h3 { margin: 0; }
+/* MERC-REV-005: confirmação de descarte. */
+.contagem__confirmar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.75rem; margin-top: 1rem; }
 .gestao__cartoes > li { min-width: 0; }
 .gestao__cartao--fixo, .gestao__cartao { min-width: 0; overflow-wrap: anywhere; box-sizing: border-box; }
 .gestao__cartao--fixo select { max-width: 100%; }
