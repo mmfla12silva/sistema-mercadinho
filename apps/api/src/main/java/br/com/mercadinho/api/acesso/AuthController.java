@@ -35,7 +35,7 @@ public class AuthController {
     public record UsuarioResumo(UUID id, String nome, String email) {
     }
 
-    public record LojaResumo(UUID id, String nome) {
+    public record LojaResumo(UUID id, String nome, String fuso) {
     }
 
     public record PerfilResumo(UUID id, String nome) {
@@ -90,7 +90,7 @@ public class AuthController {
     private SessaoResposta descrever(SessaoUsuario s) {
         UsuarioResumo usuario = jdbc.sql("select id, nome, email from usuario where id = :id")
                 .param("id", s.usuarioId()).query(UsuarioResumo.class).single();
-        LojaResumo loja = jdbc.sql("select id, nome from loja where id = :id")
+        LojaResumo loja = jdbc.sql("select id, nome, fuso from loja where id = :id")
                 .param("id", s.lojaId()).query(LojaResumo.class).single();
         List<String> permissoes = s.permissoes().stream().map(Enum::name).sorted().toList();
         return new SessaoResposta(usuario, loja, new PerfilResumo(s.perfilId(), s.perfilNome()), permissoes);

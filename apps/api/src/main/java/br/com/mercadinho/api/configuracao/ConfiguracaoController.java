@@ -72,6 +72,9 @@ public class ConfiguracaoController {
     public record LojaRequisicao(@NotBlank @Size(max = 120) String nome) {
     }
 
+    public record FusoRequisicao(@NotBlank @Size(max = 64) String fuso) {
+    }
+
     public record MeioRequisicao(boolean ativo) {
     }
 
@@ -106,6 +109,15 @@ public class ConfiguracaoController {
     public Loja renomear(@PathVariable UUID lojaId, @Valid @RequestBody LojaRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
         return configuracao.renomear(sessao, r.nome());
+    }
+
+    @PutMapping("/fuso")
+    @Operation(summary = "Altera o fuso horário da loja (um dos fusos do Brasil; 400 FUSO_INVALIDO). Define o dia de vendas, "
+            + "relatórios, vencimentos e validade, inclusive na consulta de datas passadas; fechamentos já gravados não mudam. "
+            + "Auditado")
+    public Loja definirFuso(@PathVariable UUID lojaId, @Valid @RequestBody FusoRequisicao r) {
+        var sessao = acesso.exigir(lojaId, Permissao.LOJA_CONFIGURAR);
+        return configuracao.definirFuso(sessao, r.fuso());
     }
 
     @PutMapping("/politica")

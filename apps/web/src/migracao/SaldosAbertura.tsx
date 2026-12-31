@@ -9,6 +9,7 @@ import {
   type TipoSaldoAbertura,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { hojeNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
 import { useChavePorConteudo } from '../financeiro/ContasReceber';
@@ -32,10 +33,7 @@ const mensagem = (e: unknown): string =>
 const reais = (v: number | null | undefined) => (v === null || v === undefined ? '—' : formatarMoeda(paraCentavos(v)));
 const dia = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
 const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const hoje = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const hoje = () => hojeNaLoja();
 
 const TIPOS: Record<TipoSaldoAbertura, string> = {
   RECEBER_FIADO: 'Fiado a receber',

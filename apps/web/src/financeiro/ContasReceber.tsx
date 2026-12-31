@@ -18,6 +18,7 @@ import {
   type VendaRegistrada,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { hojeNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 import { novaChaveOperacao } from '../pdv/venda';
@@ -771,7 +772,7 @@ function FormResolucao({
   );
 }
 
-export const hojeIso = () => new Date().toLocaleDateString('sv-SE');
+export const hojeIso = () => hojeNaLoja();
 /** Soma meses a uma data AAAA-MM-DD, mantendo o dia ou o último dia do mês de destino. */
 export function somarMeses(iso: string, meses: number): string {
   const [a, m, d] = iso.split('-').map(Number) as [number, number, number];

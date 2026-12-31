@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.financeiro;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.comum.NegocioException;
@@ -19,7 +20,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -124,20 +124,20 @@ public class ContaPagarService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
     private final PeriodoFinanceiro periodos;
 
     public ContaPagarService(JdbcClient jdbc, AuditoriaService auditoria, PeriodoFinanceiro periodos,
-                             @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                             FusoDaLoja fusos) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.periodos = periodos;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     /** O dia da loja: define atraso e o limite da data de pagamento. */
-    public LocalDate hoje() {
-        return LocalDate.now(fuso);
+    public LocalDate hoje(UUID lojaId) {
+        return fusos.hoje(lojaId);
     }
 
     // ---------- gerar a obrigação ----------
@@ -236,7 +236,7 @@ public class ContaPagarService {
                         "Fornecedor não encontrado nesta loja.");
             }
         }
-        if (competencia != null && competencia.isAfter(hoje())) {
+        if (competencia != null && competencia.isAfter(hoje(lojaId))) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "COMPETENCIA_FUTURA",
                     "A competência da despesa não pode ser futura.");
         }
@@ -359,7 +359,7 @@ public class ContaPagarService {
                     "Meio de pagamento inválido; use um destes: " + String.join(", ", new java.util.TreeSet<>(MEIOS)) + ".");
         }
         String obs = EstoqueService.vazioParaNulo(observacao, 200, "OBSERVACAO_INVALIDA");
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         LocalDate dia = data == null ? hoje : data;
         if (parcelaId == null) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PARCELA_OBRIGATORIA", "Informe a parcela.");
@@ -440,7 +440,7 @@ public class ContaPagarService {
                                                chave_operacao, impressao, baixa_origem_id, operador_id)
                 values (:id, :l, :c, :p, 'ESTORNO', :v, :d, :obs, :chave, :imp, :o, :u)
                 """).param("id", id).param("l", lojaId).param("c", contaId).param("p", origem.parcelaId())
-                .param("v", origem.valor()).param("d", hoje()).param("obs", mot).param("chave", chaveNorm)
+                .param("v", origem.valor()).param("d", hoje(lojaId)).param("obs", mot).param("chave", chaveNorm)
                 .param("imp", impressao).param("o", baixaId).param("u", ator.usuarioId()).update();
         jdbc.sql("update conta_pagar_parcela set valor_pago = valor_pago - :v where id = :p and loja_id = :l")
                 .param("v", origem.valor()).param("p", origem.parcelaId()).param("l", lojaId).update();
@@ -470,7 +470,7 @@ public class ContaPagarService {
     public Conta obter(UUID lojaId, UUID id) {
         ContaLinha c = jdbc.sql(SELECT_CONTA + " where c.id = :id and c.loja_id = :l").param("id", id)
                 .param("l", lojaId).query(ContaLinha.class).optional().orElseThrow(ContaPagarService::naoEncontrada);
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         List<Parcela> parcelas = jdbc.sql("""
                 select id, numero, vencimento, valor, valor_pago from conta_pagar_parcela
                 where conta_id = :c and loja_id = :l order by numero
@@ -531,7 +531,7 @@ public class ContaPagarService {
      */
     @Transactional(readOnly = true)
     public Fluxo fluxo(UUID lojaId, LocalDate de, LocalDate ate) {
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         LocalDate inicio = de == null ? hoje : de;
         LocalDate fim = ate == null ? inicio.plusDays(30) : ate;
         if (fim.isBefore(inicio)) {

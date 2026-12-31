@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.conciliacao;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.comum.NegocioException;
@@ -16,7 +17,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -113,13 +113,13 @@ public class ConciliacaoService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
     public ConciliacaoService(JdbcClient jdbc, AuditoriaService auditoria,
-                              @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                              FusoDaLoja fusos) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     // ---------- importação ----------
@@ -304,7 +304,7 @@ public class ConciliacaoService {
                                   where t.loja_id = p.loja_id and t.tipo = 'VENDA' and t.meio = p.meio
                                     and lower(t.referencia_externa) = lower(p.referencia_externa))
                 order by v.criado_em, p.id
-                """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fuso.getId())
+                """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fusos.de(lojaId).getId())
                 .query(PagamentoSemRetorno.class).list();
 
         List<TentativaCartaoPendente> tentativas = jdbc.sql("""

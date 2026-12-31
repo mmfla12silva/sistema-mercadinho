@@ -12,6 +12,7 @@ import {
   type TipoSolicitacaoTitular,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { hojeNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
 
 /** Operações usadas pela tela (`clientePrivacidade` e a busca de `clienteClientes`). */
@@ -42,10 +43,7 @@ const mensagem = (e: unknown): string =>
   e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.';
 const dia = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const hoje = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const hoje = () => hojeNaLoja();
 
 const TIPOS: Record<TipoSolicitacaoTitular, string> = {
   ACESSO: 'Acesso aos dados',

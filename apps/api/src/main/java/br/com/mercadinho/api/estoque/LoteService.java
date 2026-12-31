@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.estoque;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.catalogo.Unidade;
@@ -16,7 +17,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -88,23 +88,23 @@ public class LoteService {
 
     private final JdbcClient jdbc;
     private final AuditoriaService auditoria;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
     public LoteService(JdbcClient jdbc, AuditoriaService auditoria,
-                       @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                       FusoDaLoja fusos) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     /** O dia da loja: a validade vale até o fim do dia indicado. */
-    public LocalDate hoje() {
-        return LocalDate.now(fuso);
+    public LocalDate hoje(UUID lojaId) {
+        return fusos.hoje(lojaId);
     }
 
     /** Início do dia (no fuso da loja) como instante, para filtrar movimentos por data. */
-    public OffsetDateTime inicioDoDia(LocalDate dia) {
-        return dia.atStartOfDay(fuso).toOffsetDateTime();
+    public OffsetDateTime inicioDoDia(UUID lojaId, LocalDate dia) {
+        return dia.atStartOfDay(fusos.de(lojaId)).toOffsetDateTime();
     }
 
     // ---------- política ----------
@@ -241,7 +241,7 @@ public class LoteService {
             quantidades.forEach(q -> resultado.add(List.of()));
             return resultado;
         }
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         BigDecimal[] restante = lotes.stream().map(LoteLinha::quantidade).toArray(BigDecimal[]::new);
         BigDecimal somaLotes = BigDecimal.ZERO;
         for (BigDecimal r : restante) {
@@ -449,7 +449,7 @@ public class LoteService {
                         + lote.quantidade().stripTrailingZeros().toPlainString() + " e a perda pede "
                         + qtd.stripTrailingZeros().toPlainString() + ".");
             }
-            if (motivoNorm.equals("VENCIMENTO") && !vencido(lote, hoje())) {
+            if (motivoNorm.equals("VENCIMENTO") && !vencido(lote, hoje(lojaId))) {
                 throw new NegocioException(HttpStatus.CONFLICT, "LOTE_NAO_VENCIDO",
                         "O lote ainda está dentro da validade; use outro motivo (AVARIA, QUEBRA...).");
             }
@@ -519,7 +519,7 @@ public class LoteService {
             conferirProduto(lojaId, produtoId);
         }
         PoliticaValidade pol = politica(lojaId);
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         return jdbc.sql(SELECT_LOTE + """
                  where l.loja_id = :l and (cast(:p as uuid) is null or l.produto_id = :p)
                    and (:zerados or l.quantidade > 0)
@@ -535,7 +535,7 @@ public class LoteService {
         return jdbc.sql(SELECT_LOTE + " where l.id = :id and l.loja_id = :l").param("id", loteId).param("l", lojaId)
                 .query(LoteBruto.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "LOTE_NAO_ENCONTRADO", "Lote não encontrado."))
-                .paraLote(hoje(), pol.diasAlerta());
+                .paraLote(hoje(lojaId), pol.diasAlerta());
     }
 
     /** Razão do lote: cada movimento que o alterou (recebimento, venda, devolução, perda, ajuste). */
@@ -563,7 +563,7 @@ public class LoteService {
                     "A quantidade deve ser maior que zero, com no máximo 3 casas decimais.");
         }
         boolean bloquear = politica(lojaId).bloquearVencido();
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         List<LoteLinha> lotes = jdbc.sql("""
                 select id, lote, validade, quantidade from estoque_lote
                 where loja_id = :l and produto_id = :p and quantidade > 0

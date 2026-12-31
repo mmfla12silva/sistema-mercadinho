@@ -41,7 +41,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class DashboardIntegracaoTest {
 
     static final String SENHA = "senha-de-teste-123";
-    static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
+    static final ZoneId FUSO = ZoneId.of("America/Cuiaba");
 
     @Container
     @ServiceConnection
@@ -163,7 +163,7 @@ class DashboardIntegracaoTest {
         assertThat(valor(d, "vendas_liquidas")).isEqualByComparingTo("118.00"); // 168,00 + 40,00 (v4, a prazo) - 90,00
         assertThat(valor(d, "numero_vendas")).isEqualByComparingTo("4");
         assertThat(valor(d, "ticket_medio")).isEqualByComparingTo("29.50");     // 118,00 / 4
-        assertThat(d.get("periodo").get("fuso").asText()).isEqualTo("America/Sao_Paulo");
+        assertThat(d.get("periodo").get("fuso").asText()).isEqualTo("America/Cuiaba");
         assertThat(d.get("atualizadoEm").asText()).isNotBlank();
         // as conferências entre as fontes fecham com devolução, cancelamento, estorno e baixa parcial
         assertThat(d.get("conferencias").size()).isGreaterThanOrEqualTo(3);

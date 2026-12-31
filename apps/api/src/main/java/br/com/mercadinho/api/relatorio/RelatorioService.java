@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.relatorio;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.comum.NegocioException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -12,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * turno. Todos leem direto os registros imutáveis do banco (vendas, devoluções, restituições, saldos e
  * fechamentos), sempre filtrados pela loja da sessão, de modo que o total do relatório é a soma dos lançamentos.
  *
- * <p><b>Período:</b> datas inclusivas no fuso da loja ({@code mercadinho.relatorio.fuso}); internamente o intervalo é
+ * <p><b>Período:</b> datas inclusivas no fuso da loja ({@link br.com.mercadinho.api.configuracao.FusoDaLoja}); internamente o intervalo é
  * {@code [de 00:00, ate+1 00:00)}. Venda entra pelo momento em que foi concluída; devolução e cancelamento entram
  * pelo momento do evento, não pelo da venda original; fechamento entra pelo momento em que o turno foi fechado.
  */
@@ -92,11 +92,11 @@ public class RelatorioService {
     }
 
     private final JdbcClient jdbc;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
-    public RelatorioService(JdbcClient jdbc, @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+    public RelatorioService(JdbcClient jdbc, FusoDaLoja fusos) {
         this.jdbc = jdbc;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     // ---------- período ----------
@@ -104,7 +104,7 @@ public class RelatorioService {
     record Intervalo(Periodo periodo, OffsetDateTime inicio, OffsetDateTime fim) {
     }
 
-    Intervalo intervalo(LocalDate de, LocalDate ate) {
+    Intervalo intervalo(UUID lojaId, LocalDate de, LocalDate ate) {
         if (de == null || ate == null) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PERIODO_OBRIGATORIO", "Informe as datas inicial e final do período.");
         }
@@ -115,6 +115,7 @@ public class RelatorioService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PERIODO_MUITO_LONGO",
                     "O período máximo é de " + MAXIMO_DIAS + " dias. Divida a consulta.");
         }
+        ZoneId fuso = fusos.de(lojaId);
         return new Intervalo(new Periodo(de, ate, fuso.getId()),
                 de.atStartOfDay(fuso).toOffsetDateTime(), ate.plusDays(1).atStartOfDay(fuso).toOffsetDateTime());
     }
@@ -126,7 +127,7 @@ public class RelatorioService {
     // ---------- vendas ----------
 
     public RelatorioVendas vendas(UUID lojaId, LocalDate de, LocalDate ate) {
-        Intervalo iv = intervalo(de, ate);
+        Intervalo iv = intervalo(lojaId, de, ate);
 
         record Soma(long quantidade, BigDecimal subtotal, BigDecimal desconto, BigDecimal total) {
         }
@@ -197,7 +198,7 @@ public class RelatorioService {
         jdbc.sql("""
                 select (criado_em at time zone :fuso)::date as dia, count(*) as quantidade, sum(total) as valor
                 from venda where loja_id = :l and criado_em >= :ini and criado_em < :fim group by 1
-                """).param("fuso", fuso.getId()).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim())
+                """).param("fuso", iv.periodo().fuso()).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim())
                 .query(DiaVenda.class).list().forEach(r -> {
                     dias.computeIfAbsent(r.dia(), k -> novoDia())[0] = r.valor();
                     quantidades.put(r.dia(), r.quantidade());
@@ -205,7 +206,7 @@ public class RelatorioService {
         jdbc.sql("""
                 select (criado_em at time zone :fuso)::date as dia, sum(valor_total) as valor
                 from venda_devolucao where loja_id = :l and criado_em >= :ini and criado_em < :fim group by 1
-                """).param("fuso", fuso.getId()).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim())
+                """).param("fuso", iv.periodo().fuso()).param("l", lojaId).param("ini", iv.inicio()).param("fim", iv.fim())
                 .query(DiaDev.class).list().forEach(r -> dias.computeIfAbsent(r.dia(), k -> novoDia())[1] = r.valor());
         List<LinhaDia> porDia = new ArrayList<>();
         dias.forEach((dia, valores) -> porDia.add(new LinhaDia(dia, quantidades.getOrDefault(dia, 0L), valores[0],
@@ -253,7 +254,7 @@ public class RelatorioService {
     // ---------- fechamentos ----------
 
     public RelatorioFechamentos fechamentos(UUID lojaId, LocalDate de, LocalDate ate) {
-        Intervalo iv = intervalo(de, ate);
+        Intervalo iv = intervalo(lojaId, de, ate);
         List<LinhaFechamento> linhas = jdbc.sql("""
                 select f.id as fechamento_id, f.turno_id, t.terminal, f.operador_id, u.nome as operador,
                        t.aberto_em, f.fechado_em, f.fundo_inicial, f.total_vendas as vendas_dinheiro,

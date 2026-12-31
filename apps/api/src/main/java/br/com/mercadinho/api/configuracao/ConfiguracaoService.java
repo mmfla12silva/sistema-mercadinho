@@ -75,7 +75,7 @@ public class ConfiguracaoService {
     public record Terminal(UUID id, String codigo, String nome, boolean ativo, OffsetDateTime criadoEm) {
     }
 
-    public record Loja(UUID id, String nome) {
+    public record Loja(UUID id, String nome, String fuso) {
     }
 
     public record Configuracao(Loja loja, Politica politica, List<MeioPagamento> meiosPagamento,
@@ -101,7 +101,7 @@ public class ConfiguracaoService {
     }
 
     public Loja loja(UUID lojaId) {
-        return jdbc.sql("select id, nome from loja where id = :l").param("l", lojaId).query(Loja.class).optional()
+        return jdbc.sql("select id, nome, fuso from loja where id = :l").param("l", lojaId).query(Loja.class).optional()
                 .orElseThrow(() -> new NegocioException(HttpStatus.NOT_FOUND, "LOJA_NAO_ENCONTRADA", "Loja não encontrada."));
     }
 
@@ -387,6 +387,23 @@ public class ConfiguracaoService {
             jdbc.sql("update loja set nome = :n where id = :l").param("n", n).param("l", lojaId).update();
             auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_NOME_ALTERADO", "LOJA", lojaId.toString(),
                     "nome: '" + anterior + "' -> '" + n + "'");
+        }
+        return loja(lojaId);
+    }
+
+    /** Troca o fuso da loja. Passa a valer na hora para vendas, relatórios, vencimentos e validade. */
+    @Transactional
+    public Loja definirFuso(SessaoUsuario ator, String fuso) {
+        UUID lojaId = ator.lojaId();
+        if (fuso == null || !FusoDaLoja.ACEITOS.contains(fuso)) {
+            throw new NegocioException(HttpStatus.BAD_REQUEST, "FUSO_INVALIDO", "Escolha um dos fusos horários do Brasil.");
+        }
+        travarLoja(lojaId);
+        String anterior = loja(lojaId).fuso();
+        if (!anterior.equals(fuso)) {
+            jdbc.sql("update loja set fuso = :f where id = :l").param("f", fuso).param("l", lojaId).update();
+            auditoria.registrar(lojaId, ator.usuarioId(), "LOJA_FUSO_ALTERADO", "LOJA", lojaId.toString(),
+                    "fuso: '" + anterior + "' -> '" + fuso + "'");
         }
         return loja(lojaId);
     }

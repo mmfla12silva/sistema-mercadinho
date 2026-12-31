@@ -8,6 +8,7 @@ import {
   type TransacaoConciliacao,
 } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { mesCorrenteNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
 
@@ -21,7 +22,6 @@ export interface ServicoConciliacao {
 
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
 const dia = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
-const isoDia = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.');
 
 const MEIOS: Record<MeioConciliacao, string> = { CARTAO_DEBITO: 'Cartão de débito', CARTAO_CREDITO: 'Cartão de crédito', PIX: 'Pix' };
@@ -32,18 +32,13 @@ const ACOES: Record<AcaoResolucao, string> = {
   ESTORNADA_EXTERNAMENTE: 'Estornada fora do sistema',
 };
 
-function periodoInicial() {
-  const hoje = new Date();
-  return { de: isoDia(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ate: isoDia(hoje) };
-}
-
 /**
  * Conciliação de cartão e Pix (FIN-02): importa o extrato do adquirente (CSV), compara com os pagamentos do PDV e
  * deixa o gestor resolver as pendências com motivo. Só lê o PDV: nunca cobra, baixa estoque nem cria venda. A API é a
  * autoridade; o mesmo conteúdo importado de novo não duplica. Exige conexão.
  */
 export function Conciliacao({ servico, gerenciar }: { servico: ServicoConciliacao; gerenciar: boolean }) {
-  const inicial = periodoInicial();
+  const inicial = mesCorrenteNaLoja();
   const [de, setDe] = useState(inicial.de);
   const [ate, setAte] = useState(inicial.ate);
   const [periodo, setPeriodo] = useState(inicial);

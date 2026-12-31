@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.financeiro;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.comum.NegocioException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -121,17 +121,17 @@ public class ApuracaoFinanceiraService {
     private static final String VENDA_NO_PERIODO = " v.loja_id = :l and v.criado_em >= :ini and v.criado_em < :fim ";
 
     private final JdbcClient jdbc;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
     public ApuracaoFinanceiraService(JdbcClient jdbc,
-                                     @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                                     FusoDaLoja fusos) {
         this.jdbc = jdbc;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     /** O dia da loja: o período só fecha depois que o último dia terminou. */
-    public LocalDate hoje() {
-        return LocalDate.now(fuso);
+    public LocalDate hoje(UUID lojaId) {
+        return fusos.hoje(lojaId);
     }
 
     public static void validarPeriodo(LocalDate de, LocalDate ate) {
@@ -150,6 +150,7 @@ public class ApuracaoFinanceiraService {
     @Transactional(readOnly = true)
     public Apuracao apurar(UUID lojaId, LocalDate de, LocalDate ate) {
         validarPeriodo(de, ate);
+        ZoneId fuso = fusos.de(lojaId);
         Janela j = new Janela(lojaId, de, ate, de.atStartOfDay(fuso).toOffsetDateTime(),
                 ate.plusDays(1).atStartOfDay(fuso).toOffsetDateTime());
         String criterio = jdbc.sql("select criterio_custo from financeiro_politica where loja_id = :l")
@@ -294,7 +295,7 @@ public class ApuracaoFinanceiraService {
                   and id not in (select conta_pagar_id from documento_compra where loja_id = :l and conta_pagar_id is not null)
                   and coalesce(competencia, (criado_em at time zone :fuso)::date) between :de and :ate
                 group by 1 order by 1
-                """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fuso.getId())
+                """).param("l", lojaId).param("de", de).param("ate", ate).param("fuso", fusos.de(lojaId).getId())
                 .query(CategoriaValor.class).list();
         Map<String, BigDecimal> despesaPorClasse = new LinkedHashMap<>();
         List<String> semClasse = new ArrayList<>();
@@ -335,7 +336,7 @@ public class ApuracaoFinanceiraService {
             pendencias.add(new Pendencia("TURNO_ABERTO_NO_PERIODO",
                     "Há " + turnosAbertos + " turno(s) de caixa ainda aberto(s) no período: feche-os para conciliar o numerário."));
         }
-        if (!ate.isBefore(hoje())) {
+        if (!ate.isBefore(hoje(j.lojaId()))) {
             pendencias.add(new Pendencia("PERIODO_NAO_ENCERRADO",
                     "O período inclui hoje ou dias futuros: só se fecha depois do último dia."));
         }

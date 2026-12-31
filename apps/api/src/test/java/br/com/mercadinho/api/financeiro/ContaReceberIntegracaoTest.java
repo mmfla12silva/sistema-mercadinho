@@ -75,7 +75,7 @@ class ContaReceberIntegracaoTest {
         produto = novoProduto(loja1, "10.00", "1000");
         turno1 = abrirTurno(caixa, "PDV-1", "100.00");
         turno2 = abrirTurno(caixa2, "PDV-2", "50.00");
-        hoje = service.hoje();
+        hoje = service.hoje(loja1);
     }
 
     // ---------- critério: venda à vista liquidada não cria saldo em aberto ----------

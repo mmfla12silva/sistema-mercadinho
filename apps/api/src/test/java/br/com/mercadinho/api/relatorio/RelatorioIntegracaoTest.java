@@ -40,7 +40,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class RelatorioIntegracaoTest {
 
     static final String SENHA = "senha-de-teste-123";
-    static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
+    static final ZoneId FUSO = ZoneId.of("America/Cuiaba");
 
     @Container
     @ServiceConnection
@@ -111,7 +111,7 @@ class RelatorioIntegracaoTest {
     void totaisDeVendasBatemComOsLancamentosPorMeioEPorDia() throws Exception {
         mvc.perform(relatorio(gerente, "vendas", hoje, hoje))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.periodo.fuso").value("America/Sao_Paulo"))
+                .andExpect(jsonPath("$.periodo.fuso").value("America/Cuiaba"))
                 .andExpect(jsonPath("$.totais.quantidadeVendas").value(3))
                 .andExpect(jsonPath("$.totais.bruto").value(170.00))
                 .andExpect(jsonPath("$.totais.descontos").value(2.00))
