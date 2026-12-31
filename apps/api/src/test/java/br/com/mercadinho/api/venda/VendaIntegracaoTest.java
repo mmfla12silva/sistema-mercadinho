@@ -38,7 +38,43 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 @SpringBootTest
 @AutoConfigureMockMvc
+@org.springframework.context.annotation.Import(VendaIntegracaoTest.ContagemDeConsultas.class)
 class VendaIntegracaoTest {
+
+    /** Conta os comandos preparados no banco, para a listagem não voltar a consultar venda por venda. */
+    @org.springframework.boot.test.context.TestConfiguration
+    static class ContagemDeConsultas {
+        static final java.util.concurrent.atomic.AtomicInteger CONSULTAS = new java.util.concurrent.atomic.AtomicInteger();
+
+        @org.springframework.context.annotation.Bean
+        static org.springframework.beans.factory.config.BeanPostProcessor contarConsultas() {
+            return new org.springframework.beans.factory.config.BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String nome) {
+                    if (!(bean instanceof javax.sql.DataSource origem)) {
+                        return bean;
+                    }
+                    return new org.springframework.jdbc.datasource.DelegatingDataSource(origem) {
+                        @Override
+                        public java.sql.Connection getConnection() throws java.sql.SQLException {
+                            java.sql.Connection conexao = super.getConnection();
+                            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                                    getClass().getClassLoader(), new Class<?>[] {java.sql.Connection.class}, (p, m, args) -> {
+                                        if (m.getName().equals("prepareStatement")) {
+                                            CONSULTAS.incrementAndGet();
+                                        }
+                                        try {
+                                            return m.invoke(conexao, args);
+                                        } catch (java.lang.reflect.InvocationTargetException e) {
+                                            throw e.getCause();
+                                        }
+                                    });
+                        }
+                    };
+                }
+            };
+        }
+    }
 
     static final String SENHA = "senha-de-teste-123";
 
@@ -460,6 +496,30 @@ class VendaIntegracaoTest {
     }
 
     // ---------- apoio ----------
+
+    @Test
+    void listagemConsultaOBancoEmLoteEMantemItensEPagamentosDeCadaVenda() throws Exception {
+        vender(caixa, "l-1", turno, "[" + item(arroz, "1", null, null) + "]",
+                "[" + pagamento("DINHEIRO", "10.00", null) + "]").andExpect(status().isCreated());
+        int comUma = consultasDaListagem();
+        vender(caixa, "l-2", turno, "[" + item(queijo, "0.5", null, null) + "," + item(arroz, "2", null, null) + "]",
+                "[" + pagamento("PIX", "30.00", "L-2") + "," + pagamento("DINHEIRO", "10.00", null) + "]")
+                .andExpect(status().isCreated());
+        vender(caixa, "l-3", turno, "[" + item(queijo, "1", null, null) + "]",
+                "[" + pagamento("CARTAO_DEBITO", "40.00", "L-3") + "]").andExpect(status().isCreated());
+
+        assertThat(consultasDaListagem()).isEqualTo(comUma).isLessThanOrEqualTo(4);
+        var lista = vendaService.listar(loja1, null, null, null, 50, 0);
+        assertThat(lista).hasSize(3);
+        assertThat(lista).allSatisfy(v -> assertThat(v).isEqualTo(vendaService.obter(loja1, v.id())));
+        assertThat(vendaService.listar(loja2, null, null, null, 50, 0)).isEmpty();
+    }
+
+    private int consultasDaListagem() {
+        ContagemDeConsultas.CONSULTAS.set(0);
+        vendaService.listar(loja1, null, null, null, 50, 0);
+        return ContagemDeConsultas.CONSULTAS.get();
+    }
 
     String item(UUID produto, String qtd, String desconto, String precoEsperado) {
         return "{\"produtoId\":\"" + produto + "\",\"quantidade\":" + qtd
