@@ -138,6 +138,8 @@ describe('App no Desktop (sessão guardada)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
     expect(await screen.findByText('Ana Operadora')).toBeTruthy();
     expect(p.sessao.guardar).toHaveBeenCalledWith({ token: guardada.token, expiraEm: guardada.expiraEm, sessao: sessaoApi });
+    // MERC-REV-022: depois de entrar, o "tudo certo" técnico não ocupa mais o topo das telas
+    expect(screen.queryByText(/API: UP/)).toBeNull();
   });
 
   it('sem rede reabre com a última sessão verificada, avisa e mantém o escopo do operador', async () => {
