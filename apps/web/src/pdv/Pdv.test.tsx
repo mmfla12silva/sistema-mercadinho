@@ -236,3 +236,24 @@ describe('PDV: foco do leitor (UX-02)', () => {
     expect(barra.textContent).toMatch(/Pagamento \(F2\)/);
   });
 });
+
+// MERC-REV-004: com o pagamento aberto, o Tab chegava ao menu e Enter trocava de tela no meio da venda.
+describe('PDV: foco preso nas janelas', () => {
+  it('pagamento deixa a venda e o que está fora do PDV inertes e libera ao fechar', async () => {
+    render(
+      <>
+        <button type="button">Contagem</button>
+        <Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />
+      </>,
+    );
+    await ler('7891000100103');
+    fireEvent.keyDown(campo(), { key: 'F2' });
+    const janela = screen.getByRole('dialog');
+    expect(screen.getByRole('button', { name: 'Contagem' }).hasAttribute('inert')).toBe(true);
+    expect(campo().closest('[inert]')).not.toBeNull();
+    expect(janela.closest('[inert]')).toBeNull();
+    fireEvent.keyDown(janela.firstElementChild!, { key: 'Escape' });
+    expect(document.querySelector('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(campo());
+  });
+});
