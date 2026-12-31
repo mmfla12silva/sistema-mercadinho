@@ -20,6 +20,12 @@ public class TratadorErros {
         return ResponseEntity.status(e.status()).body(new ErroLojaObrigatoria(e.codigo(), e.getMessage(), e.lojas()));
     }
 
+    @ExceptionHandler(br.com.mercadinho.api.acesso.MuitasTentativasException.class)
+    ResponseEntity<ErroResposta> muitasTentativas(br.com.mercadinho.api.acesso.MuitasTentativasException e) {
+        return ResponseEntity.status(e.status()).header("Retry-After", Long.toString(e.segundos()))
+                .body(new ErroResposta(e.codigo(), e.getMessage()));
+    }
+
     @ExceptionHandler(NegocioException.class)
     ResponseEntity<ErroResposta> negocio(NegocioException e) {
         return ResponseEntity.status(e.status()).body(new ErroResposta(e.codigo(), e.getMessage()));

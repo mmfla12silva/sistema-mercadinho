@@ -1,7 +1,10 @@
 package br.com.mercadinho.api.acesso;
 
+import br.com.mercadinho.api.auditoria.AuditoriaService;
+import br.com.mercadinho.api.comum.NegocioException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -52,7 +55,15 @@ public class AuthController {
     private final JdbcClient jdbc;
     private final SessaoService sessoes;
 
-    public AuthController(LoginService login, Acesso acesso, JdbcClient jdbc, SessaoService sessoes) {
+    private final LimiteLoginOrigem limite;
+    private final OrigemRequisicao origem;
+    private final AuditoriaService auditoria;
+
+    public AuthController(LoginService login, Acesso acesso, JdbcClient jdbc, SessaoService sessoes,
+                          LimiteLoginOrigem limite, OrigemRequisicao origem, AuditoriaService auditoria) {
+        this.limite = limite;
+        this.origem = origem;
+        this.auditoria = auditoria;
         this.sessoes = sessoes;
         this.login = login;
         this.acesso = acesso;
@@ -60,10 +71,34 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Login inicial (exige API online); devolve o token Bearer da sessão")
-    public LoginResposta entrar(@Valid @RequestBody LoginRequisicao req) {
-        LoginService.Entrada e = login.entrar(req.email(), req.senha(), req.lojaId());
+    @Operation(summary = "Login inicial (exige API online); devolve o token Bearer da sessão. 429 MUITAS_TENTATIVAS "
+            + "(com Retry-After) quando o endereço acumula falhas demais")
+    public LoginResposta entrar(@Valid @RequestBody LoginRequisicao req, HttpServletRequest pedido) {
+        LoginService.Entrada e = entrarLimitandoOrigem(req, origem.de(pedido));
         return new LoginResposta(e.token(), e.expiraEm(), descrever(sessoes.validar(e.token()).orElseThrow()));
+    }
+
+    /** Só credencial recusada conta para o limite; login certo ou outra resposta devolve a reserva. */
+    private LoginService.Entrada entrarLimitandoOrigem(LoginRequisicao req, String endereco) {
+        try {
+            limite.reservar(endereco);
+        } catch (MuitasTentativasException e) {
+            if (e.primeira()) {
+                auditoria.registrar(null, null, "LOGIN_ORIGEM_BLOQUEADA", "ORIGEM", endereco, "falhas demais");
+            }
+            throw e;
+        }
+        boolean falhou = false;
+        try {
+            return login.entrar(req.email(), req.senha(), req.lojaId());
+        } catch (NegocioException e) {
+            falhou = "CREDENCIAIS_INVALIDAS".equals(e.codigo());
+            throw e;
+        } finally {
+            if (!falhou) {
+                limite.devolver(endereco);
+            }
+        }
     }
 
     @GetMapping("/sessao")
