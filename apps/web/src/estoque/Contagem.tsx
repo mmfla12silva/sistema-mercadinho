@@ -1,8 +1,9 @@
 import { ErroApi, type Produto } from '@mercadinho/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Janela } from '../layout/Janela';
 import type { Armazenamento, Escopo } from '../offline/armazenamento';
 import type { ApiCatalogo } from '../offline/catalogo';
-import type { EstadoOperacao } from '../offline/fila';
+import type { EstadoOperacao, OperacaoFila } from '../offline/fila';
 import {
   lerRascunhoContagem,
   removerRascunhoContagem,
@@ -55,6 +56,15 @@ export function Contagem({ catalogo, arm, escopo, online, sync, gerarChave = nov
   const [produto, setProduto] = useState<Produto | null>(null);
   const [aviso, setAviso] = useState<{ nivel: 'info' | 'erro'; texto: string } | null>(null);
   const chaveInicial = useRef(gerarChave);
+  const [aDescartar, setADescartar] = useState<OperacaoFila | null>(null);
+  const tituloFila = useRef<HTMLHeadingElement>(null);
+  const focarFila = useRef(false);
+  // Depois de a janela fechar (a tela deixa de estar inerte): o botão que a abriu sumiu com o item.
+  useEffect(() => {
+    if (aDescartar || !focarFila.current) return;
+    focarFila.current = false;
+    tituloFila.current?.focus();
+  }, [aDescartar]);
 
   // Restaura o rascunho (e o produto escolhido) ao abrir ou recarregar.
   useEffect(() => {
@@ -136,6 +146,16 @@ export function Contagem({ catalogo, arm, escopo, online, sync, gerarChave = nov
     if (online) void sync.sincronizar();
   }
 
+  async function descartar(chave: string) {
+    try {
+      await sync.fila.descartar(chave);
+    } catch (falha) {
+      setAviso({ nivel: 'erro', texto: falha instanceof Error ? falha.message : 'Não foi possível descartar.' });
+    }
+    focarFila.current = true;
+    setADescartar(null);
+  }
+
   if (!carregado) return <p>Carregando contagem…</p>;
 
   return (
@@ -189,7 +209,9 @@ export function Contagem({ catalogo, arm, escopo, online, sync, gerarChave = nov
         </p>
       )}
 
-      <h3>Fila de contagens</h3>
+      <h3 ref={tituloFila} tabIndex={-1}>
+        Fila de contagens
+      </h3>
       {sync.operacoes.length === 0 ? (
         <p>Nenhuma contagem na fila.</p>
       ) : (
@@ -206,13 +228,30 @@ export function Contagem({ catalogo, arm, escopo, online, sync, gerarChave = nov
                 </button>
               )}
               {(o.estado === 'REJEITADA' || o.estado === 'SEM_PERMISSAO' || o.estado === 'CONFLITO') && (
-                <button type="button" className="botao-perigo" onClick={() => void sync.fila.descartar(o.chaveOperacao)}>
+                <button type="button" className="botao-perigo" onClick={() => setADescartar(o)}>
                   Descartar
                 </button>
               )}
             </li>
           ))}
         </ul>
+      )}
+
+      {aDescartar && (
+        <Janela titulo="Descartar contagem?" aoFechar={() => setADescartar(null)}>
+          <p>
+            <strong>{aDescartar.descricao}</strong> · {formatarDataHora(aDescartar.criadoEm)}
+          </p>
+          <p>A contagem sai da fila e não será enviada. Para registrar este produto, será preciso contar de novo.</p>
+          <div className="contagem__confirmar">
+            <button type="button" onClick={() => setADescartar(null)}>
+              Manter na fila
+            </button>
+            <button type="button" className="botao-perigo botao-primario" onClick={() => void descartar(aDescartar.chaveOperacao)}>
+              Descartar contagem
+            </button>
+          </div>
+        </Janela>
       )}
     </section>
   );

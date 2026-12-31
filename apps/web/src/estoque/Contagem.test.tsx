@@ -146,8 +146,20 @@ describe('Contagem offline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Registrar contagem' }));
     expect(await screen.findByText(/Sem permissão para contar/)).toBeTruthy();
     expect(screen.getByText(/✖ Sem permissão/)).toBeTruthy();
+    // Um toque sozinho não apaga: pede confirmação, e desistir mantém a contagem.
     fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    const janela = screen.getByRole('dialog', { name: 'Descartar contagem?' });
+    expect(janela.textContent).toContain('Arroz 5kg');
+    fireEvent.click(screen.getByRole('button', { name: 'Manter na fila' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/✖ Sem permissão/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar contagem' }));
     await waitFor(() => expect(screen.getByText('Nenhuma contagem na fila.')).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // A janela fecha e só então o foco vai para a fila (o botão de origem já não existe).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Fila de contagens' })));
   });
 
   it('o rascunho em preenchimento sobrevive à recarga', async () => {
