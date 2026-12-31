@@ -591,6 +591,9 @@ main:has(.pdv) { max-width: 92rem; }
 .pdv__modal-caixa .pdv__cliente { margin: var(--esp-3) 0; display: grid; gap: var(--esp-2); }
 .pdv__modal-caixa .pdv__cliente > summary { font-weight: 600; cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
 .pdv__modal-caixa .pdv__cliente[open] > summary { margin-bottom: var(--esp-1); }
+.pdv__modal-caixa .pdv__cliente input { width: 100%; }
+.pdv__modal-caixa .pdv__cliente ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--esp-2); }
+.pdv__modal-caixa .pdv__cliente li button { width: 100%; text-align: left; padding: var(--esp-2) var(--esp-3); }
 .pdv__modal[aria-label='Comprovante'] .pdv__acoes { border-top: 1px solid var(--linha); padding-top: var(--esp-4); }
 
 @media (min-width: 48rem) {
