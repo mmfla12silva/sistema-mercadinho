@@ -59,8 +59,11 @@ Da primária derivam: hover (25% de azul-escuro), fundo de item selecionado (12%
 - Listagem de produtos: tabela num cartão com linhas de 1 px, linhas de pelo menos 44 px e "Novo produto" como botão principal.
 - No `styles.css`, as duas telas têm uma seção cada: um seletor aparece uma vez por `@media` e os espaços vêm da escala.
 
-**Ainda por fazer (MERC-REV-025):** etapa 3, as demais telas, incluindo regras repetidas, espaçamentos escritos à mão e a
-amostra "escura" do logotipo, que não corresponde ao cabeçalho claro. O Mobile não mudou.
+### Organização do `styles.css`
+
+A folha inteira segue a mesma regra: cada seletor aparece uma vez por `@media`, e `margin`, `padding` e `gap` vêm da escala.
+As seções são por componente (base, estrutura fixa, formulários, painel, gestão, PDV e Produtos). Ao mudar um componente,
+altere a regra que já existe em vez de acrescentar outra mais abaixo. O Mobile não mudou.
 
 ## Regra de contraste da cor primária
 
@@ -112,7 +115,7 @@ Sem arquivo, vale a marca padrão acima. A loja pode enviar o próprio logotipo:
   `PUT` `{ versao, tipo, dados }` e `DELETE ?versao=N` (marca padrão), os dois com `LOJA_CONFIGURAR`. Versão velha dá
   `409 VERSAO_DESATUALIZADA`. Auditado (`LOJA_LOGO_ALTERADO`). Migração `V28__loja_logo.sql`.
 - **Configurações → Aparência → Logotipo da loja (Web, PWA e Desktop):** escolher o arquivo, ver as versões **completa e compacta**
-  sobre o fundo escuro do cabeçalho e sobre o fundo claro, Cancelar, Restaurar marca padrão (com prévia) e Confirmar e gravar.
+  sobre o fundo do cabeçalho e sobre o da entrada, Cancelar, Restaurar marca padrão (com prévia) e Confirmar e gravar.
 - **Compacta:** um único arquivo; a mesma imagem em área quadrada, sem distorcer (`object-fit: contain`). A imagem fica sobre uma
   placa clara, porque o cabeçalho é escuro e o arquivo pode ter traço escuro ou fundo transparente.
 - **Segurança de exibição:** o arquivo é mostrado só como imagem (`<img src="data:...">`), nunca como documento, então um SVG não executa script.

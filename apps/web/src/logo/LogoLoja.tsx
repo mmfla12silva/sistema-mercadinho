@@ -34,7 +34,7 @@ function tipoDoArquivo(a: File): string {
 
 /**
  * Configurações → Aparência → Logotipo da loja. Quem tem LOJA_CONFIGURAR escolhe um PNG ou SVG (até 512 KB), vê a
- * versão completa e a compacta sobre o fundo escuro do cabeçalho e sobre o fundo claro, e só então confirma. Pode
+ * versão completa e a compacta sobre o fundo do cabeçalho e sobre o da entrada, e só então confirma. Pode
  * cancelar ou voltar à marca padrão (também com confirmação). A API valida o arquivo de novo e decide.
  */
 export function LogoLoja({ nomeLoja, vigente, salvar, restaurarPadrao, recarregar, podeEditar, online }: {
@@ -134,14 +134,14 @@ export function LogoLoja({ nomeLoja, vigente, salvar, restaurarPadrao, recarrega
       </div>
 
       <div className="logo-loja__amostras" aria-label="Prévia do logotipo">
-        <div className="logo-loja__amostra logo-loja__amostra--escura">
-          <small>Cabeçalho (fundo escuro), completo</small>
+        <div className="logo-loja__amostra logo-loja__amostra--cabecalho">
+          <small>Cabeçalho, completo</small>
           {marca('completa')}
           <small>Compacto</small>
           {marca('compacta')}
         </div>
-        <div className="logo-loja__amostra logo-loja__amostra--clara">
-          <small>Entrada (fundo claro), completo</small>
+        <div className="logo-loja__amostra logo-loja__amostra--entrada">
+          <small>Entrada, completo</small>
           {marca('completa')}
           <small>Compacto</small>
           {marca('compacta')}

@@ -26,7 +26,7 @@ describe('identidade visual "Floresta com etiqueta" (MERC-REV-025)', () => {
   });
 
   it('sem sombra, o cartão se separa do fundo pela linha', () => {
-    expect(css).toMatch(/\.gestao__cartao, \.gestao__cartao--fixo \{ border: 1px solid var\(--linha\);/);
+    expect(css).toMatch(/\.gestao__cartao, \.gestao__cartao--fixo \{[^}]*border: 1px solid var\(--linha\);/);
   });
 
   it('todo tamanho de letra vem da escala', () => {
@@ -49,16 +49,16 @@ describe('identidade visual "Floresta com etiqueta" (MERC-REV-025)', () => {
 
   it('só janelas, listas suspensas e o menu aberto têm sombra projetada', () => {
     const projetadas = [...css.matchAll(/([^{}]+)\{[^{}]*?box-shadow:\s*([^;}]+)/g)]
-      .filter((m) => !/^(none|inset|0 0 0 |0 1px 0 |var\(--sombra-1\))/.test(m[2]!.trim()))
+      .filter((m) => !/^(none|inset|0 0 0 |0 1px 0 )/.test(m[2]!.trim()))
       .map((m) => m[1]!.trim())
       .filter((s) => !/janela|modal|opcoes|data-mais|tabela|aria-selected/.test(s));
     expect(projetadas).toEqual([]);
-    expect(css).toContain('--sombra-1: none;');
+    expect(css).not.toContain('--sombra-1');
   });
 });
 
-describe('PDV e Produtos: uma regra por seletor (MERC-REV-025, etapa 2)', () => {
-  /** [@media, seletor, corpo] de cada regra das duas telas. */
+describe('uma regra por seletor e espaços da escala (MERC-REV-025)', () => {
+  /** [@media, seletor, corpo] de cada regra da folha (sem os passos das animações). */
   const regras = () => {
     const saida: { media: string; seletor: string; corpo: string }[] = [];
     const pilha: string[] = [];
@@ -69,7 +69,7 @@ describe('PDV e Produtos: uma regra por seletor (MERC-REV-025, etapa 2)', () => 
         inicio = i + 1;
       } else if (css[i] === '}') {
         const seletor = pilha.pop() ?? '';
-        if (!seletor.startsWith('@') && /pdv|tabela-produtos/.test(seletor)) {
+        if (!seletor.startsWith('@') && seletor !== 'from' && seletor !== 'to') {
           saida.push({ media: pilha.filter((p) => p.startsWith('@media')).join(' '), seletor, corpo: css.slice(inicio, i) });
         }
         inicio = i + 1;
@@ -86,7 +86,7 @@ describe('PDV e Produtos: uma regra por seletor (MERC-REV-025, etapa 2)', () => 
   it('margens, respiros e vãos vêm da escala de espaço', () => {
     const soltos = regras().flatMap((r) => [...r.corpo.matchAll(/(?<![-\w])((?:margin|padding)(?:-\w+)?|(?:row-|column-)?gap):\s*([^;]+)/g)]
       // medidas calculadas (alturas das barras fixas, área segura) e o "esconder só para a visão" ficam fora
-      .filter((m) => /\d(rem|px|em)/.test(m[2]!.replace(/(calc|env|var)\([^()]*(\([^()]*\))?[^()]*\)/g, '')))
+      .filter((m) => /[1-9]\d*(\.\d+)?(rem|px|em)|0\.\d+(rem|px|em)/.test(m[2]!.replace(/(calc|env|var)\([^()]*(\([^()]*\))?[^()]*\)/g, '')))
       .map((m) => `${r.seletor} { ${m[1]}: ${m[2]!.trim()} }`));
     expect(soltos).toEqual([]);
   });
@@ -96,5 +96,32 @@ describe('clientes encontrados no pagamento', () => {
   it('a lista não mostra marcadores e cada cliente ocupa a largura toda, alinhado à esquerda', () => {
     expect(css).toMatch(/\.pdv__cliente ul \{[^}]*list-style: none;/);
     expect(css).toMatch(/\.pdv__cliente li button \{[^}]*width: 100%;[^}]*text-align: left;/);
+  });
+});
+
+describe('demais telas (MERC-REV-025, etapa 3)', () => {
+  it('a cor da loja não fica escrita à mão: links e seleções seguem o tema', () => {
+    expect(css).not.toMatch(/rgba\(15, 118, 110|var\(--primaria/);
+    expect(css.match(/#0f766e/g)).toHaveLength(2); // só os padrões de --cor-primaria e --cor-foco
+  });
+
+  it('a Aparência não alarga a página no celular', () => {
+    expect(css).toMatch(/\.aparencia \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(css).toMatch(/input\[type='file'\] \{[^}]*max-width: 100%;/);
+  });
+
+  it('o formulário de gestão não alarga a página em 320 px', () => {
+    expect(css).toMatch(/\.gestao__form \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  });
+
+  it('a amostra do logotipo usa o fundo do cabeçalho real', () => {
+    expect(css).toMatch(/\.logo-loja__amostra--cabecalho \{ background: var\(--cabecalho\); \}/);
+    expect(css).not.toContain('logo-loja__amostra--escura');
+  });
+});
+
+describe('o menu também é um grupo de abas', () => {
+  it('o item ativo do menu não herda o sublinhado das abas', () => {
+    expect(css).toMatch(/\.shell__nav button\[aria-pressed='true'\] \{[^}]*box-shadow: none;/);
   });
 });
