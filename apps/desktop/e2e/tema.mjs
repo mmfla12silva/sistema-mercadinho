@@ -116,7 +116,7 @@ function conectar(url) {
         pend.set(i, r);
         ws.send(JSON.stringify({ id: i, method, params }));
       });
-    const ev = (expr) => cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }).then((d) => d.result?.result?.value ?? d.result);
+    const ev = (expr) => cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }).then((d) => (d.result?.result ? d.result.result.value : d.result));
     ws.onopen = () => resolve({ ev, cdp, ws });
   });
 }

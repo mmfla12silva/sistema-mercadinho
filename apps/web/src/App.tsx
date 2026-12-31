@@ -38,30 +38,26 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Entrada } from './acesso/Entrada';
 import { cofreDeSessao } from './acesso/cofreSessao';
 import { useSessaoInvalida } from './acesso/sessaoInvalida';
-import { Gestao, type ServicoGestaoAcesso } from './acesso/Gestao';
-import { MinhaSenha } from './acesso/MinhaSenha';
-import { Produtos, type ServicoProdutos } from './catalogo/Produtos';
-import { Promocoes, type ServicoPromocoes } from './catalogo/Promocoes';
-import { Privacidade, type ServicoPrivacidade } from './privacidade/Privacidade';
-import { Clientes, type ServicoClientes } from './clientes/Clientes';
-import { Recebimento, type ServicoRecebimento } from './estoque/Recebimento';
-import { PerfisBalanca } from './catalogo/PerfisBalanca';
-import { Expediente, type ServicoExpediente } from './configuracao/Expediente';
-import { Loja, type ServicoLoja } from './configuracao/Loja';
-import { AprovacaoAjustes, type ServicoAjustes } from './estoque/AprovacaoAjustes';
-import { Compras, type ServicoCompras } from './compras/Compras';
+import type { ServicoGestaoAcesso } from './acesso/Gestao';
+import type { ServicoProdutos } from './catalogo/Produtos';
+import type { ServicoPromocoes } from './catalogo/Promocoes';
+import type { ServicoPrivacidade } from './privacidade/Privacidade';
+import type { ServicoClientes } from './clientes/Clientes';
+import type { ServicoRecebimento } from './estoque/Recebimento';
+import type { ServicoExpediente } from './configuracao/Expediente';
+import type { ServicoLoja } from './configuracao/Loja';
+import type { ServicoAjustes } from './estoque/AprovacaoAjustes';
+import type { ServicoCompras } from './compras/Compras';
 import type { ServicoDocumentosCompra } from './compras/Documentos';
 import { Contagem } from './estoque/Contagem';
-import { Conciliacao, type ServicoConciliacao } from './financeiro/Conciliacao';
-import { ContasPagar, type ServicoContasPagar } from './financeiro/ContasPagar';
-import { ContasReceber, type ServicoContasReceber } from './financeiro/ContasReceber';
-import { Painel, type PeriodoPainel } from './painel/Painel';
-import { RelatorioOrigem } from './painel/RelatorioOrigem';
+import type { ServicoConciliacao } from './financeiro/Conciliacao';
+import type { ServicoContasPagar } from './financeiro/ContasPagar';
+import type { ServicoContasReceber } from './financeiro/ContasReceber';
+import type { PeriodoPainel } from './painel/Painel';
 import type { FontesOrigem } from './painel/origem';
-import { Financeiro, type ServicoFinanceiro } from './financeiro/Financeiro';
-import { SaldosAbertura, type ServicoSaldosAbertura } from './migracao/SaldosAbertura';
+import type { ServicoFinanceiro } from './financeiro/Financeiro';
+import type { ServicoSaldosAbertura } from './migracao/SaldosAbertura';
 import { Shell, type ItemMenu } from './layout/Layout';
-import { Aparencia } from './tema/Aparencia';
 import { useTema } from './tema/useTema';
 import { LogoLoja } from './logo/LogoLoja';
 import { LogoContext, useLogo } from './logo/useLogo';
@@ -81,7 +77,29 @@ import { Devolucao, type ServicoDevolucaoPdv } from './pdv/Devolucao';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
+import { sobDemanda, TelaSobDemanda } from './layout/TelaSobDemanda';
 import { definirFusoDaLoja, mesCorrenteNaLoja } from './loja/hoje';
+
+const Gestao = sobDemanda(() => import('./acesso/Gestao'), 'Gestao');
+const MinhaSenha = sobDemanda(() => import('./acesso/MinhaSenha'), 'MinhaSenha');
+const Produtos = sobDemanda(() => import('./catalogo/Produtos'), 'Produtos');
+const Promocoes = sobDemanda(() => import('./catalogo/Promocoes'), 'Promocoes');
+const Privacidade = sobDemanda(() => import('./privacidade/Privacidade'), 'Privacidade');
+const Clientes = sobDemanda(() => import('./clientes/Clientes'), 'Clientes');
+const Recebimento = sobDemanda(() => import('./estoque/Recebimento'), 'Recebimento');
+const PerfisBalanca = sobDemanda(() => import('./catalogo/PerfisBalanca'), 'PerfisBalanca');
+const Expediente = sobDemanda(() => import('./configuracao/Expediente'), 'Expediente');
+const Loja = sobDemanda(() => import('./configuracao/Loja'), 'Loja');
+const AprovacaoAjustes = sobDemanda(() => import('./estoque/AprovacaoAjustes'), 'AprovacaoAjustes');
+const Compras = sobDemanda(() => import('./compras/Compras'), 'Compras');
+const Conciliacao = sobDemanda(() => import('./financeiro/Conciliacao'), 'Conciliacao');
+const ContasPagar = sobDemanda(() => import('./financeiro/ContasPagar'), 'ContasPagar');
+const ContasReceber = sobDemanda(() => import('./financeiro/ContasReceber'), 'ContasReceber');
+const Painel = sobDemanda(() => import('./painel/Painel'), 'Painel');
+const RelatorioOrigem = sobDemanda(() => import('./painel/RelatorioOrigem'), 'RelatorioOrigem');
+const Financeiro = sobDemanda(() => import('./financeiro/Financeiro'), 'Financeiro');
+const SaldosAbertura = sobDemanda(() => import('./migracao/SaldosAbertura'), 'SaldosAbertura');
+const Aparencia = sobDemanda(() => import('./tema/Aparencia'), 'Aparencia');
 
 type Estado =
   | { tipo: 'carregando' }
@@ -574,110 +592,113 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
           ⏳ {sync.pendentes} contagem(ns) pendente(s) e {sync.comProblema} com problema na fila deste aparelho.
         </p>
       )}
-      {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
-      {aba === 'devolucao' && podeDevolver &&
-        (online ? (
-          <Devolucao servico={servicoDevolucao} turnoId={turnoAtual?.id ?? null} />
-        ) : (
-          <p role="status" className="estado estado--alerta">
-            ⚠ Sem conexão: a devolução só é confirmada pelo servidor. Volte quando a rede voltar; nada foi registrado.
-          </p>
-        ))}
-      {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
-      {aba === 'recebimento' && podeReceberMercadoria && (online ? <Recebimento servico={servicoRecebimento} /> : <SemRede />)}
-      {aba === 'promocoes' && podeProdutos && (online ? <Promocoes servico={servicoPromocoes} /> : <SemRede />)}
-      {aba === 'balanca' && podeProdutos && (online ? <PerfisBalanca servico={servicoBalanca} podeEditar={podeProdutos} /> : <SemRede />)}
-      {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
-      {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} documentos={servicoDocumentos} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} permissoesDocumentos={{ registrar: temPermissao(sessao, 'COMPRA_GERENCIAR'), conferir: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR'), obrigacao: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), devolver: temPermissao(sessao, 'COMPRA_GERENCIAR') && temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
-      {aba === 'pagar' && podeVerPagar && (online ? <ContasPagar servico={servicoPagar} permissoes={{ gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), estornar: temPermissao(sessao, 'ESTORNO_APROVAR') }} /> : <SemRede />)}
-      {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
-      {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} usuarioId={sessao.usuario.id} /> : <SemRede />)}
-      {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
-      {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} permissoes={{ fechar: temPermissao(sessao, 'FECHAMENTO_FINANCEIRO'), reabrir: temPermissao(sessao, 'FECHAMENTO_REABRIR'), classificar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} /> : <SemRede />)}
-      {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
-      {aba === 'contingencia' &&
-        (conting ? (
-          <PainelContingencia
-            contingencia={conting}
-            online={online}
-            turnoAberto={turnoGuardado}
-            contagensPendentes={sync ? sync.pendentes : undefined}
-            podeDescartar={temPermissao(sessao, 'CAIXA_AUTORIZAR')}
-          />
-        ) : (
-          <p>Carregando dados do aparelho…</p>
-        ))}
-      {aba === 'perifericos' && window.mercadinho && (
-        <Perifericos bridge={window.mercadinho.perifericos} podeTestar={temPermissao(sessao, 'CAIXA_AUTORIZAR')} />
-      )}
-      {aba === 'contagem' &&
-        (podeContar ? (
-          sync ? (
-            <Contagem catalogo={catalogo} arm={armazenamento} escopo={escopo} online={online} sync={sync} />
+      {/* a chave descarta o erro de uma tela ao trocar de área */}
+      <TelaSobDemanda key={aba}>
+        {aba === 'pdv' && <TelaPdv login={login} online={online} catalogo={catalogo} catalogoLocalEm={online ? undefined : usouLocalEm} contingencia={conting} aoMudarTurno={setTurnoAtual} />}
+        {aba === 'devolucao' && podeDevolver &&
+          (online ? (
+            <Devolucao servico={servicoDevolucao} turnoId={turnoAtual?.id ?? null} />
+          ) : (
+            <p role="status" className="estado estado--alerta">
+              ⚠ Sem conexão: a devolução só é confirmada pelo servidor. Volte quando a rede voltar; nada foi registrado.
+            </p>
+          ))}
+        {aba === 'produtos' && podeProdutos && (online ? <Produtos servico={servicoProdutos} /> : <SemRede />)}
+        {aba === 'recebimento' && podeReceberMercadoria && (online ? <Recebimento servico={servicoRecebimento} /> : <SemRede />)}
+        {aba === 'promocoes' && podeProdutos && (online ? <Promocoes servico={servicoPromocoes} /> : <SemRede />)}
+        {aba === 'balanca' && podeProdutos && (online ? <PerfisBalanca servico={servicoBalanca} podeEditar={podeProdutos} /> : <SemRede />)}
+        {aba === 'clientes' && podeClientes && (online ? <Clientes servico={servicoClientes} permissoes={{ gerenciar: podeClientesGerenciar, historico: podeClientesGerenciar || temPermissao(sessao, 'FINANCEIRO_CONSULTAR') }} /> : <SemRede />)}
+        {aba === 'compras' && podeVerCompras && (online ? <Compras servico={servicoCompras} documentos={servicoDocumentos} permissoes={{ gerenciar: temPermissao(sessao, 'COMPRA_GERENCIAR'), aprovar: temPermissao(sessao, 'COMPRA_APROVAR'), receber: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} permissoesDocumentos={{ registrar: temPermissao(sessao, 'COMPRA_GERENCIAR'), conferir: temPermissao(sessao, 'ESTOQUE_MOVIMENTAR'), obrigacao: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), devolver: temPermissao(sessao, 'COMPRA_GERENCIAR') && temPermissao(sessao, 'ESTOQUE_MOVIMENTAR') }} /> : <SemRede />)}
+        {aba === 'pagar' && podeVerPagar && (online ? <ContasPagar servico={servicoPagar} permissoes={{ gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR'), estornar: temPermissao(sessao, 'ESTORNO_APROVAR') }} /> : <SemRede />)}
+        {aba === 'receber' && podeVerReceber && (online ? <ContasReceber servico={servicoReceber} permissoes={{ receber: podeReceber, estornar: temPermissao(sessao, 'ESTORNO_APROVAR'), gerenciar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} turnoId={turnoAtual?.id ?? null} /> : <SemRede />)}
+        {aba === 'ajustes' && podeVerAjustes && (online ? <AprovacaoAjustes servico={servicoAjustes} podeDecidir={podeDecidirAjuste} podeAlcadaSuperior={temPermissao(sessao, 'ALCADA_SUPERIOR')} usuarioId={sessao.usuario.id} /> : <SemRede />)}
+        {aba === 'conciliacao' && podeConciliacao && (online ? <Conciliacao servico={servicoConciliacao} gerenciar={podeConciliacaoGerenciar} /> : <SemRede />)}
+        {aba === 'financeiro' && podeFinanceiro && (online ? <Financeiro servico={servicoFinanceiro} permissoes={{ fechar: temPermissao(sessao, 'FECHAMENTO_FINANCEIRO'), reabrir: temPermissao(sessao, 'FECHAMENTO_REABRIR'), classificar: temPermissao(sessao, 'FINANCEIRO_GERENCIAR') }} /> : <SemRede />)}
+        {aba === 'acesso' && podeAcesso && (online ? <Gestao servico={servicoAcesso} podeUsuarios={podeUsuarios} podePerfis={podePerfis} podeAuditoria={podeAuditoria} usuarioAtualId={sessao.usuario.id} /> : <SemRede />)}
+        {aba === 'contingencia' &&
+          (conting ? (
+            <PainelContingencia
+              contingencia={conting}
+              online={online}
+              turnoAberto={turnoGuardado}
+              contagensPendentes={sync ? sync.pendentes : undefined}
+              podeDescartar={temPermissao(sessao, 'CAIXA_AUTORIZAR')}
+            />
           ) : (
             <p>Carregando dados do aparelho…</p>
-          )
-        ) : (
-          <p role="alert" className="estado estado--erro">
-            ✖ O perfil {sessao.perfil.nome} não pode registrar contagens.
-          </p>
-        ))}
-      {aba === 'painel' &&
-        podePainel &&
-        (origemAberta ? (
-          <RelatorioOrigem origem={origemAberta} de={periodoPainel.de} ate={periodoPainel.ate} fontes={fontesOrigem} online={online} aoVoltar={() => setOrigemAberta(null)} />
-        ) : (
-          <Painel
-            loja={sessao.loja.nome}
-            online={online}
-            periodo={periodoPainel}
-            aoMudarPeriodo={setPeriodoPainel}
-            consultar={consultarPainel}
-            aoAbrirOrigem={(origem, periodo) => {
-              setPeriodoPainel(periodo);
-              setOrigemAberta(origem);
-            }}
+          ))}
+        {aba === 'perifericos' && window.mercadinho && (
+          <Perifericos bridge={window.mercadinho.perifericos} podeTestar={temPermissao(sessao, 'CAIXA_AUTORIZAR')} />
+        )}
+        {aba === 'contagem' &&
+          (podeContar ? (
+            sync ? (
+              <Contagem catalogo={catalogo} arm={armazenamento} escopo={escopo} online={online} sync={sync} />
+            ) : (
+              <p>Carregando dados do aparelho…</p>
+            )
+          ) : (
+            <p role="alert" className="estado estado--erro">
+              ✖ O perfil {sessao.perfil.nome} não pode registrar contagens.
+            </p>
+          ))}
+        {aba === 'painel' &&
+          podePainel &&
+          (origemAberta ? (
+            <RelatorioOrigem origem={origemAberta} de={periodoPainel.de} ate={periodoPainel.ate} fontes={fontesOrigem} online={online} aoVoltar={() => setOrigemAberta(null)} />
+          ) : (
+            <Painel
+              loja={sessao.loja.nome}
+              online={online}
+              periodo={periodoPainel}
+              aoMudarPeriodo={setPeriodoPainel}
+              consultar={consultarPainel}
+              aoAbrirOrigem={(origem, periodo) => {
+                setPeriodoPainel(periodo);
+                setOrigemAberta(origem);
+              }}
+            />
+          ))}
+        {aba === 'abertura' && podeAbertura && (online ? <SaldosAbertura servico={servicoAbertura} permissoes={{ gerenciar: podeGerenciarAbertura }} /> : <SemRede />)}
+        {aba === 'privacidade' && podePrivacidade && (online ? (
+          <Privacidade
+            servico={servicoPrivacidade}
+            permissoes={{ atender: podeAtenderPrivacidade, gerenciar: podeGerenciarPrivacidade, suporte: podeSuportePrivacidade }}
           />
-        ))}
-      {aba === 'abertura' && podeAbertura && (online ? <SaldosAbertura servico={servicoAbertura} permissoes={{ gerenciar: podeGerenciarAbertura }} /> : <SemRede />)}
-      {aba === 'privacidade' && podePrivacidade && (online ? (
-        <Privacidade
-          servico={servicoPrivacidade}
-          permissoes={{ atender: podeAtenderPrivacidade, gerenciar: podeGerenciarPrivacidade, suporte: podeSuportePrivacidade }}
-        />
-      ) : <SemRede />)}
-      {aba === 'senha' && <MinhaSenha trocar={(d) => trocarSenha(token, d, API_URL)} online={online} />}
-      {aba === 'loja' && podeAparencia && (
-        <Loja
-          servico={servicoLoja}
-          online={online}
-          // o nome aparece no cabeçalho: revalida a sessão para adotá-lo sem novo login
-          aoRenomear={() => void consultarSessao(token, API_URL).then(aoRevalidar, () => undefined)}
-        />
-      )}
-      {aba === 'expediente' && podeAparencia && <Expediente servico={servicoExpediente} podeEditar={podeAparencia} online={online} />}
-      {aba === 'aparencia' && podeAparencia && (
-        <Aparencia
-          vigente={tema.vigente}
-          previa={tema.previa}
-          definirPrevia={tema.definirPrevia}
-          salvar={tema.salvar}
-          recarregar={tema.recarregar}
-          podeEditar={podeAparencia}
-          online={online}
-        />
-      )}
-      {aba === 'aparencia' && podeAparencia && (
-        <LogoLoja
-          nomeLoja={sessao.loja.nome}
-          vigente={logo.vigente}
-          salvar={logo.salvar}
-          restaurarPadrao={logo.restaurarPadrao}
-          recarregar={logo.recarregar}
-          podeEditar={podeAparencia}
-          online={online}
-        />
-      )}
+        ) : <SemRede />)}
+        {aba === 'senha' && <MinhaSenha trocar={(d) => trocarSenha(token, d, API_URL)} online={online} />}
+        {aba === 'loja' && podeAparencia && (
+          <Loja
+            servico={servicoLoja}
+            online={online}
+            // o nome aparece no cabeçalho: revalida a sessão para adotá-lo sem novo login
+            aoRenomear={() => void consultarSessao(token, API_URL).then(aoRevalidar, () => undefined)}
+          />
+        )}
+        {aba === 'expediente' && podeAparencia && <Expediente servico={servicoExpediente} podeEditar={podeAparencia} online={online} />}
+        {aba === 'aparencia' && podeAparencia && (
+          <Aparencia
+            vigente={tema.vigente}
+            previa={tema.previa}
+            definirPrevia={tema.definirPrevia}
+            salvar={tema.salvar}
+            recarregar={tema.recarregar}
+            podeEditar={podeAparencia}
+            online={online}
+          />
+        )}
+        {aba === 'aparencia' && podeAparencia && (
+          <LogoLoja
+            nomeLoja={sessao.loja.nome}
+            vigente={logo.vigente}
+            salvar={logo.salvar}
+            restaurarPadrao={logo.restaurarPadrao}
+            recarregar={logo.recarregar}
+            podeEditar={podeAparencia}
+            online={online}
+          />
+        )}
+      </TelaSobDemanda>
       </main>
     </Shell>
   );
