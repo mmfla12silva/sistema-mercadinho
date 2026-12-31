@@ -76,7 +76,7 @@ function conectar(url) {
     const ws = new WebSocket(url);
     let id = 0; const pend = new Map();
     ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
-    const ev = (expr) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); }).then((d) => d.result?.result?.value ?? d.result);
+    const ev = (expr) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); }).then((d) => (d.result?.result ? d.result.result.value : d.result));
     ws.onopen = () => resolve({ ev, ws });
   });
 }
