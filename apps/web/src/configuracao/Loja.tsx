@@ -12,7 +12,8 @@ import { lerValor } from './Expediente';
 
 export interface ServicoLoja {
   obter: () => Promise<ConfiguracaoLoja>;
-  renomearLoja: (nome: string) => Promise<{ id: string; nome: string }>;
+  renomearLoja: (nome: string) => Promise<ConfiguracaoLoja['loja']>;
+  definirFuso: (fuso: string) => Promise<ConfiguracaoLoja['loja']>;
   gravarPolitica: (politica: NovaPoliticaLoja) => Promise<PoliticaLoja>;
   definirMeioPagamento: (meio: MeioPagamento, ativo: boolean) => Promise<MeioPagamentoConfigurado[]>;
   criarTerminal: (codigo: string, nome: string) => Promise<TerminalLoja>;
@@ -25,6 +26,26 @@ const MEIOS: Record<MeioPagamento, string> = {
   CARTAO_CREDITO: 'Cartão de crédito',
   PIX: 'Pix',
 };
+
+/** Fusos do Brasil aceitos pela API, do mais adiantado ao mais atrasado. */
+const FUSOS: [string, string][] = [
+  ['America/Noronha', 'Fernando de Noronha (UTC−2)'],
+  ['America/Sao_Paulo', 'Brasília, São Paulo e Sul (UTC−3)'],
+  ['America/Belem', 'Belém (UTC−3)'],
+  ['America/Fortaleza', 'Fortaleza (UTC−3)'],
+  ['America/Recife', 'Recife (UTC−3)'],
+  ['America/Bahia', 'Salvador (UTC−3)'],
+  ['America/Maceio', 'Maceió e Aracaju (UTC−3)'],
+  ['America/Araguaina', 'Palmas (UTC−3)'],
+  ['America/Santarem', 'Santarém (UTC−3)'],
+  ['America/Cuiaba', 'Cuiabá, Mato Grosso (UTC−4)'],
+  ['America/Campo_Grande', 'Campo Grande (UTC−4)'],
+  ['America/Manaus', 'Manaus (UTC−4)'],
+  ['America/Porto_Velho', 'Porto Velho (UTC−4)'],
+  ['America/Boa_Vista', 'Boa Vista (UTC−4)'],
+  ['America/Rio_Branco', 'Rio Branco (UTC−5)'],
+  ['America/Eirunepe', 'Eirunepé, oeste do Amazonas (UTC−5)'],
+];
 
 const mensagem = (e: unknown): string =>
   e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.';
@@ -55,6 +76,7 @@ const campos = (p: PoliticaLoja): CamposPolitica => ({
 export function Loja({ servico, online = true, aoRenomear }: { servico: ServicoLoja; online?: boolean; aoRenomear?: () => void }) {
   const [config, setConfig] = useState<ConfiguracaoLoja | null>(null);
   const [nome, setNome] = useState('');
+  const [fuso, setFuso] = useState('');
   const [politica, setPolitica] = useState<CamposPolitica | null>(null);
   const [codigo, setCodigo] = useState('');
   const [nomeTerminal, setNomeTerminal] = useState('');
@@ -68,6 +90,7 @@ export function Loja({ servico, online = true, aoRenomear }: { servico: ServicoL
         (c) => {
           setConfig(c);
           setNome(c.loja.nome);
+          setFuso(c.loja.fuso);
           setPolitica(campos(c.politica));
         },
         (e) => setErro(mensagem(e)),
@@ -102,6 +125,15 @@ export function Loja({ servico, online = true, aoRenomear }: { servico: ServicoL
       const loja = await servico.renomearLoja(novo);
       setConfig((c) => c && { ...c, loja });
     }, 'Nome da loja salvo.');
+    if (feito) aoRenomear?.();
+  }
+
+  async function salvarFuso(e: FormEvent) {
+    e.preventDefault();
+    const feito = await executar(async () => {
+      const loja = await servico.definirFuso(fuso);
+      setConfig((c) => c && { ...c, loja });
+    }, 'Fuso horário salvo.');
     if (feito) aoRenomear?.();
   }
 
@@ -185,6 +217,26 @@ export function Loja({ servico, online = true, aoRenomear }: { servico: ServicoL
             </label>
             <button type="submit" disabled={desabilitado}>
               Salvar nome
+            </button>
+          </form>
+
+          <form className="gestao__form" onSubmit={(e) => void salvarFuso(e)} aria-label="Fuso horário da loja">
+            <label>
+              Fuso horário da loja
+              <select value={fuso} onChange={(e) => setFuso(e.target.value)}>
+                {FUSOS.map(([id, rotulo]) => (
+                  <option key={id} value={id}>
+                    {rotulo}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="gestao__dica">
+              Define o dia de vendas, relatórios, vencimentos e validade, inclusive em datas passadas. Fechamentos já
+              gravados não mudam.
+            </p>
+            <button type="submit" disabled={desabilitado}>
+              Salvar fuso
             </button>
           </form>
 

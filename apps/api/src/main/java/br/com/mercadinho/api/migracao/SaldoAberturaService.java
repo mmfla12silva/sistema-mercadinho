@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.migracao;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.comum.NegocioException;
@@ -23,7 +24,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -186,16 +186,16 @@ public class SaldoAberturaService {
     private final AuditoriaService auditoria;
     private final ContaReceberService contasReceber;
     private final ContaPagarService contasPagar;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
     public SaldoAberturaService(JdbcClient jdbc, AuditoriaService auditoria, ContaReceberService contasReceber,
                                 ContaPagarService contasPagar,
-                                @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                                FusoDaLoja fusos) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.contasReceber = contasReceber;
         this.contasPagar = contasPagar;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     // ---------- simulação ----------
@@ -204,7 +204,7 @@ public class SaldoAberturaService {
     @Transactional(readOnly = true)
     public Analise simular(UUID lojaId, LocalDate dataCorte, String csv, Map<String, String> mapeamento,
                            Controles controles) {
-        validarCorte(dataCorte);
+        validarCorte(lojaId, dataCorte);
         Controles c = normalizar(controles);
         List<Item> itens = analisar(lojaId, PlanilhaAbertura.ler(csv, mapeamento), false);
         return resumir(dataCorte, itens, c);
@@ -222,7 +222,7 @@ public class SaldoAberturaService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "CHAVE_OPERACAO_INVALIDA",
                     "Informe a chave da carga (até 80 caracteres), gerada uma vez por planilha.");
         }
-        validarCorte(dataCorte);
+        validarCorte(lojaId, dataCorte);
         String origem = origemDados == null ? "" : origemDados.trim();
         if (origem.length() < 3 || origem.length() > 120) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "ORIGEM_OBRIGATORIA",
@@ -740,12 +740,12 @@ public class SaldoAberturaService {
 
     // ---------- apoio ----------
 
-    private void validarCorte(LocalDate dataCorte) {
+    private void validarCorte(UUID lojaId, LocalDate dataCorte) {
         if (dataCorte == null) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_CORTE_OBRIGATORIA",
                     "Informe a data de corte dos saldos (o último dia do sistema ou da caderneta anterior).");
         }
-        if (dataCorte.isAfter(LocalDate.now(fuso))) {
+        if (dataCorte.isAfter(fusos.hoje(lojaId))) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_CORTE_FUTURA",
                     "A data de corte não pode ser futura.");
         }

@@ -1,5 +1,6 @@
 import { ErroApi, type ApuracaoFinanceira, type FluxoCaixa } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { mesCorrenteNaLoja } from '../loja/hoje';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
 import { Fechamento, type PermissoesFechamento, type ServicoFechamento } from './Fechamento';
 
@@ -13,16 +14,9 @@ export interface ServicoFinanceiro {
 const SEM_PERMISSOES: PermissoesFechamento = { fechar: false, reabrir: false, classificar: false };
 
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
-const dia = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dataCurta = (iso: string) => iso.split('-').reverse().join('/');
 const mensagem = (e: unknown): string =>
   e instanceof ErroApi ? e.message : 'Não foi possível consultar o financeiro. Confira a conexão e tente de novo.';
-
-/** Padrão: do primeiro dia do mês até hoje. */
-function periodoInicial() {
-  const hoje = new Date();
-  return { de: dia(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ate: dia(hoje) };
-}
 
 /**
  * Financeiro (UX-03): resultado por competência separado do fluxo realizado de caixa, despesas por categoria e
@@ -30,7 +24,7 @@ function periodoInicial() {
  * quando há critério de custo definido; do contrário a tela informa a fonte indisponível, sem inventar valor.
  */
 export function Financeiro({ servico, permissoes = SEM_PERMISSOES }: { servico: ServicoFinanceiro; permissoes?: PermissoesFechamento }) {
-  const inicial = periodoInicial();
+  const inicial = mesCorrenteNaLoja();
   const [de, setDe] = useState(inicial.de);
   const [ate, setAte] = useState(inicial.ate);
   const [periodo, setPeriodo] = useState(inicial);

@@ -93,7 +93,7 @@ public class ReposicaoService {
         if (diasAlerta < 0 || diasAlerta > 365) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DIAS_ALERTA_INVALIDO", "Os dias devem ficar entre 0 e 365.");
         }
-        LocalDate hoje = lotes.hoje();
+        LocalDate hoje = lotes.hoje(lojaId);
         List<Lote> comValidade = lotes.lotes(lojaId, null, false, LIMITE_ALERTAS, 0).stream()
                 .filter(l -> l.validade() != null && !l.validade().isAfter(hoje.plusDays(diasAlerta))).toList();
         List<Lote> vencidos = comValidade.stream().filter(l -> l.validade().isBefore(hoje)).toList();
@@ -135,7 +135,7 @@ public class ReposicaoService {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "JANELA_INVALIDA",
                     "A janela de consumo deve ficar entre 1 e " + MAX_JANELA_DIAS + " dias.");
         }
-        LocalDate hoje = lotes.hoje();
+        LocalDate hoje = lotes.hoje(lojaId);
         boolean bloqueia = lotes.politica(lojaId).bloquearVencido();
 
         Map<UUID, SaldoLinha> saldos = new LinkedHashMap<>();
@@ -147,7 +147,7 @@ public class ReposicaoService {
                   and criado_em >= :ini
                 group by produto_id
                 """)
-                .param("l", lojaId).param("ini", lotes.inicioDoDia(hoje.minusDays(janelaConsumoDias))).query(ConsumoLinha.class).list()
+                .param("l", lojaId).param("ini", lotes.inicioDoDia(lojaId, hoje.minusDays(janelaConsumoDias))).query(ConsumoLinha.class).list()
                 .forEach(c -> consumo.put(c.produtoId(), c.quantidade().max(BigDecimal.ZERO)));
         Map<UUID, List<LoteSimLinha>> lotesPorProduto = new HashMap<>();
         jdbc.sql("""

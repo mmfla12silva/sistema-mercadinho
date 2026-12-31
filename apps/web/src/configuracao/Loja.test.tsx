@@ -6,7 +6,7 @@ import { Loja, type ServicoLoja } from './Loja';
 afterEach(cleanup);
 
 const config: ConfiguracaoLoja = {
-  loja: { id: 'l', nome: 'Mercadinho' },
+  loja: { id: 'l', nome: 'Mercadinho', fuso: 'America/Cuiaba' },
   politica: {
     versao: 2, descontoLimitePercentual: 5, sangriaLimite: 300, estornoLimite: null, ajusteLimite: 50,
     fiadoPrazoDias: 30, exigirTerminalCadastrado: false, atualizadaEm: null, atualizadaPor: null,
@@ -18,7 +18,8 @@ const config: ConfiguracaoLoja = {
 function montar(extra: Partial<ServicoLoja> = {}) {
   const servico: ServicoLoja = {
     obter: vi.fn(async () => config),
-    renomearLoja: vi.fn(async (nome) => ({ id: 'l', nome })),
+    renomearLoja: vi.fn(async (nome) => ({ id: 'l', nome, fuso: 'America/Cuiaba' })),
+    definirFuso: vi.fn(async (fuso) => ({ id: 'l', nome: 'Mercadinho', fuso })),
     gravarPolitica: vi.fn(async (p) => ({ ...config.politica, ...p, versao: p.versao + 1 })),
     definirMeioPagamento: vi.fn(async (meio, ativo) => config.meiosPagamento.map((m) => (m.meio === meio ? { meio, ativo } : m))),
     criarTerminal: vi.fn(async (codigo, nome) => ({ id: 't2', codigo, nome, ativo: true, criadoEm: '' })),
@@ -41,6 +42,17 @@ describe('Loja', () => {
     clicar('Salvar nome');
     await avisado('Nome da loja salvo');
     expect(servico.renomearLoja).toHaveBeenCalledWith('Mercado São João');
+    expect(aoRenomear).toHaveBeenCalled();
+  });
+
+  it('mostra o fuso da loja, salva outro e avisa o aplicativo', async () => {
+    const { servico, aoRenomear } = montar();
+    const campo = await screen.findByRole('combobox', { name: 'Fuso horário da loja' });
+    expect((campo as HTMLSelectElement).value).toBe('America/Cuiaba');
+    fireEvent.change(campo, { target: { value: 'America/Sao_Paulo' } });
+    clicar('Salvar fuso');
+    await avisado('Fuso horário salvo');
+    expect(servico.definirFuso).toHaveBeenCalledWith('America/Sao_Paulo');
     expect(aoRenomear).toHaveBeenCalled();
   });
 

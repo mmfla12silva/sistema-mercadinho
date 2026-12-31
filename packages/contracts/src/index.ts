@@ -92,7 +92,8 @@ export interface LoginRequisicao {
 /** Resposta de GET /api/v1/auth/sessao. */
 export interface SessaoResposta {
   usuario: { id: string; nome: string; email: string };
-  loja: { id: string; nome: string };
+  /** `fuso` é o fuso horário da loja (IANA); ausente em sessão salva por versão anterior. */
+  loja: { id: string; nome: string; fuso?: string };
   perfil: { id: string; nome: string };
   permissoes: Permissao[];
 }
@@ -3445,7 +3446,7 @@ export interface TerminalLoja {
 }
 
 export interface ConfiguracaoLoja {
-  loja: { id: string; nome: string };
+  loja: { id: string; nome: string; fuso: string };
   politica: PoliticaLoja;
   meiosPagamento: MeioPagamentoConfigurado[];
   terminais: TerminalLoja[];
@@ -3477,7 +3478,8 @@ export function clienteConfiguracao(
 
   return {
     obter: () => chamar<ConfiguracaoLoja>(''),
-    renomearLoja: (nome: string) => chamar<{ id: string; nome: string }>('/loja', 'PUT', { nome }),
+    renomearLoja: (nome: string) => chamar<ConfiguracaoLoja['loja']>('/loja', 'PUT', { nome }),
+    definirFuso: (fuso: string) => chamar<ConfiguracaoLoja['loja']>('/fuso', 'PUT', { fuso }),
     gravarPolitica: (politica: NovaPoliticaLoja) => chamar<PoliticaLoja>('/politica', 'PUT', politica),
     calendarioExpediente: () => chamar<CalendarioExpedienteLoja>('/calendario-expediente'),
     gravarCalendarioExpediente: (calendario: CalendarioExpedienteLoja) =>

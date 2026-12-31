@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.dashboard;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.caixa.CaixaService;
 import br.com.mercadinho.api.estoque.ReposicaoService;
 import br.com.mercadinho.api.financeiro.ApuracaoFinanceiraService;
@@ -16,7 +17,6 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -30,7 +30,7 @@ import org.springframework.stereotype.Service;
  * volta como erro da requisição. Esta classe não abre transação própria justamente para que a falha de uma consulta
  * não contamine as outras (cada serviço de origem tem a sua).
  *
- * <p>Período: datas inclusivas no fuso da loja ({@code mercadinho.relatorio.fuso}), igual aos relatórios.
+ * <p>Período: datas inclusivas no fuso da loja ({@link FusoDaLoja}), igual aos relatórios.
  */
 @Service
 public class DashboardService {
@@ -90,18 +90,18 @@ public class DashboardService {
     private final ContaReceberService contasReceber;
     private final CaixaService caixa;
     private final JdbcClient jdbc;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
 
     public DashboardService(RelatorioService relatorios, ApuracaoFinanceiraService apuracoes, ReposicaoService reposicao,
                             ContaReceberService contasReceber, CaixaService caixa, JdbcClient jdbc,
-                            @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                            FusoDaLoja fusos) {
         this.relatorios = relatorios;
         this.apuracoes = apuracoes;
         this.reposicao = reposicao;
         this.contasReceber = contasReceber;
         this.caixa = caixa;
         this.jdbc = jdbc;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     /** Resultado de uma fonte: o dado, ou o motivo de não haver. */
@@ -123,6 +123,7 @@ public class DashboardService {
 
     public Dashboard consultar(UUID lojaId, LocalDate de, LocalDate ate) {
         ApuracaoFinanceiraService.validarPeriodo(de, ate);
+        ZoneId fuso = fusos.de(lojaId);
         String periodo = "Período " + de + " a " + ate + ", fuso " + fuso.getId();
         LocalDate hoje = LocalDate.now(fuso);
         OffsetDateTime inicio = OffsetDateTime.now();

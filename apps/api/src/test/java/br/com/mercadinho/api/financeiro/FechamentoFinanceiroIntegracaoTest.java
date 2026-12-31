@@ -79,7 +79,7 @@ class FechamentoFinanceiroIntegracaoTest {
         fornecedor = novoFornecedor();
         turnoCaixa = abrirTurno(caixa, "PDV-1", "100.00");
         turnoGerente = abrirTurno(gerente, "PDV-G", "50.00");
-        hoje = apuracoes.hoje();
+        hoje = apuracoes.hoje(loja1);
     }
 
     // ---------- critério: período completo reconcilia com caixa e títulos; margem usa custo histórico ----------

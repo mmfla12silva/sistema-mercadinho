@@ -42,7 +42,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class LoteValidadeIntegracaoTest {
 
     static final String SENHA = "senha-de-teste-123";
-    static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
+    static final ZoneId FUSO = ZoneId.of("America/Cuiaba");
 
     @Container
     @ServiceConnection

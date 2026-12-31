@@ -280,7 +280,7 @@ class PrivacidadeIntegracaoTest {
         mvc.perform(post("/api/v1/lojas/{l}/privacidade/solicitacoes", loja1).header("Authorization", "Bearer " + gerente)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"clienteId\":\"" + cliente + "\",\"tipo\":\"ACESSO\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.prazoAte").value(java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo")).plusDays(5).toString()));
+                .andExpect(jsonPath("$.prazoAte").value(java.time.LocalDate.now(java.time.ZoneId.of("America/Cuiaba")).plusDays(5).toString()));
         // sessão vencida há 40 dias não é apagada com retenção de 100; a de 120 dias é
         UUID usuario = usuarioDe(loja1);
         sessaoAntiga(usuario, loja1, 40);

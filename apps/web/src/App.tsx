@@ -81,6 +81,7 @@ import { Devolucao, type ServicoDevolucaoPdv } from './pdv/Devolucao';
 import { Perifericos } from './pdv/Perifericos';
 import { AbrirTurno, FecharTurno } from './pdv/Turno';
 import type { Carrinho } from './pdv/carrinho';
+import { definirFusoDaLoja, mesCorrenteNaLoja } from './loja/hoje';
 
 type Estado =
   | { tipo: 'carregando' }
@@ -304,12 +305,6 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
 
 type Aba = 'pdv' | 'devolucao' | 'produtos' | 'promocoes' | 'clientes' | 'receber' | 'pagar' | 'compras' | 'conciliacao' | 'ajustes' | 'financeiro' | 'acesso' | 'contagem' | 'perifericos' | 'contingencia' | 'aparencia' | 'expediente' | 'privacidade' | 'abertura' | 'balanca' | 'recebimento' | 'painel' | 'senha' | 'loja';
 
-/** Mês corrente até hoje, nas datas do aparelho; a API reaplica o fuso da loja e devolve o período lido. */
-function periodoPadrao(): PeriodoPainel {
-  const hoje = new Date();
-  const iso = (d: Date) => d.toLocaleDateString('sv-SE');
-  return { de: iso(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), ate: iso(hoje) };
-}
 type MotivoEncerramento = 'sair' | 'trocar' | 'loja' | 'expirada';
 type Recuperacao = 'verificando' | 'indisponivel' | 'nenhuma';
 
@@ -438,6 +433,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   }, [sessao.loja.id, token]);
   const servicoConciliacao = useMemo<ServicoConciliacao>(() => clienteConciliacao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAjustes = useMemo<ServicoAjustes>(() => clienteEstoque(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  definirFusoDaLoja(sessao.loja.fuso);
   const servicoExpediente = useMemo<ServicoExpediente>(() => clienteConfiguracao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoLoja = useMemo<ServicoLoja>(() => clienteConfiguracao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const servicoAbertura = useMemo<ServicoSaldosAbertura>(() => clienteSaldosAbertura(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
@@ -469,7 +465,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
   const podeSuportePrivacidade = podeGerenciarPrivacidade || temPermissao(sessao, 'AUDITORIA_CONSULTAR');
   const podePrivacidade = podeAtenderPrivacidade || podeSuportePrivacidade;
   const podePainel = temPermissao(sessao, 'RELATORIO_CONSULTAR');
-  const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(periodoPadrao);
+  const [periodoPainel, setPeriodoPainel] = useState<PeriodoPainel>(() => mesCorrenteNaLoja());
   const [origemAberta, setOrigemAberta] = useState<OrigemRelatorio | null>(null);
   const painelApi = useMemo(() => clienteDashboard(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const consultarPainel = useCallback((de: string, ate: string) => painelApi.consultar(de, ate), [painelApi]);

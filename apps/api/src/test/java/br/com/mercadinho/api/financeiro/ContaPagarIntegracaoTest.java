@@ -72,7 +72,7 @@ class ContaPagarIntegracaoTest {
         gerente2 = entrar(criarUsuario(loja2, PerfisPadrao.GERENTE), loja2);
         fornecedor = novoFornecedor(gerente, loja1, "Distribuidora " + UUID.randomUUID());
         produto = novoProduto(loja1);
-        hoje = service.hoje();
+        hoje = service.hoje(loja1);
     }
 
     // ---------- critério: compra a prazo gera a obrigação uma vez ----------

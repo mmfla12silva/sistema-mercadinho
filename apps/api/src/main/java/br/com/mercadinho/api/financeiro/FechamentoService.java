@@ -308,7 +308,7 @@ public class FechamentoService {
                     "O fechamento foi reaberto: corrija o período com lançamentos diretos e feche de novo.");
         }
         UUID id = UUID.randomUUID();
-        LocalDate hoje = apuracoes.hoje();
+        LocalDate hoje = apuracoes.hoje(lojaId);
         jdbc.sql("""
                 insert into fechamento_financeiro_ajuste (id, loja_id, fechamento_id, classe, valor, descricao, justificativa,
                     data_lancamento, chave_operacao, impressao, operador_id)

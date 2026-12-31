@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.privacidade;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.cliente.ClienteService;
@@ -68,14 +69,14 @@ public class PrivacidadeService {
     private final AuditoriaService auditoria;
     private final ClienteService clientes;
     private final PasswordEncoder encoder;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
     private final int padraoPrazoSolicitacaoDias;
     private final int padraoSessaoRetencaoDias;
     private final int padraoClienteSemMovimentoMeses;
     private final int padraoOperadorRevogadoMeses;
 
     public PrivacidadeService(JdbcClient jdbc, AuditoriaService auditoria, ClienteService clientes, PasswordEncoder encoder,
-                              @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso,
+                              FusoDaLoja fusos,
                               @Value("${mercadinho.privacidade.prazo-solicitacao-dias:15}") int prazoSolicitacaoDias,
                               @Value("${mercadinho.privacidade.sessao-retencao-dias:30}") int sessaoRetencaoDias,
                               @Value("${mercadinho.privacidade.cliente-sem-movimento-meses:60}") int clienteSemMovimentoMeses,
@@ -84,7 +85,7 @@ public class PrivacidadeService {
         this.auditoria = auditoria;
         this.clientes = clientes;
         this.encoder = encoder;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
         this.padraoPrazoSolicitacaoDias = prazoSolicitacaoDias;
         this.padraoSessaoRetencaoDias = sessaoRetencaoDias;
         this.padraoClienteSemMovimentoMeses = clienteSemMovimentoMeses;
@@ -187,7 +188,7 @@ public class PrivacidadeService {
             throw new NegocioException(HttpStatus.NOT_FOUND, "CLIENTE_NAO_ENCONTRADO", "Cliente não encontrado nesta loja.");
         }
         UUID id = UUID.randomUUID();
-        LocalDate prazo = LocalDate.now(fuso).plusDays(politica(ator.lojaId()).prazoSolicitacaoDias());
+        LocalDate prazo = fusos.hoje(ator.lojaId()).plusDays(politica(ator.lojaId()).prazoSolicitacaoDias());
         jdbc.sql("""
                 insert into solicitacao_titular (id, loja_id, cliente_id, tipo, descricao, prazo_ate, aberta_por)
                 values (:id, :l, :c, :t, :d, :p, :u)
@@ -381,7 +382,7 @@ public class PrivacidadeService {
         int anon = inteiro("select count(*) from cliente where loja_id = :l and anonimizado_em is not null", lojaId);
         int abertas = inteiro("select count(*) from solicitacao_titular where loja_id = :l and status = 'ABERTA'", lojaId);
         int vencidas = jdbc.sql("select count(*) from solicitacao_titular where loja_id = :l and status = 'ABERTA' and prazo_ate < :h")
-                .param("l", lojaId).param("h", LocalDate.now(fuso)).query(Integer.class).single();
+                .param("l", lojaId).param("h", fusos.hoje(lojaId)).query(Integer.class).single();
         Map<String, Integer> acoes = new java.util.TreeMap<>();
         jdbc.sql("select acao, cast(count(*) as integer) as n from auditoria where loja_id = :l and criada_em > now() - interval '24 hours' group by acao")
                 .param("l", lojaId).query((rs, i) -> {

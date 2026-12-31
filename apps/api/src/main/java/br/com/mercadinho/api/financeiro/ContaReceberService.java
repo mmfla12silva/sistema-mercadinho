@@ -1,5 +1,6 @@
 package br.com.mercadinho.api.financeiro;
 
+import br.com.mercadinho.api.configuracao.FusoDaLoja;
 import br.com.mercadinho.api.acesso.SessaoUsuario;
 import br.com.mercadinho.api.auditoria.AuditoriaService;
 import br.com.mercadinho.api.caixa.CaixaService;
@@ -22,7 +23,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -201,24 +201,24 @@ public class ContaReceberService {
     private final CaixaService caixa;
     private final ConfiguracaoService configuracao;
     private final ContaPagarService contasPagar;
-    private final ZoneId fuso;
+    private final FusoDaLoja fusos;
     private final PeriodoFinanceiro periodos;
 
     public ContaReceberService(JdbcClient jdbc, AuditoriaService auditoria, CaixaService caixa,
                                ConfiguracaoService configuracao, ContaPagarService contasPagar, PeriodoFinanceiro periodos,
-                               @Value("${mercadinho.relatorio.fuso:America/Sao_Paulo}") String fuso) {
+                               FusoDaLoja fusos) {
         this.jdbc = jdbc;
         this.auditoria = auditoria;
         this.caixa = caixa;
         this.configuracao = configuracao;
         this.contasPagar = contasPagar;
         this.periodos = periodos;
-        this.fuso = ZoneId.of(fuso);
+        this.fusos = fusos;
     }
 
     /** O dia da loja: define atraso e o limite da data de recebimento. */
-    public LocalDate hoje() {
-        return LocalDate.now(fuso);
+    public LocalDate hoje(UUID lojaId) {
+        return fusos.hoje(lojaId);
     }
 
     // ---------- título de cartão ou Pix ----------
@@ -242,7 +242,7 @@ public class ContaReceberService {
                     "Informe o intermediário (adquirente ou PSP) que paga a loja, de 2 a 40 caracteres.");
         }
         List<ParcelaEntrada> parcelas = normalizarAgenda(entradas);
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         LocalDate dia = dataLiquidacao == null ? hoje : dataLiquidacao;
         if (liquidado && dia.isAfter(hoje)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_FUTURA", "A data da liquidação não pode ser futura.");
@@ -371,7 +371,7 @@ public class ContaReceberService {
                             + "). Receba ou quite o saldo antes de uma nova venda a prazo.");
         }
         int prazo = prazoDias != null ? prazoDias : configuracao.politica(lojaId).fiadoPrazoDias();
-        LocalDate dataVenda = venda.criadoEm().atZoneSameInstant(fuso).toLocalDate();
+        LocalDate dataVenda = venda.criadoEm().atZoneSameInstant(fusos.de(lojaId)).toLocalDate();
         // Dias corridos da venda; domingo, feriado nacional e os dias sem expediente cadastrados pela loja passam para o
         // próximo dia com expediente (decisão da loja). Vale para títulos novos; os emitidos mantêm o vencimento.
         LocalDate vencimento = CalendarioExpediente.proximoComExpediente(dataVenda.plusDays(prazo),
@@ -496,7 +496,7 @@ public class ContaReceberService {
         if (parcelaId == null) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "PARCELA_OBRIGATORIA", "Informe a parcela.");
         }
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         if (dinheiro && data != null && !data.equals(hoje)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "DATA_DO_DINHEIRO",
                     "O dinheiro entra no caixa na data da baixa: não informe outra data.");
@@ -612,7 +612,7 @@ public class ContaReceberService {
             movimentoId = UUID.randomUUID();
             caixa.lancarEstornoRecebimento(lojaId, ator.usuarioId(), turnoId, movimentoId, id, conta.numero(), origem.valor());
         }
-        inserirBaixa(ator, lojaId, contaId, origem.parcelaId(), ESTORNO, origem.valor(), hoje(), origem.meio(), null,
+        inserirBaixa(ator, lojaId, contaId, origem.parcelaId(), ESTORNO, origem.valor(), hoje(lojaId), origem.meio(), null,
                 turnoId, movimentoId, origem.conciliacaoTransacaoId(), mot, chaveNorm, impressao, baixaId, id);
         jdbc.sql("update conta_receber_parcela set valor_recebido = valor_recebido - :v where id = :p and loja_id = :l")
                 .param("v", origem.valor()).param("p", origem.parcelaId()).param("l", lojaId).update();
@@ -819,7 +819,7 @@ public class ContaReceberService {
     public Conta obter(UUID lojaId, UUID id) {
         ContaLinha c = jdbc.sql(SELECT_CONTA + " where c.id = :id and c.loja_id = :l").param("id", id)
                 .param("l", lojaId).query(ContaLinha.class).optional().orElseThrow(ContaReceberService::naoEncontrada);
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         List<Parcela> parcelas = parcelasDe(lojaId, id).stream().map(p -> parcela(p, hoje)).toList();
         List<Baixa> baixas = jdbc.sql(SELECT_BAIXA + " where conta_id = :c and loja_id = :l order by criado_em, id")
                 .param("c", id).param("l", lojaId).query(Baixa.class).list();
@@ -869,7 +869,7 @@ public class ContaReceberService {
                 ) x
                 where (cast(:sit as varchar) is null or situacao = :sit) and no_periodo
                 order by numero desc limit :lim offset :off
-                """).param("l", lojaId).param("hoje", hoje()).param("org", org).param("cli", clienteId).param("v", vendaId)
+                """).param("l", lojaId).param("hoje", hoje(lojaId)).param("org", org).param("cli", clienteId).param("v", vendaId)
                 .param("vde", vencimentoDe).param("vate", vencimentoAte).param("sit", sit).param("lim", lim)
                 .param("off", Math.max(deslocamento, 0)).query(ContaResumo.class).list();
     }
@@ -901,7 +901,7 @@ public class ContaReceberService {
         if (org != null && !ORIGENS.contains(org)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "ORIGEM_INVALIDA", "Origem desconhecida.");
         }
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         List<LinhaAtraso> linhas = jdbc.sql("""
                 select cast(:hoje as date) - p.vencimento as atraso, p.valor - p.valor_recebido - p.valor_abatido as saldo
                 from conta_receber_parcela p join conta_receber c on c.id = p.conta_id and c.loja_id = p.loja_id
@@ -948,7 +948,7 @@ public class ContaReceberService {
                        min(p.vencimento) as proximo
                 from conta_receber c join conta_receber_parcela p on p.conta_id = c.id and p.loja_id = c.loja_id
                 where c.loja_id = :l and c.cliente_id = :cli and c.origem = 'FIADO' and p.valor_recebido + p.valor_abatido < p.valor
-                """).param("l", lojaId).param("cli", clienteId).param("hoje", hoje()).query(Resumo.class).single();
+                """).param("l", lojaId).param("cli", clienteId).param("hoje", hoje(lojaId)).query(Resumo.class).single();
         return new SituacaoFiado(clienteId, r.saldo(), r.vencido(), r.titulos(), r.proximo(), r.saldo().signum() > 0);
     }
 
@@ -1083,7 +1083,7 @@ public class ContaReceberService {
      */
     @Transactional(readOnly = true)
     public Projecao projecao(UUID lojaId, LocalDate de, LocalDate ate) {
-        LocalDate hoje = hoje();
+        LocalDate hoje = hoje(lojaId);
         LocalDate inicio = de == null ? hoje : de;
         LocalDate fim = ate == null ? inicio.plusDays(30) : ate;
         if (fim.isBefore(inicio)) {
