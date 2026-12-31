@@ -125,6 +125,13 @@ export function apagarSenhaInicial(pasta: string): void {
   writeFileSync(caminho(pasta), JSON.stringify(dados, null, 2), { mode: 0o600 });
 }
 
+/** Passa a usar outro banco (o restaurado), mantendo o resto da configuração. */
+export function trocarBanco(pasta: string, banco: string): void {
+  const dados = JSON.parse(readFileSync(caminho(pasta), 'utf8')) as Record<string, unknown>;
+  dados.DB_URL = String(dados.DB_URL).replace(/\/[a-zA-Z0-9_]+$/, `/${banco}`);
+  writeFileSync(caminho(pasta), JSON.stringify(dados, null, 2), { mode: 0o600 });
+}
+
 /** Causa provável de a API não ter subido, lida no registro dela; nulo quando não há pista. */
 export function explicarFalha(log: string): string | null {
   if (/password authentication failed|autentica\S+ do tipo .* falhou/i.test(log)) return 'O PostgreSQL recusou a senha do banco.';

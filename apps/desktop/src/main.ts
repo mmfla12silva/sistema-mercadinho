@@ -5,10 +5,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { garantirConfiguracao, iniciarApiLocal, lerConfiguracao } from './api-local';
 import { arquivoDaInterface } from './arquivos';
+import { fazerBackup, restaurarEmBancoNovo, type Conexao } from './backup-banco';
+import { identificarPacote } from './backup';
+import { abrirJanelaDeBackup } from './backup-janela';
+import { criarServicoDeBackup } from './backup-servico';
 import { assistirConfiguracao, mostrarInicializacao } from './assistente';
 import { criarCofreDeSessao } from './cofre';
 import { criarControleApi } from './controle-api';
-import { apagarSenhaInicial, explicarFalha, precisaConfigurar } from './provisionar';
+import { apagarSenhaInicial, explicarFalha, precisaConfigurar, trocarBanco } from './provisionar';
 import {
   CABECALHOS_NAO_ENCAMINHADOS,
   CANAIS,
@@ -208,6 +212,37 @@ if (!app.requestSingleInstanceLock()) {
           aoCair: () => void acoes.reiniciar('A API local parou de responder. Reiniciar agora?\n\nO registro da falha fica em Sistema > Ver logs.'),
         })
       : undefined;
+    const conexao = (): Conexao => {
+      const env = lerConfiguracao(dados);
+      const [, porta, banco] = /:(\d+)\/(\w+)$/.exec(env.DB_URL!)!;
+      return { porta: Number(porta), banco: banco!, usuario: env.DB_USER!, senha: env.DB_PASSWORD! };
+    };
+    const backup = criarServicoDeBackup({
+      dados,
+      versao: identificarPacote(app.getVersion(), path.join(pacote, 'mercadinho-api.jar')),
+      agora: () => new Date(),
+      cifra: {
+        disponivel: () => safeStorage.isEncryptionAvailable(),
+        cifrar: (texto) => safeStorage.encryptString(texto),
+        decifrar: (bytes) => safeStorage.decryptString(bytes),
+      },
+      fazer: (pasta, frase, versao, agora) => fazerBackup(conexao(), pasta, frase, versao, agora),
+    });
+    const abrirBackup = () => abrirJanelaDeBackup({
+      servico: backup,
+      restaurar: (arquivo, frase, senhaAdmin) => restaurarEmBancoNovo(arquivo, frase, conexao(), senhaAdmin, dados, new Date()),
+      adotar: async (banco) => {
+        const r = await caixaDeMensagem({
+          type: 'question', title: titulo, buttons: ['Usar a cópia restaurada', 'Manter o banco atual'], defaultId: 1, cancelId: 1,
+          message: `Passar a usar o banco restaurado (${banco})?\n\nO que foi registrado depois da cópia não aparece nele. O banco atual continua guardado no PostgreSQL.\n\nO sistema reinicia em até 2 minutos.`,
+        });
+        if (r.response !== 0) return false;
+        trocarBanco(dados, banco);
+        await controle!.reiniciar();
+        janelaPrincipal?.webContents.reload();
+        return true;
+      },
+    });
     const acoes = criarAcoesDoSistema({
       pasta: dados,
       garantirConfiguracao: () => garantirConfiguracao(dados),
@@ -238,10 +273,44 @@ if (!app.requestSingleInstanceLock()) {
         abrirConfiguracao: () => void acoes.abrirConfiguracao(),
         verLogs: () => void acoes.verLogs(),
         reiniciar: () => void acoes.reiniciar(),
+        backup: () => void abrirBackup(),
       })));
     }
     montarMenu();
-    return { controle, marcarNoAr: () => (jaEsteveNoAr = true) };
+    /** Antes de a API subir, que é quando as migrações de uma versão nova alteram o banco. */
+    async function protegerAntesDeIniciar(): Promise<boolean> {
+      if (!backup.configurado()) {
+        const r = await caixaDeMensagem({
+          type: 'warning', title: titulo, buttons: ['Configurar backup', 'Agora não'], defaultId: 0, cancelId: 1,
+          message: 'O backup ainda não está configurado.\n\nSem ele, um disco com defeito ou uma atualização que falhe pode apagar vendas e estoque.',
+        });
+        if (r.response === 0) await abrirBackup();
+        return true;
+      }
+      try {
+        await backup.rodarSeNecessario();
+        return true;
+      } catch (erro) {
+        const r = await caixaDeMensagem({
+          type: 'warning', title: titulo, buttons: ['Sair', 'Continuar sem a cópia'], defaultId: 0, cancelId: 0,
+          message: `Não foi possível fazer o backup antes de iniciar.\n\n${erro instanceof Error ? erro.message : ''}`,
+        });
+        return r.response === 1;
+      }
+    }
+    /** Cópia diária com o sistema aberto; avisa uma falha no máximo uma vez por dia. */
+    function agendarBackup() {
+      let avisadoEm = '';
+      setInterval(() => {
+        void backup.rodarSeNecessario().catch(async (erro: unknown) => {
+          const hoje = new Date().toDateString();
+          if (avisadoEm === hoje) return;
+          avisadoEm = hoje;
+          await avisar(`O backup automático falhou.\n\n${erro instanceof Error ? erro.message : ''}\n\nConfira em Sistema > Backup e restauração.`);
+        });
+      }, 3_600_000);
+    }
+    return { controle, marcarNoAr: () => (jaEsteveNoAr = true), protegerAntesDeIniciar, agendarBackup };
   }
 
   void app.whenReady().then(async () => {
@@ -268,6 +337,11 @@ if (!app.requestSingleInstanceLock()) {
         app.quit();
         return;
       }
+      // No primeiro uso o banco acabou de ser criado: não há o que copiar antes de subir a API.
+      if (!(await sistema.protegerAntesDeIniciar())) {
+        app.quit();
+        return;
+      }
       const inicializando = mostrarInicializacao();
       try {
         await sistema.controle.reiniciar();
@@ -289,6 +363,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (!janelaPrincipal) criarJanela();
     preparando = false;
+    if (sistema.controle) sistema.agendarBackup();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) criarJanela();
     });

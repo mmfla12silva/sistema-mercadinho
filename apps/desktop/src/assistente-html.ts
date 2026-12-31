@@ -16,6 +16,12 @@ const base = (titulo: string, corpo: string) => `<!doctype html><html lang="pt-B
   button { width: 100%; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: #0f766e;
     border: 0; border-radius: 8px; cursor: pointer; }
   button:disabled { background: #6b7a77; cursor: default; }
+  button.secundario { color: #0f766e; background: #fff; border: 1px solid #0f766e; }
+  output { display: block; margin: 0 0 8px; overflow-wrap: anywhere; }
+  section { margin-bottom: 8px; padding-bottom: 14px; border-bottom: 1px solid #c9c3b2; }
+  section:last-of-type { border-bottom: 0; }
+  form button, section > button { margin-top: 4px; }
+  #estado { padding: 10px 12px; border: 1px solid #5f6b68; border-radius: 8px; background: #fff; white-space: pre-line; }
   .rodape { position: sticky; bottom: 0; margin: 0 -28px -24px; padding: 8px 28px 16px; background: #f4f0e4; }
   :focus-visible { outline: 3px solid #b45309; outline-offset: 2px; }
   #aviso:not(:empty) { margin: 0 0 8px; padding: 10px 12px; border: 2px solid #9f1239; border-radius: 8px; background: #fff; }
@@ -52,3 +58,36 @@ export const HTML_CONFIGURACAO = base('Primeira configuração', `
 export const HTML_INICIANDO = base('Iniciando', `
 <h1>Iniciando o sistema…</h1>
 <p role="status">Preparando o banco de dados. Na primeira vez ou depois de uma atualização, pode levar até dois minutos.</p>`);
+
+export const HTML_BACKUP = base('Backup e restauração', `
+<h1>Backup e restauração</h1>
+<p id="estado" role="status">Lendo a configuração…</p>
+<section>
+  <h2>Cópias automáticas</h2>
+  <p><small>Uma por dia com o sistema aberto e uma antes de cada atualização. Escolha um pendrive, outro disco ou uma pasta sincronizada com a nuvem.</small></p>
+  <form id="configurar" novalidate>
+    <button type="button" class="secundario" id="pasta">Escolher pasta…</button>
+    <output id="destino">Nenhuma pasta escolhida.</output>
+    <label>Frase do backup
+      <small>Pelo menos 16 caracteres. Anote e guarde fora deste computador: sem ela a cópia não abre.</small>
+      <input name="frase" type="password" autocomplete="new-password"></label>
+    <label>Repita a frase<input name="confirmacao" type="password" autocomplete="new-password"></label>
+    <button type="submit">Salvar e fazer a primeira cópia</button>
+  </form>
+  <button type="button" class="secundario" id="agora">Fazer cópia agora</button>
+</section>
+<section>
+  <h2>Restaurar uma cópia</h2>
+  <p><small>A cópia vai para um banco novo e é conferida. O banco em uso não é apagado.</small></p>
+  <form id="restaurar" novalidate>
+    <button type="button" class="secundario" id="arquivo">Escolher arquivo…</button>
+    <output id="origem">Nenhum arquivo escolhido.</output>
+    <label>Frase daquela cópia<input name="frase" type="password" autocomplete="off"></label>
+    <label>Senha do administrador do PostgreSQL<small>Usuário postgres. Não fica guardada.</small><input name="senhaPostgres" type="password" autocomplete="off"></label>
+    <button type="submit">Restaurar e conferir</button>
+  </form>
+</section>
+<div class="rodape">
+  <div id="aviso" role="alert"></div>
+  <div id="ok" role="status"></div>
+</div>`);

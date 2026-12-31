@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { criarAcoesDoSistema, modeloDoMenu } from './sistema';
 
 const nada = () => {};
-const base = { indisponivel: null, reiniciando: false, desenvolvimento: false, abrirConfiguracao: nada, verLogs: nada, reiniciar: nada };
+const base = { indisponivel: null, reiniciando: false, desenvolvimento: false, abrirConfiguracao: nada, verLogs: nada, reiniciar: nada, backup: nada };
 const sistema = (o: Partial<typeof base> = {}) => modeloDoMenu({ ...base, ...o })[0]!.submenu as { label?: string; enabled?: boolean; role?: string }[];
 const item = (itens: ReturnType<typeof sistema>, label: string) => itens.find((i) => i.label === label)!;
 
 describe('menu Sistema', () => {
-  it('oferece os três atalhos no instalador com API embutida', () => {
-    for (const label of ['Abrir configurações', 'Ver logs', 'Reiniciar API local']) expect(item(sistema(), label).enabled).toBe(true);
+  it('oferece os atalhos locais no instalador com API embutida', () => {
+    for (const label of ['Abrir configurações', 'Ver logs', 'Reiniciar API local', 'Backup e restauração…']) expect(item(sistema(), label).enabled).toBe(true);
   });
 
   it('com API compartilhada desativa os atalhos e mostra o motivo', () => {

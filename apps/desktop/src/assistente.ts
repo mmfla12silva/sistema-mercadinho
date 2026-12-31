@@ -1,42 +1,14 @@
 /** Janelas da primeira execução e o `psql` do PostgreSQL instalado. */
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import { HTML_CONFIGURACAO, HTML_INICIANDO } from './assistente-html';
-import { gravarConfiguracao, provisionar, validarPedido, type ExecutarPsql } from './provisionar';
+import { executarPsql } from './assistente-psql';
+import { gravarConfiguracao, provisionar, validarPedido } from './provisionar';
 
-/** O psql da versão mais nova instalada; o instalador do PostgreSQL não o põe no PATH. */
-function localizarPsql(): string {
-  const raiz = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'PostgreSQL');
-  const versoes = existsSync(raiz) ? readdirSync(raiz).sort((a, b) => Number(b) - Number(a)) : [];
-  const achado = versoes.map((v) => join(raiz, v, 'bin', 'psql.exe')).find((p) => existsSync(p));
-  if (!achado) throw new Error('PostgreSQL não encontrado. Instale o PostgreSQL 16 ou superior e tente de novo.');
-  return achado;
-}
-
-/** SQL pela entrada e senha pelo ambiente: nada sensível na linha de comando. */
-const executarPsql: ExecutarPsql = (c) =>
-  new Promise((resolve, reject) => {
-    const filho = spawn(localizarPsql(), ['-X', '-w', '-At', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', String(c.porta),
-      '-U', c.usuario, '-d', c.banco, '-f', '-'], {
-      env: { SystemRoot: process.env.SystemRoot, PGPASSWORD: c.senha, PGCONNECT_TIMEOUT: '5', PGCLIENTENCODING: 'UTF8' },
-      windowsHide: true,
-    });
-    let saida = '';
-    let erro = '';
-    filho.stdout.setEncoding('utf8').on('data', (t: string) => (saida += t));
-    filho.stderr.setEncoding('utf8').on('data', (t: string) => (erro += t));
-    filho.stdin.on('error', () => { /* o psql pode sair antes de ler */ });
-    filho.once('error', reject);
-    filho.once('close', (codigo) => resolve({ codigo: codigo ?? 1, saida, erro }));
-    filho.stdin.end(`${c.sql};\n`);
-  });
-
-function janela(html: string, altura: number, preload?: string): BrowserWindow {
+export function janela(html: string, altura: number, preload?: string): BrowserWindow {
   const nova = new BrowserWindow({
     width: 520,
-    height: altura,
+    height: Math.min(altura, screen.getPrimaryDisplay().workAreaSize.height),
     autoHideMenuBar: true,
     title: 'Sistema Mercadinho',
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
