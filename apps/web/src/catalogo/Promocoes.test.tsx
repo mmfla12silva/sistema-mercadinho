@@ -1,6 +1,7 @@
 import { ErroApi, type Produto, type Promocao } from '@mercadinho/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { definirFusoDaLoja } from '../loja/hoje';
 import { Promocoes, type ServicoPromocoes } from './Promocoes';
 
 afterEach(cleanup);
@@ -206,5 +207,33 @@ describe('Promoções: editar e encerrar', () => {
     preencher('Motivo', 'Estoque acabou');
     fireEvent.submit(form('Encerrar promoção'));
     expect((await within(form('Encerrar promoção')).findByRole('alert')).textContent).toMatch(/já está encerrada/);
+  });
+});
+
+describe('Promoções: fuso da loja', () => {
+  afterEach(() => definirFusoDaLoja(undefined));
+
+  it('grava a vigência como hora da loja, mesmo com o aparelho em outro fuso', async () => {
+    definirFusoDaLoja('America/Noronha');
+    const s = servico();
+    const f = await abrirNova(s);
+    await incluirArroz();
+    preencher('Nome da promoção', 'Fim de ano');
+    preencher('Desconto (%)', '10');
+    preencher('Início da vigência', '2099-12-31T23:00');
+    preencher('Fim da vigência', '2099-12-31T23:59');
+    fireEvent.submit(f);
+    await waitFor(() => expect(s.criar).toHaveBeenCalled());
+    expect(vi.mocked(s.criar).mock.calls[0]![0]).toMatchObject({ inicio: '2100-01-01T01:00:00.000Z', fim: '2100-01-01T01:59:00.000Z' });
+  });
+
+  it('mostra a vigência na hora da loja e diz qual é o fuso', async () => {
+    definirFusoDaLoja('America/Cuiaba');
+    render(<Promocoes servico={servico({ listar: vi.fn(async () => [promocao({ inicio: '2027-01-01T03:00:00Z', fim: '2027-01-01T03:59:00Z' })]) })} />);
+    const lista = await screen.findByRole('list', { name: 'Lista de promoções' });
+    expect(lista.textContent).toMatch(/31\/12\/(20)?26,? 23:00/);
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Semana do arroz' }));
+    expect((screen.getByLabelText('Início da vigência') as HTMLInputElement).value).toBe('2026-12-31T23:00');
+    expect(form('Editar promoção').textContent).toContain('fuso da loja (America/Cuiaba)');
   });
 });

@@ -1,6 +1,7 @@
 import { ErroApi, type FiltroPromocoes, type NovaPromocao, type Produto, type Promocao, type SituacaoPromocao, type TipoPromocao } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AvisoListaParcial, buscarTodas, useListaPaginada } from '../layout/listaPaginada';
+import { dataHoraNaLoja, deCampoNaLoja, fusoDaLoja, paraCampoNaLoja } from '../loja/hoje';
 import { formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoPromocoes {
@@ -16,17 +17,9 @@ const mensagem = (e: unknown): string =>
   e instanceof ErroApi ? e.message : 'Não foi possível concluir. Confira a conexão e tente de novo.';
 const reais = (valor: number) => formatarMoeda(paraCentavos(valor));
 const numero = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
-const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 const SITUACOES: Record<SituacaoPromocao, string> = { AGENDADA: 'Agendada', VIGENTE: 'Vigente', ENCERRADA: 'Encerrada', CANCELADA: 'Cancelada' };
 const TIPOS: Record<TipoPromocao, string> = { PERCENTUAL: 'Percentual de desconto', PRECO_FIXO: 'Preço fixo por unidade' };
-
-const pad = (n: number) => String(n).padStart(2, '0');
-/** ISO (UTC) para o valor de um `datetime-local` no fuso do navegador. */
-function paraCampoLocal(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 function regra(p: Promocao): string {
   const base = p.tipo === 'PERCENTUAL' ? `${numero(p.valor)}% de desconto` : `Preço de ${reais(p.valor)} por unidade`;
@@ -153,7 +146,7 @@ export function Promocoes({ servico }: { servico: ServicoPromocoes }) {
               <strong>{p.nome}</strong>
               <span>{regra(p)}</span>
               <span className="gestao__sku">
-                {quando(p.inicio)} até {quando(p.fim)} (fim exclusivo)
+                {dataHoraNaLoja(p.inicio)} até {dataHoraNaLoja(p.fim)} (fim exclusivo)
               </span>
               <span className="gestao__sku">
                 Prioridade {p.prioridade} · {p.acumulavel ? 'acumula com outras acumuláveis' : 'não acumula'}
@@ -206,8 +199,8 @@ function FormPromocao({
           quantidadeMinima: String(promocao.quantidadeMinima).replace('.', ','),
           prioridade: String(promocao.prioridade),
           acumulavel: promocao.acumulavel,
-          inicio: paraCampoLocal(promocao.inicio),
-          fim: paraCampoLocal(promocao.fim),
+          inicio: paraCampoNaLoja(promocao.inicio),
+          fim: paraCampoNaLoja(promocao.fim),
         }
       : VAZIO,
   );
@@ -257,8 +250,8 @@ function FormPromocao({
     const prioridade = Number(c.prioridade);
     if (!Number.isInteger(prioridade) || prioridade < 1 || prioridade > 999) return setErro('A prioridade deve ficar entre 1 (maior) e 999 (menor).');
     if (!c.inicio || !c.fim) return setErro('Informe o início e o fim da vigência.');
-    const inicio = new Date(c.inicio);
-    const fim = new Date(c.fim);
+    const inicio = deCampoNaLoja(c.inicio);
+    const fim = deCampoNaLoja(c.fim);
     if (!(fim > inicio)) return setErro('O fim da vigência deve ser depois do início.');
     if (!promocao && inicio.getTime() < Date.now() - 60_000) return setErro('O início não pode ser anterior a agora: promoção não vale retroativamente.');
     if (produtoIds.length === 0) return setErro('Escolha ao menos um produto.');
@@ -315,7 +308,7 @@ function FormPromocao({
         Fim da vigência
         <input type="datetime-local" value={c.fim} onChange={(e) => set('fim', e.target.value)} />
       </label>
-      <p className="gestao__dica">O fim é exclusivo: a promoção deixa de valer no instante informado. O início não pode estar no passado.</p>
+      <p className="gestao__dica">O fim é exclusivo: a promoção deixa de valer no instante informado. O início não pode estar no passado.{fusoDaLoja() ? ` Horários no fuso da loja (${fusoDaLoja()}).` : ''}</p>
 
       <fieldset>
         <legend>Produtos ({produtoIds.length} de {MAX_PRODUTOS})</legend>
