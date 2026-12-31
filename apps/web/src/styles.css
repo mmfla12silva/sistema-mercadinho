@@ -81,7 +81,7 @@ tr.is-ativo { background: var(--ativo); box-shadow: inset 4px 0 0 var(--foco); }
 .estado-sem--sucesso { color: var(--sem-sucesso); border-color: var(--sem-sucesso); }
 .estado-sem--alerta, .estado-sem--offline { color: var(--sem-alerta); border-color: var(--sem-alerta); }
 .estado-sem--sincronizando { color: var(--sem-info); border-color: var(--sem-info); }
-.faixa-rede { position: sticky; top: 0; background: #fff4e0; z-index: 1; }
+.faixa-rede { position: sticky; top: var(--cabecalho-h); z-index: 5; background: #fff4e0; }
 .instalar { margin: var(--esp-1) 0; }
 .abas { display: flex; gap: var(--esp-2); margin: var(--esp-2) 0; }
 .abas button[aria-pressed='true'] { background: var(--ativo); box-shadow: inset 0 -4px 0 var(--cor-primaria); font-weight: 600; }
@@ -207,13 +207,13 @@ body:not(:has(.shell)) .entrada { margin: calc(var(--esp-6) + var(--esp-4)) auto
 .logo-loja__acoes { display: flex; flex-wrap: wrap; gap: var(--esp-2); margin: var(--esp-2) 0; }
 
 /* Devolução */
-.devolucao label { display: grid; gap: var(--esp-1); }
-.devolucao__busca, .devolucao__form { display: grid; gap: var(--esp-3); max-width: 36rem; }
+.devolucao label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--esp-1); }
+.devolucao__busca, .devolucao__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--esp-3); max-width: 36rem; }
 .devolucao__numero { display: flex; gap: var(--esp-2); align-items: end; }
 .devolucao__numero label { flex: 1; min-width: 0; }
 .devolucao__vendas, .devolucao__itens { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--esp-2); }
 .devolucao__vendas button { width: 100%; text-align: left; }
-.devolucao__itens li { display: grid; gap: var(--esp-1); padding: var(--esp-2) var(--esp-3); border: 2px solid var(--borda); border-radius: var(--raio); }
+.devolucao__itens li { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: var(--esp-1); padding: var(--esp-2) var(--esp-3); border: 2px solid var(--borda); border-radius: var(--raio); }
 .devolucao__previa p { margin: var(--esp-1) 0; }
 .devolucao__acoes { display: flex; flex-wrap: wrap; gap: var(--esp-2); }
 
@@ -343,7 +343,7 @@ button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao
   .shell__nav button { flex: 1 1 0; min-width: 0; min-height: 3rem; display: grid; grid-template-rows: auto auto; place-items: center; gap: 0; padding: 0; font-size: clamp(0.6rem, 2.9vw, 0.75rem); line-height: 1.1; border-color: transparent; }
   .shell__nav button[aria-pressed='true'] { font-weight: 700; }
   .shell__nav button:not([data-principal], .shell__mais), .shell__nav .shell__alternar, .shell__grupo { display: none; }
-  .shell__rotulo { max-width: 100%; white-space: nowrap; }
+  .shell__rotulo { max-width: 100%; text-align: center; }
   .shell__nav .shell__mais { display: grid; }
   .shell__nav .shell__mais[data-atual] { background: var(--menu-ativo); color: #fff; font-weight: 700; }
   .shell__nav[data-mais='aberto'] { z-index: 20; height: auto; max-height: calc(100dvh - var(--cabecalho-h)); overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--esp-1); padding-top: var(--esp-2); box-shadow: 0 -12px 32px rgb(0 0 0 / 0.35); }
@@ -351,6 +351,7 @@ button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao
   .shell__nav[data-mais='aberto'] .shell__grupo { display: block; grid-column: 1 / -1; padding: var(--esp-2) var(--esp-1) var(--esp-1); font-size: var(--t-xs); }
   .shell__nav[data-mais='aberto'] .shell__mais { position: sticky; bottom: 0; grid-column: 1 / -1; grid-template-rows: auto; grid-auto-flow: column; justify-content: center; gap: var(--esp-2); background: var(--menu-ativo); }
   .contagem, .contingencia, .aparencia { padding: var(--esp-4); }
+  .faixa-rede { position: static; }
 }
 /* celular estreito (360–400 px): botões mais compactos e nome da loja truncado (nome completo no title) */
 @media (max-width: 25rem) {
