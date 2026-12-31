@@ -310,7 +310,6 @@ main:has(.pdv) { max-width: 92rem; }
 /* ---------- Layout F: cartões e janela central (Produtos e Acesso) ---------- */
 .gestao__cartoes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.75rem; }
 .gestao__cartao, .gestao__cartao--fixo { width: 100%; height: 100%; display: grid; gap: 0.3rem; align-content: start; text-align: left; padding: 0.85rem; background: #fff; color: var(--cor-texto); border: 2px solid var(--borda); border-radius: 0.75rem; }
-.gestao__cartao:hover { border-color: var(--cor-primaria); }
 .gestao__sku { color: #475569; font-size: 0.8rem; word-break: break-all; }
 .gestao__preco { font-size: 1.35rem; font-weight: 800; }
 .gestao__preco small { font-weight: 400; color: #475569; font-size: 0.85rem; }
@@ -328,7 +327,7 @@ main:has(.pdv) { max-width: 92rem; }
 .gestao__cartao--fixo select { max-width: 100%; }
 /* Perfis: o cartão inteiro abre o perfil (o botão com o nome estica sobre o cartão, sem aninhar controles) */
 .gestao__cartao--perfil { position: relative; cursor: pointer; }
-.gestao__cartao--perfil:hover, .gestao__cartao--perfil[data-selecionado='true'] { border-color: var(--cor-primaria); }
+.gestao__cartao--perfil[data-selecionado='true'] { border-color: var(--cor-primaria); }
 .gestao__cartao--perfil[data-selecionado='true'] { box-shadow: 0 0 0 2px var(--cor-primaria); }
 .gestao__cartao-nome { color: var(--cor-texto); text-decoration: none; text-align: left; font-weight: 700; font-size: 1rem; padding: 0; min-height: 0; }
 .gestao__cartao-nome::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
@@ -355,8 +354,12 @@ main:has(.pdv) { max-width: 92rem; }
 }
 
 /* ---------- Visual moderno: menu, cartões de Produtos e Acesso ---------- */
-.gestao__cartao, .gestao__cartao--fixo { border: 1px solid transparent; border-radius: 1rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s; }
-.gestao__cartao:hover { transform: translateY(-2px); border-color: var(--cor-primaria); box-shadow: 0 2px 4px rgb(15 23 42 / 0.08), 0 16px 40px rgb(15 23 42 / 0.12); }
+.gestao__cartao, .gestao__cartao--fixo { border: 1px solid transparent; border-radius: 1rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px rgb(15 23 42 / 0.07); transition: transform 0.12s ease-out, box-shadow 0.12s, border-color 0.12s; }
+/* MERC-REV-026: o cartão não se desloca sob o mouse; só o que é clicável realça, e responde ao ser pressionado. */
+@media (hover: hover) and (pointer: fine) {
+  button.gestao__cartao:hover:not(:disabled), .gestao__cartao--perfil:hover { border-color: var(--cor-primaria); box-shadow: 0 2px 4px rgb(15 23 42 / 0.08), 0 16px 40px rgb(15 23 42 / 0.12); }
+}
+button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao__cartao-nome:active) { transform: scale(0.97); border-color: var(--cor-primaria); }
 .gestao__foto { height: 3.6rem; border-radius: 0.75rem; display: grid; place-items: center; font-size: 1.6rem; font-weight: 800; }
 .gestao__foto--pessoa { width: 3rem; height: 3rem; border-radius: 50%; font-size: 1.2rem; }
 .gestao__preco { color: var(--cor-primaria); }
@@ -368,7 +371,10 @@ main:has(.pdv) { max-width: 92rem; }
   .shell__nav button[aria-pressed='true'] { background: var(--cor-selecionado); color: var(--cor-primaria); box-shadow: none; font-weight: 700; }
   .shell__grupo { color: #94a3b8; }
 }
-@media (prefers-reduced-motion: reduce) { .gestao__cartao, .gestao__cartao--fixo { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .gestao__cartao, .gestao__cartao--fixo { transition: none; }
+  button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao__cartao-nome:active) { transform: none; }
+}
 
 /* ---------- Refino de UX (PDV, menu e cabeçalho): contraste, alvos de toque, números e tema ---------- */
 /* Valores monetários e quantidades: algarismos de largura fixa, sem "pular" ao somar itens. */
@@ -481,10 +487,14 @@ main:has(.pdv) { max-width: 92rem; }
 .pdv__produto b { padding: 0.45rem 0.6rem 0; font-size: 0.875rem; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
 .pdv__produto .pdv__preco { padding: 0.3rem 0.6rem; background: var(--fl-etiqueta); color: var(--fl-etiqueta-tinta); border-top: 2px dashed #b79b46; font-family: var(--fl-mono); font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pdv__produto .pdv__preco small { font-size: 0.7rem; font-weight: 500; white-space: nowrap; }
-.pdv__produto:hover:not(:disabled) { background: var(--fl-papel); border-color: var(--cor-primaria); }
-.pdv__produto:hover:not(:disabled) .pdv__preco { background: var(--fl-etiqueta-forte); }
-.pdv__produto:active:not(:disabled) { transform: scale(0.97); }
-@media (prefers-reduced-motion: reduce) { .pdv__produto { transition: none; } }
+@media (hover: hover) and (pointer: fine) {
+  .pdv__produto:hover:not(:disabled) { border-color: var(--cor-primaria); }
+  .pdv__produto:hover:not(:disabled) .pdv__preco { background: var(--fl-etiqueta-forte); }
+}
+/* O fundo de papel também no toque, onde o hover geral dos botões ficaria preso. */
+.pdv__produto:hover:not(:disabled) { background: var(--fl-papel); }
+.pdv__produto:active:not(:disabled) { transform: scale(0.97); border-color: var(--cor-primaria); }
+@media (prefers-reduced-motion: reduce) { .pdv__produto { transition: none; } .pdv__produto:active:not(:disabled) { transform: none; } }
 @media (min-width: 56rem) {
   .pdv__dir .pdv__total strong { font-size: 2.9rem; }
   .pdv__dir .pdv__total button:first-of-type { min-height: 4rem; font-size: 1.3rem; }
