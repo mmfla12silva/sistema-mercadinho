@@ -449,7 +449,7 @@ function AreaLogada({ login, online, semRevalidar, abaInicial, aoMudarAba, aoFal
       faixasDeAtraso: () => cr.faixasDeAtraso(),
       ...(lerCadastroClientes ? { nomeCliente: async (id: string) => (await cli.cliente(id)).nome } : {}),
       vendasPorReferencia: (referencia) => vendas.vendas({ referenciaPagamento: referencia }),
-      ...(consultaConciliacao ? { transacoesConciliadas: async (vendaId: string) => (await conc.transacoes({ status: 'CONCILIADA' })).filter((t) => t.vendaId === vendaId) } : {}),
+      ...(consultaConciliacao ? { transacoesConciliadas: async (vendaId: string) => (await conc.transacoes({ status: 'CONCILIADA', vendaId })).filter((t) => t.vendaId === vendaId) } : {}),
     };
   }, [sessao.loja.id, token]);
   const servicoConciliacao = useMemo<ServicoConciliacao>(() => clienteConciliacao(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);

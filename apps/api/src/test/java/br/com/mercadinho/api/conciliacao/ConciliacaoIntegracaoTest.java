@@ -294,6 +294,25 @@ class ConciliacaoIntegracaoTest {
                 .andExpect(status().isCreated());
     }
 
+    @Test
+    void transacoesDeUmaVendaSaoAchadasMesmoForaDaPrimeiraPagina() throws Exception {
+        String venda = vender("v-1", "1", "PIX", "10.00", "TX-ANTIGA").get("id").asText();
+        vender("v-2", "1", "PIX", "10.00", "TX-NOVA");
+        importar(gerente, "Adq X", "a.csv", CABECALHO
+                + "VENDA;PIX;TX-ANTIGA;2026-12-01;;10,00;0,05;9,95\n"
+                + "VENDA;PIX;TX-NOVA;2026-12-02;;10,00;0,05;9,95\n").andExpect(status().isCreated());
+        // a mais recente ocupa a única posição; o filtro por venda acha a antiga assim mesmo
+        String url = "/api/v1/lojas/{l}/conciliacao/transacoes?status=CONCILIADA&limite=1";
+        mvc.perform(get(url, loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(jsonPath("$[0].referenciaExterna").value("TX-NOVA"));
+        mvc.perform(get(url + "&vendaId=" + venda, loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].referenciaExterna").value("TX-ANTIGA"));
+        // venda de outra loja não aparece nem informando o id
+        mvc.perform(get(url + "&vendaId=" + venda, loja2).header("Authorization", "Bearer " + gerenteOutraLoja))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
     // ---------- apoio ----------
 
     JsonNode achar(JsonNode lista, String referencia) {

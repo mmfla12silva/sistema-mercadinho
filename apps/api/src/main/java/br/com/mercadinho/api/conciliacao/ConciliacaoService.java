@@ -213,8 +213,8 @@ public class ConciliacaoService {
 
     // ---------- consulta ----------
 
-    public List<Transacao> listar(UUID lojaId, String status, Meio meio, LocalDate de, LocalDate ate, int limite,
-                                  int deslocamento) {
+    public List<Transacao> listar(UUID lojaId, String status, Meio meio, LocalDate de, LocalDate ate,
+                                  UUID vendaId, int limite, int deslocamento) {
         if (status != null && !Set.of("CONCILIADA", "PENDENTE", "RESOLVIDA").contains(status)) {
             throw new NegocioException(HttpStatus.BAD_REQUEST, "STATUS_INVALIDO",
                     "Status deve ser CONCILIADA, PENDENTE ou RESOLVIDA.");
@@ -225,11 +225,12 @@ public class ConciliacaoService {
                   and (cast(:meio as varchar) is null or t.meio = cast(:meio as varchar))
                   and (cast(:de as date) is null or t.data_transacao >= cast(:de as date))
                   and (cast(:ate as date) is null or t.data_transacao <= cast(:ate as date))
+                  and (cast(:venda as uuid) is null or t.venda_id = cast(:venda as uuid))
                 order by t.data_transacao desc, t.referencia_externa, t.id
                 limit :limite offset :desloc
                 """)
                 .param("l", lojaId).param("status", status).param("meio", meio == null ? null : meio.name())
-                .param("de", de).param("ate", ate)
+                .param("de", de).param("ate", ate).param("venda", vendaId)
                 .param("limite", limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO))
                 .param("desloc", Math.max(deslocamento, 0))
                 .query(Transacao.class).list();

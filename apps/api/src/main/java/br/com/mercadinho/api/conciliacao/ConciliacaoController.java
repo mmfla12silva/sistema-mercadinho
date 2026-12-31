@@ -80,15 +80,16 @@ public class ConciliacaoController {
 
     @GetMapping("/transacoes")
     @Operation(summary = "Lista transações externas com bruto, taxa, líquido, status (CONCILIADA, PENDENTE, RESOLVIDA) e "
-            + "divergência (SEM_REGISTRO ou VALOR_DIFERENTE). Filtros: status, meio, de, ate (data da transação)")
+            + "divergência (SEM_REGISTRO ou VALOR_DIFERENTE). Filtros: status, meio, de, ate (data da transação), vendaId")
     public List<Transacao> transacoes(@PathVariable UUID lojaId, @RequestParam(required = false) String status,
                                       @RequestParam(required = false) Meio meio,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate de,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate ate,
+                                      @RequestParam(required = false) UUID vendaId,
                                       @RequestParam(defaultValue = "100") int limite,
                                       @RequestParam(defaultValue = "0") int deslocamento) {
         acesso.exigirAlguma(lojaId, LEITURA);
-        return conciliacao.listar(lojaId, status, meio, de, ate, limite, deslocamento);
+        return conciliacao.listar(lojaId, status, meio, de, ate, vendaId, limite, deslocamento);
     }
 
     @GetMapping("/transacoes/{transacaoId}")
