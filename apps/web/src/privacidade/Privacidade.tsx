@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { hojeNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
+import { buscarTodas } from '../layout/listaPaginada';
 
 /** Operações usadas pela tela (`clientePrivacidade` e a busca de `clienteClientes`). */
 export interface ServicoPrivacidade {
@@ -27,7 +28,7 @@ export interface ServicoPrivacidade {
   operadores: () => Promise<OperadorRevogado[]>;
   anonimizarOperador: (usuarioId: string, motivo: string) => Promise<void>;
   suporte: () => Promise<DiagnosticoSuporte>;
-  buscarClientes: (q: string, opcoes?: { incluirInativos?: boolean; limite?: number }) => Promise<Cliente[]>;
+  buscarClientes: (q: string, opcoes?: { incluirInativos?: boolean; limite?: number; deslocamento?: number }) => Promise<Cliente[]>;
 }
 
 export interface PermissoesPrivacidade {
@@ -114,7 +115,7 @@ function Solicitacoes({ servico, gerenciar }: { servico: ServicoPrivacidade; ger
     carregar();
   }, [carregar]);
   useEffect(() => {
-    servico.buscarClientes('', { incluirInativos: true, limite: 500 }).then(
+    buscarTodas((limite, deslocamento) => servico.buscarClientes('', { incluirInativos: true, limite, deslocamento })).then(
       (cs) => setNomes(new Map(cs.map((c) => [c.id, c.nome]))),
       () => undefined,
     );

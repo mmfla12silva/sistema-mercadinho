@@ -15,10 +15,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useChavePorConteudo } from '../financeiro/ContasReceber';
 import { CreditoFornecedor, Documentos, type PermissoesDocumentos, type ServicoDocumentosCompra } from './Documentos';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { formatarMoeda, lerQuantidade, unidadeInteira } from '../pdv/dinheiro';
 
 export interface ServicoCompras {
-  pedidos: (filtro?: { status?: StatusPedidoCompra; limite?: number }) => Promise<ResumoPedidoCompra[]>;
+  pedidos: (filtro?: { status?: StatusPedidoCompra; limite?: number; deslocamento?: number }) => Promise<ResumoPedidoCompra[]>;
   pedido: (id: string) => Promise<PedidoCompra>;
   criarPedido: (pedido: NovoPedidoCompra) => Promise<PedidoCompra>;
   atualizarPedido: (id: string, pedido: NovoPedidoCompra) => Promise<PedidoCompra>;
@@ -111,22 +112,18 @@ type FiltroStatus = StatusPedidoCompra | '';
 
 function Pedidos({ servico, permissoes }: { servico: ServicoCompras; permissoes: PermissoesCompras }) {
   const [status, setStatus] = useState<FiltroStatus>('');
-  const [lista, setLista] = useState<ResumoPedidoCompra[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
   const [editando, setEditando] = useState<PedidoCompra | 'novo' | null>(null);
 
-  const carregar = useCallback(() => {
-    servico.pedidos({ ...(status ? { status } : {}), limite: 100 }).then(
-      (r) => {
-        setLista(r);
-        setErro(null);
-      },
-      (e) => setErro(mensagem(e)),
-    );
-  }, [servico, status]);
-  useEffect(carregar, [carregar]);
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.pedidos({ ...(status ? { status } : {}), limite, deslocamento }),
+    [servico, status],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista } = pagina;
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
+  const carregar = pagina.recarregar;
 
   return (
     <>
@@ -193,6 +190,7 @@ function Pedidos({ servico, permissoes }: { servico: ServicoCompras; permissoes:
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="pedidos" />
 
       {editando && (
         <FormPedido

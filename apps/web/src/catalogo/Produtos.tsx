@@ -2,10 +2,11 @@ import { ErroApi, type DadosEmbalagem, type EmbalagemProduto, type NovoProduto, 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoProdutos {
-  buscar: (filtro: { q?: string; incluirInativos?: boolean; limite?: number }) => Promise<Produto[]>;
+  buscar: (filtro: { q?: string; incluirInativos?: boolean; limite?: number; deslocamento?: number }) => Promise<Produto[]>;
   criar: (produto: NovoProduto) => Promise<Produto>;
   atualizar: (id: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) => Promise<Produto>;
   alterarPreco: (id: string, preco: number, motivo?: string) => Promise<Produto>;
@@ -35,28 +36,23 @@ const separarCodigos = (texto: string): string[] => [...new Set(texto.split(/[\s
 export function Produtos({ servico }: { servico: ServicoProdutos }) {
   const [busca, setBusca] = useState('');
   const [inativos, setInativos] = useState(false);
-  const [lista, setLista] = useState<Produto[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [selecionado, setSelecionado] = useState<Produto | null>(null);
   const [novo, setNovo] = useState(false);
 
-  const carregar = useCallback(() => {
-    servico.buscar({ q: busca.trim() || undefined, incluirInativos: inativos, limite: 100 }).then(
-      (r) => {
-        setLista(r);
-        setErro(null);
-      },
-      (e) => setErro(mensagem(e)),
-    );
-  }, [servico, busca, inativos]);
-  useEffect(carregar, [carregar]);
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.buscar({ q: busca.trim() || undefined, incluirInativos: inativos, limite, deslocamento }),
+    [servico, busca, inativos],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista } = pagina;
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
 
   const aoSalvar = (p: Produto, texto: string) => {
     setOk(texto);
     setSelecionado(p);
     setNovo(false);
-    carregar();
+    pagina.recarregar();
   };
 
   return (
@@ -123,6 +119,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="produtos" />
 
       {(novo || selecionado) && (
         <Janela titulo={novo ? 'Novo produto' : `Produto ${selecionado!.sku}`} aoFechar={() => { setNovo(false); setSelecionado(null); }}>

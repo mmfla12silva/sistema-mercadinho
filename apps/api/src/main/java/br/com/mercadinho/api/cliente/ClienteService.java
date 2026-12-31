@@ -204,7 +204,7 @@ public class ClienteService {
 
     /** Busca parcial por nome, documento ou telefone; por padrão só clientes ativos. */
     @Transactional(readOnly = true)
-    public List<Cliente> buscar(SessaoUsuario ator, String q, boolean incluirInativos, int limite) {
+    public List<Cliente> buscar(SessaoUsuario ator, String q, boolean incluirInativos, int limite, int deslocamento) {
         String texto = q == null ? "" : q.trim();
         String digitos = texto.replaceAll("\\D", "");
         String nome = "%" + normalizar(texto).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
@@ -212,10 +212,11 @@ public class ClienteService {
                  where loja_id = :l and (:inativos or ativo)
                    and (:vazio or nome_normalizado like :nome escape '\\'
                         or (length(cast(:dig as varchar)) >= 3 and (documento like :dig2 or telefone like :dig2)))
-                 order by nome_normalizado, id limit :lim
+                 order by nome_normalizado, id limit :lim offset :off
                 """).param("l", ator.lojaId()).param("inativos", incluirInativos).param("vazio", texto.isEmpty())
                 .param("nome", nome).param("dig", digitos).param("dig2", "%" + digitos + "%")
                 .param("lim", limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO))
+                .param("off", Math.max(deslocamento, 0))
                 .query(Linha.class).list().stream().map(l -> visao(ator, l)).toList();
     }
 

@@ -427,6 +427,7 @@ export interface FiltroAuditoria {
   de?: string;
   ate?: string;
   limite?: number;
+  deslocamento?: number;
 }
 
 /**
@@ -2539,11 +2540,12 @@ export function clienteClientes(
     alterar: (clienteId: string, alteracao: AlteracaoCliente) => chamar<Cliente>(`/${id(clienteId)}`, 'PUT', alteracao),
     cliente: (clienteId: string) => chamar<Cliente>(`/${id(clienteId)}`),
     /** Busca parcial por nome, documento ou telefone; por padrão só clientes ativos. */
-    buscar(q: string, opcoes: { incluirInativos?: boolean; limite?: number } = {}) {
+    buscar(q: string, opcoes: { incluirInativos?: boolean; limite?: number; deslocamento?: number } = {}) {
       const p = new URLSearchParams();
       if (q) p.set('q', q);
       if (opcoes.incluirInativos) p.set('incluirInativos', 'true');
       if (opcoes.limite) p.set('limite', String(opcoes.limite));
+      if (opcoes.deslocamento) p.set('deslocamento', String(opcoes.deslocamento));
       return chamar<Cliente[]>(p.size > 0 ? `?${p.toString()}` : '');
     },
     /** Busca exata pelo CPF ou CNPJ; 404 CLIENTE_NAO_ENCONTRADO se não houver cadastro. */
@@ -3670,8 +3672,10 @@ export function clienteConciliacao(
     importar: (adquirente: string, csv: string, nomeArquivo?: string) =>
       chamar<ArquivoConciliacao>('/arquivos', 'POST', { adquirente, csv, ...(nomeArquivo ? { nomeArquivo } : {}) }),
     arquivo: (arquivoId: string) => chamar<ArquivoConciliacao>(`/arquivos/${encodeURIComponent(arquivoId)}`),
-    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string } = {}) {
+    transacoes(filtro: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string; limite?: number; deslocamento?: number } = {}) {
       const p = periodo(filtro.de, filtro.ate);
+      if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
+      if (filtro.deslocamento) p.set('deslocamento', String(filtro.deslocamento));
       if (filtro.status) p.set('status', filtro.status);
       if (filtro.meio) p.set('meio', filtro.meio);
       return chamar<TransacaoConciliacao[]>(`/transacoes${p.size > 0 ? `?${p.toString()}` : ''}`);

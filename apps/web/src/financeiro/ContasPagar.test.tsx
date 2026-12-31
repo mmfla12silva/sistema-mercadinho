@@ -47,6 +47,33 @@ describe('Contas a pagar', () => {
     expect(r).toMatch(/vencido: R\$\s*50,00/);
   });
 
+  // MERC-REV-003: com o limite fixo, o total a pagar somava só as primeiras contas.
+  it('em aberto soma todas as páginas da API', async () => {
+    const todas = Array.from({ length: 230 }, (_, i) => resumo({ id: `c${i}`, numero: i + 1, saldo: 1 }));
+    montar(
+      { gerenciar: true, estornar: true },
+      {
+        contas: vi.fn(async (f) => todas.filter((c) => c.situacao === f?.situacao).slice(f?.deslocamento ?? 0, (f?.deslocamento ?? 0) + Math.min(f?.limite ?? 50, 200))),
+      },
+    );
+    await waitFor(() => expect(screen.getByTestId('resumo-pagar').textContent).toMatch(/A pagar: R\$\s*230,00/));
+    expect(within(screen.getByRole('list', { name: 'Lista de contas' })).getAllByRole('button')).toHaveLength(230);
+  });
+
+  it('histórico vem em páginas e avisa que o total é parcial', async () => {
+    const todas = Array.from({ length: 60 }, (_, i) => resumo({ id: `c${i}`, numero: i + 1, saldo: 1 }));
+    montar(
+      { gerenciar: true, estornar: true },
+      { contas: vi.fn(async (f) => (f?.situacao ? [] : todas.slice(f?.deslocamento ?? 0, (f?.deslocamento ?? 0) + (f?.limite ?? 50)))) },
+    );
+    await screen.findByTestId('resumo-pagar');
+    preencher('Situação', 'TODAS');
+    fireEvent.click(await screen.findByRole('button', { name: 'Carregar mais' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull());
+    expect(screen.getByTestId('resumo-pagar').textContent).not.toMatch(/só as contas carregadas/);
+    expect(within(screen.getByRole('list', { name: 'Lista de contas' })).getAllByRole('button')).toHaveLength(60);
+  });
+
   it('saldo de abertura importado na virada mostra a origem e pode ser filtrado', async () => {
     const servico = montar({ gerenciar: true, estornar: true }, {}, [resumo({ origem: 'ABERTURA', descricao: 'NF 123' })]);
     expect(await screen.findByText(/Conta 7 · Saldo de abertura/)).toBeTruthy();

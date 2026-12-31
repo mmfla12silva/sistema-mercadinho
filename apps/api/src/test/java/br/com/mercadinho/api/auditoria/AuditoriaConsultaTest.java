@@ -89,6 +89,25 @@ class AuditoriaConsultaTest {
     }
 
     @Test
+    void consultaContinuaDoDeslocamentoSemRepetirRegistros() throws Exception {
+        UUID loja = novaLoja("Loja A");
+        criarUsuario("ana6@teste.local", "Ana", loja, PerfisPadrao.ADMINISTRADOR);
+        entrar("ana6@teste.local", loja, null);
+        String token = entrar("ana6@teste.local", loja, null);
+
+        String primeira = mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja).param("limite", "1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andReturn().getResponse().getContentAsString();
+        String segunda = mvc.perform(get("/api/v1/lojas/{l}/auditoria", loja).param("limite", "1").param("deslocamento", "1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(segunda).get(0).get("id").asText())
+                .isNotEqualTo(json.readTree(primeira).get(0).get("id").asText());
+    }
+
+    @Test
     void filtrosPorUsuarioAcaoEPeriodo() throws Exception {
         UUID loja = novaLoja("Loja A");
         UUID ana = criarUsuario("ana2@teste.local", "Ana", loja, PerfisPadrao.ADMINISTRADOR);

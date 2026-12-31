@@ -1,5 +1,6 @@
 import { ErroApi, type FiltroAuditoria, type RegistroAuditoria, type UsuarioDaLoja } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 
 export interface ServicoAuditoria {
   auditoria: (filtro?: FiltroAuditoria) => Promise<RegistroAuditoria[]>;
@@ -26,7 +27,6 @@ export const MODULOS_AUDITORIA: Array<[string, string]> = [
   ['SOLICITACAO_TITULAR', 'Privacidade'],
 ];
 
-const LIMITE = 100;
 const mensagem = (e: unknown): string => (e instanceof ErroApi ? e.message : 'Não foi possível consultar a auditoria. Confira a conexão e tente de novo.');
 const rotuloModulo = (tipo: string | null): string => (tipo ? (MODULOS_AUDITORIA.find(([c]) => c === tipo)?.[1] ?? tipo) : '—');
 const quando = (iso: string): string => new Date(iso).toLocaleString('pt-BR');
@@ -49,30 +49,20 @@ export function Auditoria({ servico }: { servico: ServicoAuditoria }) {
   const [modulo, setModulo] = useState('');
   const [acao, setAcao] = useState('');
   const [operadores, setOperadores] = useState<UsuarioDaLoja[]>([]);
-  const [registros, setRegistros] = useState<RegistroAuditoria[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const [carregando, setCarregando] = useState(false);
+  const [filtro, setFiltro] = useState<FiltroAuditoria>({});
+  const [erroFiltro, setErro] = useState<string | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
 
-  const consultar = useCallback(
-    (filtro: FiltroAuditoria) => {
-      setCarregando(true);
-      setErro(null);
-      servico.auditoria({ ...filtro, limite: LIMITE }).then(
-        (r) => {
-          setRegistros(r);
-          setAberto(null);
-          setCarregando(false);
-        },
-        (e) => {
-          setErro(mensagem(e));
-          setCarregando(false);
-        },
-      );
-    },
-    [servico],
-  );
-  useEffect(() => consultar({}), [consultar]);
+  const buscarPagina = useCallback((limite: number, deslocamento: number) => servico.auditoria({ ...filtro, limite, deslocamento }), [servico, filtro]);
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista: registros, carregando } = pagina;
+  const erro = erroFiltro ?? (pagina.falha ? mensagem(pagina.falha) : null);
+  /** Filtro novo (mesmo igual ao anterior) consulta de novo desde o início. */
+  const consultar = (novo: FiltroAuditoria) => {
+    setErro(null);
+    setAberto(null);
+    setFiltro({ ...novo });
+  };
   useEffect(() => {
     servico.usuarios?.().then(setOperadores, () => undefined);
   }, [servico]);
@@ -155,7 +145,7 @@ export function Auditoria({ servico }: { servico: ServicoAuditoria }) {
       {carregando && <p role="status">Consultando a auditoria…</p>}
       {registros !== null && !carregando && !erro && (
         <p role="status" aria-live="polite">
-          {registros.length === 0 ? 'Nenhum registro para os filtros informados.' : `${registros.length} registro(s)${registros.length === LIMITE ? ` (mostrando os ${LIMITE} mais recentes; refine o período)` : ''}.`}
+          {registros.length === 0 ? 'Nenhum registro para os filtros informados.' : `${registros.length} registro(s).`}
         </p>
       )}
       {registros !== null && registros.length > 0 && (
@@ -178,6 +168,7 @@ export function Auditoria({ servico }: { servico: ServicoAuditoria }) {
         </table>
         </div>
       )}
+      <AvisoListaParcial pagina={pagina} nome="registros" />
     </div>
   );
 }

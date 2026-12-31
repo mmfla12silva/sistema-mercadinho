@@ -79,10 +79,11 @@ public class ClienteController {
             + "CLIENTE_GERENCIAR vê o documento mascarado e não vê contato")
     public List<Cliente> buscar(@PathVariable UUID lojaId, @RequestParam(required = false) String q,
                                 @RequestParam(defaultValue = "false") boolean incluirInativos,
-                                @RequestParam(defaultValue = "30") int limite) {
+                                @RequestParam(defaultValue = "30") int limite,
+                                @RequestParam(defaultValue = "0") int deslocamento) {
         var sessao = acesso.exigirAlguma(lojaId, CONSULTA);
         boolean inativos = incluirInativos && sessao.permissoes().contains(Permissao.CLIENTE_GERENCIAR);
-        return clientes.buscar(sessao, q, inativos, limite);
+        return clientes.buscar(sessao, q, inativos, limite, deslocamento);
     }
 
     @GetMapping("/documento/{documento}")

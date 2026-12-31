@@ -118,6 +118,29 @@ class ClienteFiadoIntegracaoTest {
     }
 
     @Test
+    void buscaComDeslocamentoAlcancaTodosOsClientesDaLoja() throws Exception {
+        novosClientes(loja1, 133);
+        novosClientes(loja2, 3);
+
+        List<String> nomes = new ArrayList<>();
+        for (int deslocamento : new int[] {0, 100}) {
+            corpo(mvc.perform(get("/api/v1/lojas/{l}/clientes?limite=100&deslocamento={d}", loja1, deslocamento)
+                    .header("Authorization", "Bearer " + gerente)).andExpect(status().isOk()))
+                    .forEach(c -> nomes.add(c.get("nome").asText()));
+        }
+        assertThat(nomes).hasSize(133).doesNotHaveDuplicates().isSorted().contains("Cliente 001", "Cliente 133");
+
+        // o deslocamento vale junto com o filtro; negativo é tratado como zero
+        mvc.perform(get("/api/v1/lojas/{l}/clientes?q=cliente 1&deslocamento=30", loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(jsonPath("$.length()").value(4)).andExpect(jsonPath("$[0].nome").value("Cliente 130"));
+        mvc.perform(get("/api/v1/lojas/{l}/clientes?limite=1&deslocamento=-5", loja1).header("Authorization", "Bearer " + gerente))
+                .andExpect(jsonPath("$[0].nome").value("Cliente 001"));
+        // a permissão por loja continua valendo nas páginas seguintes
+        mvc.perform(get("/api/v1/lojas/{l}/clientes?deslocamento=100", loja1).header("Authorization", "Bearer " + outraLoja))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void validaDadosMinimosEPermissoes() throws Exception {
         cadastrar(caixa, "Jo", CPF_A, null, null).andExpect(status().isBadRequest());
         cadastrar(caixa, "João Sem Documento", "123.456.789-00", null, null).andExpect(status().isBadRequest())
@@ -693,6 +716,15 @@ class ClienteFiadoIntegracaoTest {
 
     BigDecimal saldoEstoque() {
         return jdbc.queryForObject("select coalesce((select quantidade from estoque_saldo where produto_id = ?), 0)", BigDecimal.class, arroz);
+    }
+
+    void novosClientes(UUID loja, int quantidade) {
+        UUID usuario = jdbc.queryForObject("select usuario_id from vinculo_loja where loja_id = ? limit 1", UUID.class, loja);
+        for (int i = 1; i <= quantidade; i++) {
+            String nome = "Cliente %03d".formatted(i);
+            jdbc.update("insert into cliente (id, loja_id, nome, nome_normalizado, documento, criado_por) values (?,?,?,?,?,?)",
+                    UUID.randomUUID(), loja, nome, nome.toLowerCase(), "%011d".formatted(i), usuario);
+        }
     }
 
     UUID novoProduto(UUID loja, String preco, String saldo) {

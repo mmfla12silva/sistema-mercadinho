@@ -10,11 +10,12 @@ import {
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { mesCorrenteNaLoja } from '../loja/hoje';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoConciliacao {
   importar: (adquirente: string, csv: string, nomeArquivo?: string) => Promise<ArquivoConciliacao>;
-  transacoes: (filtro?: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string }) => Promise<TransacaoConciliacao[]>;
+  transacoes: (filtro?: { status?: StatusConciliacao; meio?: MeioConciliacao; de?: string; ate?: string; limite?: number; deslocamento?: number }) => Promise<TransacaoConciliacao[]>;
   resumo: (de?: string, ate?: string) => Promise<ResumoConciliacao>;
   reprocessar: () => Promise<{ avaliadas: number; conciliadas: number; pendentes: number }>;
   resolver: (transacaoId: string, acao: AcaoResolucao, motivo: string) => Promise<TransacaoConciliacao>;
@@ -45,21 +46,30 @@ export function Conciliacao({ servico, gerenciar }: { servico: ServicoConciliaca
   const [status, setStatus] = useState<StatusConciliacao | ''>('PENDENTE');
   const [meio, setMeio] = useState<MeioConciliacao | ''>('');
   const [resumo, setResumo] = useState<ResumoConciliacao | null>(null);
-  const [transacoes, setTransacoes] = useState<TransacaoConciliacao[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [importando, setImportando] = useState(false);
   const [resolvendo, setResolvendo] = useState<TransacaoConciliacao | null>(null);
   const [ocupado, setOcupado] = useState(false);
 
-  const carregar = useCallback(() => {
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) =>
+      servico.transacoes({ ...(status ? { status } : {}), ...(meio ? { meio } : {}), de: periodo.de, ate: periodo.ate, limite, deslocamento }),
+    [servico, periodo, status, meio],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const transacoes = pagina.lista;
+
+  const carregarResumo = useCallback(() => {
     setErro(null);
     servico.resumo(periodo.de, periodo.ate).then(setResumo, (e) => setErro(mensagem(e)));
-    servico
-      .transacoes({ ...(status ? { status } : {}), ...(meio ? { meio } : {}), de: periodo.de, ate: periodo.ate })
-      .then(setTransacoes, (e) => setErro(mensagem(e)));
-  }, [servico, periodo, status, meio]);
-  useEffect(carregar, [carregar]);
+  }, [servico, periodo]);
+  // o resumo acompanha o período; situação e meio só mudam a lista
+  useEffect(carregarResumo, [carregarResumo]);
+  const carregar = () => {
+    carregarResumo();
+    pagina.recarregar();
+  };
 
   function consultar(e: FormEvent) {
     e.preventDefault();
@@ -89,9 +99,9 @@ export function Conciliacao({ servico, gerenciar }: { servico: ServicoConciliaca
           ✔ {ok}
         </p>
       )}
-      {erro && (
+      {(erro || pagina.falha !== null) && (
         <p role="alert" className="estado estado--erro">
-          ✖ {erro}
+          ✖ {erro ?? mensagem(pagina.falha)}
         </p>
       )}
 
@@ -239,6 +249,7 @@ export function Conciliacao({ servico, gerenciar }: { servico: ServicoConciliaca
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="transações" />
 
       {importando && (
         <ImportarExtrato

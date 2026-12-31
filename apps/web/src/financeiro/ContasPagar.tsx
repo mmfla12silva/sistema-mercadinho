@@ -11,13 +11,14 @@ import {
   type ResumoContaPagar,
   type SituacaoContaPagar,
 } from '@mercadinho/contracts';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, buscarTodas, useListaPaginada } from '../layout/listaPaginada';
 import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 import { dividir, hojeIso, somarMeses, useChavePorConteudo } from './ContasReceber';
 
 export interface ServicoContasPagar {
-  contas: (filtro?: { situacao?: SituacaoContaPagar; origem?: OrigemContaPagar; limite?: number }) => Promise<ResumoContaPagar[]>;
+  contas: (filtro?: { situacao?: SituacaoContaPagar; origem?: OrigemContaPagar; limite?: number; deslocamento?: number }) => Promise<ResumoContaPagar[]>;
   conta: (id: string) => Promise<ContaPagar>;
   pagar: (contaId: string, parcelaId: string, pagamento: NovoPagamentoContaPagar) => Promise<ResultadoBaixaContaPagar>;
   estornar: (contaId: string, baixaId: string, estorno: { chaveOperacao: string; motivo: string }) => Promise<ResultadoBaixaContaPagar>;
@@ -57,27 +58,24 @@ type FiltroSituacao = 'EM_ABERTO' | 'TODAS' | SituacaoContaPagar;
 export function ContasPagar({ servico, permissoes }: { servico: ServicoContasPagar; permissoes: PermissoesContasPagar }) {
   const [situacao, setSituacao] = useState<FiltroSituacao>('EM_ABERTO');
   const [origem, setOrigem] = useState<OrigemContaPagar | ''>('');
-  const [lista, setLista] = useState<ResumoContaPagar[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [aberta, setAberta] = useState<string | null>(null);
   const [novaDespesa, setNovaDespesa] = useState(false);
 
-  const carregar = useCallback(() => {
-    const base = { ...(origem ? { origem } : {}), limite: 100 };
-    const pedidos =
-      situacao === 'EM_ABERTO'
-        ? [servico.contas({ ...base, situacao: 'ABERTA' }), servico.contas({ ...base, situacao: 'PARCIAL' })]
-        : [servico.contas({ ...base, ...(situacao === 'TODAS' ? {} : { situacao }) })];
-    Promise.all(pedidos).then(
-      (r) => {
-        setLista(r.flat().sort((a, b) => (a.proximoVencimento ?? '9999').localeCompare(b.proximoVencimento ?? '9999') || b.numero - a.numero));
-        setErro(null);
-      },
-      (e) => setErro(mensagem(e)),
-    );
+  // Em aberto é a lista de trabalho (e dos totais): vem inteira. O histórico cresce sem fim: vem em páginas.
+  const fonte = useMemo(() => {
+    const base = origem ? { origem } : {};
+    if (situacao !== 'EM_ABERTO') {
+      return (limite: number, deslocamento: number) =>
+        servico.contas({ ...base, ...(situacao === 'TODAS' ? {} : { situacao }), limite, deslocamento });
+    }
+    const daSituacao = (s: 'ABERTA' | 'PARCIAL') => buscarTodas((limite, deslocamento) => servico.contas({ ...base, situacao: s, limite, deslocamento }));
+    return { todas: async () => (await Promise.all([daSituacao('ABERTA'), daSituacao('PARCIAL')])).flat() };
   }, [servico, situacao, origem]);
-  useEffect(carregar, [carregar]);
+  const pagina = useListaPaginada(fonte);
+  const lista = pagina.lista && [...pagina.lista].sort((a, b) => (a.proximoVencimento ?? '9999').localeCompare(b.proximoVencimento ?? '9999') || b.numero - a.numero);
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
+  const carregar = pagina.recarregar;
 
   const hoje = hojeIso();
   const emAberto = (lista ?? []).filter((c) => c.situacao !== 'QUITADA');
@@ -100,6 +98,7 @@ export function ContasPagar({ servico, permissoes }: { servico: ServicoContasPag
       {lista && (
         <p data-testid="resumo-pagar">
           A pagar: <strong>{formatarMoeda(totalAberto)}</strong> · vencido: <strong>{formatarMoeda(vencido)}</strong>
+          {pagina.temMais && ' · somando só as contas carregadas'}
         </p>
       )}
 
@@ -173,6 +172,7 @@ export function ContasPagar({ servico, permissoes }: { servico: ServicoContasPag
           })}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="contas" />
 
       {novaDespesa && (
         <NovaDespesaForm

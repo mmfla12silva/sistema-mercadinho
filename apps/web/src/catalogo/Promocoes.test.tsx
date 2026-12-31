@@ -70,7 +70,7 @@ describe('Promoções: lista', () => {
     await screen.findByText('Nenhuma promoção.');
     fireEvent.change(screen.getByLabelText('Situação'), { target: { value: 'VIGENTE' } });
     await screen.findByText('Nenhuma promoção vigente.');
-    expect(listar).toHaveBeenLastCalledWith({ situacao: 'VIGENTE', limite: 100 });
+    expect(listar).toHaveBeenLastCalledWith({ situacao: 'VIGENTE', limite: 51, deslocamento: 0 });
   });
 
   it('editar só vale para agendada e encerrar só para agendada ou vigente', async () => {

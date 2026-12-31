@@ -10,10 +10,11 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { coresDoTexto } from '../layout/cores';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { formatarMoeda, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoClientes {
-  buscar: (q: string, opcoes?: { incluirInativos?: boolean; limite?: number }) => Promise<Cliente[]>;
+  buscar: (q: string, opcoes?: { incluirInativos?: boolean; limite?: number; deslocamento?: number }) => Promise<Cliente[]>;
   cadastrar: (cliente: NovoCliente) => Promise<Cliente>;
   alterar: (id: string, alteracao: AlteracaoCliente) => Promise<Cliente>;
   fiado: (id: string) => Promise<SituacaoFiadoCliente>;
@@ -43,28 +44,23 @@ const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateSt
 export function Clientes({ servico, permissoes }: { servico: ServicoClientes; permissoes: PermissoesClientes }) {
   const [busca, setBusca] = useState('');
   const [inativos, setInativos] = useState(false);
-  const [lista, setLista] = useState<Cliente[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [selecionado, setSelecionado] = useState<Cliente | null>(null);
   const [novo, setNovo] = useState(false);
 
-  const carregar = useCallback(() => {
-    servico.buscar(busca.trim(), { incluirInativos: inativos, limite: 100 }).then(
-      (r) => {
-        setLista(r);
-        setErro(null);
-      },
-      (e) => setErro(mensagem(e)),
-    );
-  }, [servico, busca, inativos]);
-  useEffect(carregar, [carregar]);
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.buscar(busca.trim(), { incluirInativos: inativos, limite, deslocamento }),
+    [servico, busca, inativos],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista } = pagina;
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
 
   const aoSalvar = (c: Cliente, texto: string) => {
     setOk(texto);
     setSelecionado(c);
     setNovo(false);
-    carregar();
+    pagina.recarregar();
   };
 
   return (
@@ -131,6 +127,7 @@ export function Clientes({ servico, permissoes }: { servico: ServicoClientes; pe
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="clientes" />
 
       {(novo || selecionado) && (
         <Janela

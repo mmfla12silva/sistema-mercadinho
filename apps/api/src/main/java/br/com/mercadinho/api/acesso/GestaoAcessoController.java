@@ -141,6 +141,7 @@ public class GestaoAcessoController {
     public List<AuditoriaService.Registro> auditoria(
             @PathVariable UUID lojaId,
             @RequestParam(defaultValue = "50") int limite,
+            @RequestParam(defaultValue = "0") int deslocamento,
             @RequestParam(required = false) UUID operadorId,
             @RequestParam(required = false) String acao,
             @RequestParam(required = false) String modulo,
@@ -152,6 +153,6 @@ public class GestaoAcessoController {
         String acaoFiltro = acao == null || acao.isBlank() ? null : acao.trim();
         String moduloFiltro = modulo == null || modulo.isBlank() ? null : modulo.trim();
         return auditoria.listar(lojaId, new AuditoriaService.Filtro(operadorId, acaoFiltro, moduloFiltro, de, ate),
-                Math.max(1, Math.min(limite, 200)));
+                Math.max(1, Math.min(limite, 200)), deslocamento);
     }
 }
