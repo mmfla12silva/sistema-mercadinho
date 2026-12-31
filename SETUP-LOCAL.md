@@ -71,3 +71,10 @@ usa API compartilhada, defina `apiUrl` no `config.json` do Desktop.
 Antes de atualizar uma loja, faça backup do PostgreSQL. Instale a nova versão
 sobre a anterior e confirme o login e os dados já existentes. Se a API não subir,
 confira o serviço PostgreSQL e o log da pasta de dados do aplicativo.
+
+O menu **Sistema** do aplicativo tem **Abrir configurações**, **Ver logs** e
+**Reiniciar API local**; não é preciso fechar o Mercadinho depois de corrigir o
+`api-local.json`. Se a API não subir ou parar, a janela abre assim mesmo e avisa.
+O `api-local.log` é o registro atual; os cinco anteriores ficam como
+`api-local.1.log` a `api-local.5.log`. Com API compartilhada os atalhos ficam
+desativados.
