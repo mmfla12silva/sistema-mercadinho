@@ -19,10 +19,11 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { dividir, hojeIso, somarMeses, useChavePorConteudo } from '../financeiro/ContasReceber';
 import { Janela } from '../layout/Janela';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 import { formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoDocumentosCompra {
-  documentos: (filtro?: { status?: StatusDocumentoCompra; comDivergencia?: boolean; limite?: number }) => Promise<ResumoDocumentoCompra[]>;
+  documentos: (filtro?: { status?: StatusDocumentoCompra; comDivergencia?: boolean; limite?: number; deslocamento?: number }) => Promise<ResumoDocumentoCompra[]>;
   documento: (id: string) => Promise<DocumentoCompra>;
   registrarDocumento: (documento: NovoDocumentoCompra) => Promise<DocumentoCompra>;
   conferir: (id: string, conferencia: NovaConferenciaDocumento) => Promise<DocumentoCompra>;
@@ -88,23 +89,18 @@ type Filtro = '' | StatusDocumentoCompra | 'DIVERGENCIA';
  */
 export function Documentos({ servico, permissoes }: { servico: ServicoDocumentosCompra; permissoes: PermissoesDocumentos }) {
   const [filtro, setFiltro] = useState<Filtro>('');
-  const [lista, setLista] = useState<ResumoDocumentoCompra[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
   const [novo, setNovo] = useState(false);
 
-  const carregar = useCallback(() => {
-    const f = filtro === 'DIVERGENCIA' ? { comDivergencia: true } : filtro ? { status: filtro } : {};
-    servico.documentos({ ...f, limite: 100 }).then(
-      (r) => {
-        setLista(r);
-        setErro(null);
-      },
-      (e) => setErro(mensagem(e)),
-    );
-  }, [servico, filtro]);
-  useEffect(carregar, [carregar]);
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.documentos({ ...(filtro === 'DIVERGENCIA' ? { comDivergencia: true } : filtro ? { status: filtro } : {}), limite, deslocamento }),
+    [servico, filtro],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista } = pagina;
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
+  const carregar = pagina.recarregar;
 
   return (
     <>
@@ -175,6 +171,7 @@ export function Documentos({ servico, permissoes }: { servico: ServicoDocumentos
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="documentos" />
       {novo && (
         <FormDocumento
           servico={servico}

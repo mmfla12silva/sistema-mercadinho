@@ -840,6 +840,13 @@ describe('clienteClientes', () => {
     const c = clienteClientes('l', 'tok', '', f({ codigo: 'CLIENTE_DUPLICADO', mensagem: 'Já existe' }, 409));
     await expect(c.cadastrar({ nome: 'Maria da Silva', documento: '52998224725' })).rejects.toBeInstanceOf(ErroApi);
   });
+
+  it('busca a página seguinte com deslocamento', async () => {
+    chamadas.length = 0;
+    const c = clienteClientes('l1', 'tok', 'http://api', f([]));
+    await c.buscar('', { incluirInativos: true, limite: 51, deslocamento: 100 });
+    expect(chamadas[0]?.url).toBe('http://api/api/v1/lojas/l1/clientes?incluirInativos=true&limite=51&deslocamento=100');
+  });
 });
 
 describe('clienteFechamento', () => {

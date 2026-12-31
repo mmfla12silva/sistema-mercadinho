@@ -49,11 +49,11 @@ public class AuditoriaService {
     }
 
     public List<Registro> listar(UUID lojaId, int limite) {
-        return listar(lojaId, new Filtro(null, null, null, null, null), limite);
+        return listar(lojaId, new Filtro(null, null, null, null, null), limite, 0);
     }
 
     /** Mais recentes primeiro. Sempre restrito à loja informada. */
-    public List<Registro> listar(UUID lojaId, Filtro filtro, int limite) {
+    public List<Registro> listar(UUID lojaId, Filtro filtro, int limite, int deslocamento) {
         return jdbc.sql("""
                 select a.id, a.loja_id, a.operador_id, u.nome as operador_nome, u.email as operador_email,
                        a.acao, a.alvo_tipo, a.alvo_id, a.detalhe, a.requisicao_id, a.criada_em
@@ -65,7 +65,7 @@ public class AuditoriaService {
                   and (cast(:modulo as varchar) is null or a.alvo_tipo = cast(:modulo as varchar))
                   and (cast(:de as timestamptz) is null or a.criada_em >= cast(:de as timestamptz))
                   and (cast(:ate as timestamptz) is null or a.criada_em < cast(:ate as timestamptz))
-                order by a.criada_em desc, a.id limit :limite
+                order by a.criada_em desc, a.id limit :limite offset :deslocamento
                 """)
                 .param("loja", lojaId)
                 .param("operador", filtro.operadorId())
@@ -74,6 +74,7 @@ public class AuditoriaService {
                 .param("de", filtro.de())
                 .param("ate", filtro.ate())
                 .param("limite", limite)
+                .param("deslocamento", Math.max(deslocamento, 0))
                 .query(Registro.class).list();
     }
 }

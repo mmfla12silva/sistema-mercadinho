@@ -1,5 +1,6 @@
 import { ErroApi, type FiltroPromocoes, type NovaPromocao, type Produto, type Promocao, type SituacaoPromocao, type TipoPromocao } from '@mercadinho/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { AvisoListaParcial, buscarTodas, useListaPaginada } from '../layout/listaPaginada';
 import { formatarMoeda, lerValorEmCentavos, paraCentavos } from '../pdv/dinheiro';
 
 export interface ServicoPromocoes {
@@ -7,7 +8,7 @@ export interface ServicoPromocoes {
   criar: (dados: NovaPromocao) => Promise<Promocao>;
   atualizar: (id: string, dados: NovaPromocao) => Promise<Promocao>;
   encerrar: (id: string, motivo: string) => Promise<Promocao>;
-  buscarProdutos: (filtro: { q?: string; incluirInativos?: boolean; limite?: number }) => Promise<Produto[]>;
+  buscarProdutos: (filtro: { q?: string; incluirInativos?: boolean; limite?: number; deslocamento?: number }) => Promise<Produto[]>;
 }
 
 const MAX_PRODUTOS = 200;
@@ -58,28 +59,23 @@ const VAZIO: Campos = { nome: '', tipo: 'PERCENTUAL', valor: '', quantidadeMinim
  */
 export function Promocoes({ servico }: { servico: ServicoPromocoes }) {
   const [situacao, setSituacao] = useState<SituacaoPromocao | ''>('');
-  const [lista, setLista] = useState<Promocao[]>([]);
   const [nomes, setNomes] = useState<Record<string, string>>({});
-  const [carregando, setCarregando] = useState(true);
-  const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [formulario, setFormulario] = useState<{ promocao: Promocao | null } | null>(null);
   const [encerrando, setEncerrando] = useState<Promocao | null>(null);
 
-  const carregar = useCallback(() => {
-    setCarregando(true);
-    setErro(null);
-    servico
-      .listar({ ...(situacao ? { situacao } : {}), limite: 100 })
-      .then(setLista)
-      .catch((e: unknown) => setErro(mensagem(e)))
-      .finally(() => setCarregando(false));
-  }, [servico, situacao]);
-  useEffect(carregar, [carregar]);
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.listar({ ...(situacao ? { situacao } : {}), limite, deslocamento }),
+    [servico, situacao],
+  );
+  const pagina = useListaPaginada(buscarPagina);
+  const lista = pagina.lista ?? [];
+  const carregando = pagina.carregando;
+  const erro = pagina.falha ? mensagem(pagina.falha) : null;
+  const carregar = pagina.recarregar;
 
   useEffect(() => {
-    servico
-      .buscarProdutos({ incluirInativos: true, limite: 500 })
+    buscarTodas((limite, deslocamento) => servico.buscarProdutos({ incluirInativos: true, limite, deslocamento }))
       .then((ps) => setNomes(Object.fromEntries(ps.map((p) => [p.id, `${p.sku} · ${p.descricao}`]))))
       .catch(() => undefined);
   }, [servico]);
@@ -183,6 +179,7 @@ export function Promocoes({ servico }: { servico: ServicoPromocoes }) {
           ))}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="promoções" />
     </section>
   );
 }

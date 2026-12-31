@@ -1,8 +1,9 @@
 import { ErroApi, type AjusteEstoque, type StatusAjusteEstoque, type TipoAjusteEstoque } from '@mercadinho/contracts';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { AvisoListaParcial, useListaPaginada } from '../layout/listaPaginada';
 
 export interface ServicoAjustes {
-  ajustes: (filtro?: { status?: StatusAjusteEstoque; limite?: number }) => Promise<AjusteEstoque[]>;
+  ajustes: (filtro?: { status?: StatusAjusteEstoque; limite?: number; deslocamento?: number }) => Promise<AjusteEstoque[]>;
   aprovarAjuste: (ajusteId: string) => Promise<AjusteEstoque>;
   rejeitarAjuste: (ajusteId: string, motivo: string) => Promise<AjusteEstoque>;
 }
@@ -51,25 +52,18 @@ export function AprovacaoAjustes({
 }) {
   const proprio = (a: AjusteEstoque) => !!usuarioId && a.solicitanteId === usuarioId;
   const [status, setStatus] = useState<StatusAjusteEstoque | ''>('PENDENTE');
-  const [lista, setLista] = useState<AjusteEstoque[] | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erroAcao, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [rejeitando, setRejeitando] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
 
-  const carregar = useCallback(
-    (manterMensagem = false) => {
-      servico.ajustes({ ...(status ? { status } : {}), limite: 100 }).then(
-        (r) => {
-          setLista(r);
-          if (!manterMensagem) setErro(null);
-        },
-        (e) => setErro(mensagem(e)),
-      );
-    },
+  const buscarPagina = useCallback(
+    (limite: number, deslocamento: number) => servico.ajustes({ ...(status ? { status } : {}), limite, deslocamento }),
     [servico, status],
   );
-  useEffect(() => carregar(), [carregar]);
+  const pagina = useListaPaginada(buscarPagina);
+  const { lista } = pagina;
+  const erro = erroAcao ?? (pagina.falha ? mensagem(pagina.falha) : null);
 
   async function aprovar(a: AjusteEstoque) {
     setOcupado(a.id);
@@ -82,7 +76,7 @@ export function AprovacaoAjustes({
       setErro(mensagem(e));
     } finally {
       setOcupado(null);
-      carregar(true);
+      pagina.recarregar();
     }
   }
 
@@ -102,7 +96,7 @@ export function AprovacaoAjustes({
       <div className="gestao__barra">
         <label>
           Situação
-          <select value={status} onChange={(e) => setStatus(e.target.value as StatusAjusteEstoque | '')}>
+          <select value={status} onChange={(e) => { setErro(null); setStatus(e.target.value as StatusAjusteEstoque | ''); }}>
             <option value="">Todas</option>
             {(Object.keys(STATUS) as StatusAjusteEstoque[]).map((s) => (
               <option key={s} value={s}>
@@ -111,7 +105,7 @@ export function AprovacaoAjustes({
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => carregar()}>
+        <button type="button" onClick={() => { setErro(null); pagina.recarregar(); }}>
           Atualizar
         </button>
       </div>
@@ -186,7 +180,7 @@ export function AprovacaoAjustes({
                         aoRejeitar={() => {
                           setRejeitando(null);
                           setOk(`Ajuste de ${a.descricao} rejeitado. O saldo não foi alterado.`);
-                          carregar(true);
+                          pagina.recarregar();
                         }}
                       />
                     )}
@@ -197,6 +191,7 @@ export function AprovacaoAjustes({
           })}
         </ul>
       )}
+      <AvisoListaParcial pagina={pagina} nome="ajustes" />
     </section>
   );
 }

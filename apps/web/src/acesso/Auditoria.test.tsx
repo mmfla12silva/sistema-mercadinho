@@ -47,8 +47,18 @@ describe('Auditoria na gestão de acesso', () => {
     expect(detalhe.textContent).toMatch(/\+CAIXA_OPERAR/);
   });
 
+  // MERC-REV-003: a trilha parava nos 100 mais recentes.
+  it('carrega os registros mais antigos sob demanda', async () => {
+    const todos = Array.from({ length: 70 }, (_, i) => reg({ id: `r${i}` }));
+    montar(vi.fn(async (f) => todos.slice(f?.deslocamento ?? 0, (f?.deslocamento ?? 0) + (f?.limite ?? 50))));
+    await screen.findByText('50 registro(s).');
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    await screen.findByText('70 registro(s).');
+    expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull();
+  });
+
   it('envia os filtros de período, operador, módulo e ação e informa o estado vazio', async () => {
-    const auditoria = vi.fn(async (filtro?: unknown) => (filtro && Object.keys(filtro as object).length > 1 ? [] : [reg()]));
+    const auditoria = vi.fn(async (filtro?: unknown) => (filtro && Object.keys(filtro as object).length > 2 ? [] : [reg()]));
     montar(auditoria, { podeUsuarios: true });
     fireEvent.click(screen.getByRole('tab', { name: 'Auditoria' }));
     await screen.findByText('PERFIL_ALTERADO');
@@ -61,7 +71,7 @@ describe('Auditoria na gestão de acesso', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Filtros da auditoria' }));
     await screen.findByText('Nenhum registro para os filtros informados.');
     const filtro = auditoria.mock.calls.at(-1)![0] as Record<string, unknown>;
-    expect(filtro).toMatchObject({ operadorId: 'u1', modulo: 'PERFIL', acao: 'PERFIL_ALTERADO', limite: 100 });
+    expect(filtro).toMatchObject({ operadorId: 'u1', modulo: 'PERFIL', acao: 'PERFIL_ALTERADO', limite: 51, deslocamento: 0 });
     expect(new Date(filtro.ate as string).getTime() - new Date(filtro.de as string).getTime()).toBeGreaterThanOrEqual(9 * 24 * 3600 * 1000);
   });
 

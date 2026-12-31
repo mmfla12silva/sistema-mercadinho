@@ -171,6 +171,22 @@ class CatalogoIntegracaoTest {
     // ---------- critério: preço anterior permanece no histórico ----------
 
     @Test
+    void buscaComDeslocamentoAlcancaTodosOsProdutosDaLoja() throws Exception {
+        for (int i = 1; i <= 133; i++) {
+            jdbc.update("insert into produto (id, loja_id, sku, descricao, unidade, preco_atual) values (?,?,?,?,?,?)",
+                    UUID.randomUUID(), loja1, "PAG-" + i, "Paginado %03d".formatted(i), "UN", java.math.BigDecimal.ONE);
+        }
+        java.util.List<String> nomes = new java.util.ArrayList<>();
+        for (int deslocamento : new int[] {0, 50, 100}) {
+            String resposta = mvc.perform(get("/api/v1/lojas/{l}/produtos?q=paginado&limite=50&deslocamento={d}", loja1, deslocamento)
+                    .header("Authorization", "Bearer " + gerente)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            json.readTree(resposta).forEach(p -> nomes.add(p.get("descricao").asText()));
+        }
+        assertThat(nomes).hasSize(133).doesNotHaveDuplicates().isSorted().contains("Paginado 001", "Paginado 133");
+    }
+
+    @Test
     void precoAnteriorPermaneceNoHistorico() throws Exception {
         JsonNode p = criar(gerente, loja1, "ARZ-5", "Arroz 5kg", "UN", "25.90");
         String id = p.get("id").asText();

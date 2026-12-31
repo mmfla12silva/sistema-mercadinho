@@ -66,7 +66,7 @@ describe('Clientes', () => {
     expect(await screen.findByText('Maria da Silva')).toBeTruthy();
     fireEvent.click(screen.getByLabelText(/Mostrar inativos/));
     preencher(/Buscar/, 'maria');
-    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith('maria', { incluirInativos: true, limite: 100 }));
+    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith('maria', { incluirInativos: true, limite: 51, deslocamento: 0 }));
   });
 
   it('quem só cadastra não vê "Mostrar inativos" nem o histórico', async () => {
@@ -151,5 +151,28 @@ describe('Clientes', () => {
     await screen.findByTestId('situacao-fiado');
     fireEvent.click(screen.getByRole('button', { name: 'Inativar cliente' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/fiado em aberto/);
+  });
+});
+
+describe('Clientes: lista maior que uma página', () => {
+  const todos = Array.from({ length: 133 }, (_, i) => ({ ...maria, id: `n${i}`, nome: `Cliente ${String(i + 1).padStart(3, '0')}` }));
+  const cartoes = () => screen.getByRole('list', { name: 'Lista de clientes' }).children.length;
+
+  it('avisa que a lista é parcial e alcança todos os registros mantendo busca e filtro', async () => {
+    // Como a API: no máximo 100 por chamada, a partir do deslocamento.
+    const buscar = vi.fn<ServicoClientes['buscar']>(async (_q, { limite = 30, deslocamento = 0 } = {}) => todos.slice(deslocamento, deslocamento + Math.min(limite, 100)));
+    montar(gerente, { buscar });
+    fireEvent.click(screen.getByLabelText(/Mostrar inativos/));
+    preencher(/Buscar/, 'cli');
+    await waitFor(() => expect(buscar).toHaveBeenLastCalledWith('cli', { incluirInativos: true, limite: 51, deslocamento: 0 }));
+    await waitFor(() => expect(screen.getByText(/Lista parcial: mostrando 50 clientes/)).toBeTruthy());
+    for (const esperados of [100, 133]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Carregar mais' }));
+      await waitFor(() => expect(cartoes()).toBe(esperados));
+    }
+    expect(buscar).toHaveBeenLastCalledWith('cli', { incluirInativos: true, limite: 51, deslocamento: 100 });
+    expect(screen.getByText('Cliente 133')).toBeTruthy();
+    expect(screen.queryByText(/Lista parcial/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull();
   });
 });

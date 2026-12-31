@@ -32,7 +32,7 @@ describe('Produtos', () => {
     expect(screen.getByText('R$ 25,90')).toBeTruthy();
     fireEvent.click(screen.getByLabelText(/Mostrar inativos/));
     preencher(/Buscar/, 'arroz');
-    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: 'arroz', incluirInativos: true, limite: 100 }));
+    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: 'arroz', incluirInativos: true, limite: 51, deslocamento: 0 }));
   });
 
   it('cadastra produto com códigos e valida antes de chamar a API', async () => {
@@ -140,5 +140,75 @@ describe('Produtos', () => {
       expect((screen.getByLabelText('Nome da embalagem') as HTMLInputElement).value).toBe('Caixa');
       expect((screen.getByLabelText(/Fator/) as HTMLInputElement).value).toBe('1,5');
     });
+  });
+});
+
+describe('Produtos: lista maior que uma página', () => {
+  const todos = Array.from({ length: 133 }, (_, i) => ({ ...arroz, id: `n${i}`, sku: `S${i}`, descricao: `Produto ${String(i + 1).padStart(3, '0')}` }));
+  // Como a API: corta no limite pedido (máximo 200) a partir do deslocamento.
+  const paginada = () => vi.fn<ServicoProdutos['buscar']>(async ({ limite = 50, deslocamento = 0 }) => todos.slice(deslocamento, deslocamento + Math.min(limite, 200)));
+  const cartoes = () => screen.getByRole('list', { name: 'Lista de produtos' }).children.length;
+  const carregarMais = async (esperados: number) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Carregar mais' }));
+    await waitFor(() => expect(cartoes()).toBe(esperados));
+  };
+
+  it('avisa que a lista é parcial e alcança todos os registros com "Carregar mais"', async () => {
+    montar({ buscar: paginada() });
+    await screen.findByText('Produto 001');
+    expect(cartoes()).toBe(50);
+    expect(screen.getByText(/Lista parcial: mostrando 50 produtos/)).toBeTruthy();
+    await carregarMais(100);
+    await carregarMais(133);
+    expect(screen.getByText('Produto 133')).toBeTruthy();
+    expect(screen.queryByText(/Lista parcial/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull();
+  });
+
+  it('com exatamente uma página não avisa nem oferece mais', async () => {
+    montar({ buscar: vi.fn(async () => todos.slice(0, 50)) });
+    await screen.findByText('Produto 050');
+    expect(screen.queryByText(/Lista parcial/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Carregar mais' })).toBeNull();
+  });
+
+  it('a página seguinte mantém busca e filtro, e mudar a busca volta à primeira', async () => {
+    const buscar = paginada();
+    montar({ buscar });
+    fireEvent.click(await screen.findByLabelText(/Mostrar inativos/));
+    preencher(/Buscar/, 'prod');
+    await waitFor(() => expect(buscar).toHaveBeenLastCalledWith({ q: 'prod', incluirInativos: true, limite: 51, deslocamento: 0 }));
+    await carregarMais(100);
+    expect(buscar).toHaveBeenLastCalledWith({ q: 'prod', incluirInativos: true, limite: 51, deslocamento: 50 });
+    preencher(/Buscar/, 'produ');
+    await waitFor(() => expect(cartoes()).toBe(50));
+    expect(buscar).toHaveBeenLastCalledWith({ q: 'produ', incluirInativos: true, limite: 51, deslocamento: 0 });
+  });
+
+  it('salvar mantém as páginas já carregadas', async () => {
+    const buscar = paginada();
+    montar({ buscar });
+    await screen.findByText('Produto 001');
+    await carregarMais(100);
+    buscar.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Novo produto' }));
+    preencher('SKU', 'FEI1');
+    preencher('Descrição', 'Feijão 1kg');
+    preencher('Preço (R$)', '8,50');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    await waitFor(() => expect(buscar).toHaveBeenCalledTimes(2));
+    expect(cartoes()).toBe(100);
+  });
+
+  it('falha ao carregar mais mantém a lista e permite tentar de novo', async () => {
+    const buscar = paginada();
+    montar({ buscar });
+    await screen.findByText('Produto 001');
+    buscar.mockRejectedValueOnce(new Error('rede'));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Não foi possível concluir/);
+    expect(cartoes()).toBe(50);
+    await carregarMais(100);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
