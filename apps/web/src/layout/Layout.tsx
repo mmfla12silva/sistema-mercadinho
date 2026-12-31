@@ -187,6 +187,7 @@ export function Shell({ canal, loja, operador, perfil, terminal, turno, itens, a
         data-mais={mais ? 'aberto' : 'fechado'}
         onKeyDown={(e) => {
           if (mais && e.key === 'Escape') {
+            e.preventDefault();
             setMais(false);
             botaoMais.current?.focus();
           }
