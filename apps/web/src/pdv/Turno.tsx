@@ -87,6 +87,18 @@ export function FecharTurno({ turno, caixa, aoFechar, aoVoltar }: { turno: Turno
     };
   }, [caixa, turno.id]);
 
+  // Esc vale "Voltar ao PDV", como no pagamento. Com o envio em andamento ou o turno já fechado, não sai.
+  const podeVoltar = !enviando && !fechado;
+  useEffect(() => {
+    if (!podeVoltar) return;
+    const esc = (e: KeyboardEvent) => {
+      // defaultPrevented: outro componente (menu, janela) já usou a tecla.
+      if (e.key === 'Escape' && !e.defaultPrevented) aoVoltar();
+    };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [podeVoltar, aoVoltar]);
+
   async function enviar(e: FormEvent) {
     e.preventDefault();
     const centavos = lerValorOuZero(contado);

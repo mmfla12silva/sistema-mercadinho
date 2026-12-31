@@ -57,3 +57,36 @@ describe('FecharTurno', () => {
     expect(aoFechar).toHaveBeenCalled();
   });
 });
+
+describe('FecharTurno: Esc volta ao PDV', () => {
+  const abrirTela = (fecharTurno = vi.fn()) => {
+    const aoVoltar = vi.fn();
+    render(<FecharTurno turno={turno} caixa={{ conciliacao: () => Promise.resolve({ sangriasPendentes: 0 } as never), fecharTurno }} aoFechar={vi.fn()} aoVoltar={aoVoltar} />);
+    return { aoVoltar, fecharTurno };
+  };
+
+  it('Esc, de dentro do campo, faz o mesmo que "Voltar ao PDV" e não envia nada', () => {
+    const { aoVoltar, fecharTurno } = abrirTela();
+    const campo = screen.getByLabelText('Valor contado no caixa (R$)');
+    fireEvent.change(campo, { target: { value: '150,00' } });
+    fireEvent.keyDown(campo, { key: 'Escape' });
+    expect(aoVoltar).toHaveBeenCalledOnce();
+    expect(fecharTurno).not.toHaveBeenCalled();
+  });
+
+  it('com o foco fora do formulário o Esc também volta', () => {
+    const { aoVoltar } = abrirTela();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(aoVoltar).toHaveBeenCalledOnce();
+  });
+
+  it('enquanto o fechamento está sendo enviado, Esc não sai', async () => {
+    const { aoVoltar, fecharTurno } = abrirTela(vi.fn(() => new Promise<never>(() => undefined)));
+    fireEvent.change(screen.getByLabelText('Valor contado no caixa (R$)'), { target: { value: '150,00' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Fechar turno' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar turno' }));
+    await waitFor(() => expect(fecharTurno).toHaveBeenCalled());
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(aoVoltar).not.toHaveBeenCalled();
+  });
+});
