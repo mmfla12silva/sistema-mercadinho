@@ -43,27 +43,21 @@ O resultado fica em `apps/desktop/release/local/`. O banco não é usado
 durante o build. Para preparar o ambiente de desenvolvimento, use
 `setup.bat`, `setup.ps1` ou `sh setup.sh`, que chamam `npm run setup`.
 
-No terminal da loja, instale o PostgreSQL 16+ como serviço do Windows.
-Em uma instalação nova, conecte ao PostgreSQL via psql como administrador e crie
-o usuário dedicado e o banco. Execute apenas para os recursos ainda ausentes:
+No terminal da loja, instale o PostgreSQL 16+ como serviço do Windows e anote a
+senha do usuário `postgres` escolhida na instalação. Depois instale o executável e
+abra o Mercadinho pelo atalho.
 
-```sql
-CREATE ROLE mercadinho LOGIN;
-\password mercadinho
-CREATE DATABASE mercadinho OWNER mercadinho;
-```
+Na primeira abertura, a tela **Primeira configuração** pede essa senha, o nome da loja
+e o primeiro acesso. O aplicativo cria o usuário e o banco `mercadinho`, gera a senha
+do banco e grava o `api-local.json` na pasta de dados do usuário do Windows. A senha
+do `postgres` não é guardada, e a senha inicial do administrador sai do arquivo depois
+que o sistema sobe. Não é preciso editar arquivo.
 
-Instale o executável e abra o Mercadinho pelo atalho. Na primeira abertura,
-o aplicativo informa a pasta de configuração e cria `api-local.json`.
-Preencha `DB_PASSWORD` com a senha do usuário dedicado e, para banco novo,
-`BOOTSTRAP_ADMIN_SENHA` com uma senha de 10 a 72 caracteres. Ainda no banco
-novo, ajuste `BOOTSTRAP_LOJA_NOME` (nome da loja) e `BOOTSTRAP_ADMIN_NOME`;
-esses valores não alteram um banco já criado. Um `api-local.json` de versão
-anterior aceita as duas chaves acrescentadas à mão. O arquivo fica
-na pasta de dados do usuário do Windows, com `api-local.log`. Após o primeiro
-login, remova a senha inicial do arquivo. Restrinja o acesso ao perfil do usuário.
+Em **Porta e instalação anterior** ficam a porta do PostgreSQL (padrão 5432) e a senha
+do usuário `mercadinho`, necessária só quando ele já existe (reinstalação). Nada que já
+exista é apagado nem tem a senha trocada. Um `api-local.json` já preenchido é mantido.
 
-Abra o aplicativo novamente. O Electron aguarda Flyway, bootstrap e saúde antes
+Ao abrir, o Electron aguarda Flyway, bootstrap e saúde antes
 de liberar a interface. A API usa uma porta atribuída pelo Windows e escuta
 somente em loopback. Fechar o aplicativo encerra a JVM. Para um terminal que
 usa API compartilhada, defina `apiUrl` no `config.json` do Desktop.
