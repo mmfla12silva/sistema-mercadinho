@@ -721,3 +721,17 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
 }
 /* O nome da promoção mudou para a célula do produto: mantém a cor de desconto sobre o cinza do SKU. */
 .pdv__carrinho td:first-child small.pdv__promo { color: var(--sem-sucesso); font-weight: 600; }
+
+/* MERC-REV-007: no celular, quatro áreas e o "Mais", que abre as demais em grade acima da barra. */
+.shell__nav .shell__mais { display: none; }
+@media (max-width: 47.99rem) {
+  .shell__nav { justify-content: space-around; overflow: hidden; gap: 0.1rem; padding-inline: 0.15rem; }
+  .shell__nav button { flex: 1 1 0; min-width: 0; padding: 0 0.1rem; font-size: clamp(0.6rem, 2.9vw, 0.75rem); }
+  .shell__nav button:not([data-principal], .shell__mais) { display: none; }
+  .shell__nav .shell__mais { display: grid; }
+  .shell__nav .shell__mais[data-atual] { background: var(--fl-menu-ativo); color: #fff; font-weight: 700; }
+  .shell__nav[data-mais='aberto'] { z-index: 20; height: auto; max-height: calc(100dvh - var(--cabecalho-h)); overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem; padding-top: 0.5rem; box-shadow: 0 -12px 32px rgb(0 0 0 / 0.35); }
+  .shell__nav[data-mais='aberto'] button:not(.shell__alternar) { display: grid; font-size: 0.75rem; min-height: 3.5rem; overflow-wrap: anywhere; }
+  .shell__nav[data-mais='aberto'] .shell__grupo { display: block; grid-column: 1 / -1; padding: 0.5rem 0.25rem 0.1rem; font-size: 0.75rem; }
+  .shell__nav[data-mais='aberto'] .shell__mais { position: sticky; bottom: 0; background: var(--fl-menu-ativo); grid-column: 1 / -1; grid-template-rows: auto; grid-auto-flow: column; justify-content: center; gap: 0.5rem; }
+}

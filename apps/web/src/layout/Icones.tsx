@@ -32,6 +32,13 @@ const TRACOS: Record<string, ReactNode> = {
       <path d="M7 14h10v6H7z" />
     </>
   ),
+  recebimento: (
+    <>
+      <path d="M2.5 6h11v10h-11zM13.5 9.5h4l3 3V16h-7" />
+      <circle cx="6.5" cy="17.5" r="1.6" />
+      <circle cx="17" cy="17.5" r="1.6" />
+    </>
+  ),
   contagem: (
     <>
       <path d="M12 3 4 7v10l8 4 8-4V7z" />
