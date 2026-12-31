@@ -330,6 +330,10 @@ button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao
   .shell[data-teclado='aberto'] { --nav-h: 0rem; }
   .shell[data-teclado='aberto'] .shell__nav { display: none; }
   .shell__conteudo { margin: var(--cabecalho-h) 0 0; padding-bottom: calc(var(--rodape-h) + var(--nav-h)); }
+  /* rodapé: o texto quebra a linha; fica mais alto só quando há o que avisar (o conteúdo e o total do PDV descontam --rodape-h) */
+  .shell:has(.shell__rodape[data-estado='erro']), .shell:has(.shell__rodape[data-estado='alerta']), .shell:has(.shell__rodape[data-estado='offline']) { --rodape-h: 2.75rem; }
+  .shell:has(.shell__rodape > span:nth-child(3)) { --rodape-h: 3.5rem; }
+  .shell__rodape { flex-wrap: wrap; align-content: center; gap: 0 var(--esp-4); padding: 0 calc(var(--esp-2) + env(safe-area-inset-right)) 0 calc(var(--esp-2) + env(safe-area-inset-left)); font-size: var(--t-xs); line-height: 1.3; white-space: normal; }
   .shell__marca-completa { display: none; }
   .shell__marca-compacta { display: inline-flex; }
   .shell__marca-compacta svg { width: 28px; height: 28px; }

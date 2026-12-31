@@ -142,3 +142,14 @@ describe('estados preenchidos (MERC-REV-025)', () => {
     expect(css).toMatch(/\n {2}\.faixa-rede \{ position: static; \}/);
   });
 });
+
+describe('rodapé de status no celular (MERC-REV-025)', () => {
+  it('o texto das pendências quebra a linha em vez de ser cortado', () => {
+    expect(css).toMatch(/\n {2}\.shell__rodape \{[^}]*flex-wrap: wrap;[^}]*white-space: normal;/);
+  });
+
+  it('só fica mais alto quando há o que avisar, e o conteúdo desconta a altura', () => {
+    expect(css).toMatch(/\.shell:has\(\.shell__rodape\[data-estado='erro'\]\)[^{]*\{ --rodape-h: 2\.75rem; \}/);
+    expect(css).toMatch(/\.shell:has\(\.shell__rodape > span:nth-child\(3\)\) \{ --rodape-h: 3\.5rem; \}/);
+  });
+});
