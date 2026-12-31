@@ -56,6 +56,16 @@ describe('PDV: carrinho por teclado', () => {
     expect(within(produto).getByTitle('Arroz 5kg').textContent).toBe('Arroz 5kg');
   });
 
+  // MERC-REV-021: cartão compacto, só com o que decide a venda.
+  it('cartão de produto mostra nome, preço e unidade, e toque adiciona ao carrinho', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
+    const grade = within(await screen.findByRole('region', { name: 'Produtos para toque' }));
+    const cartao = grade.getAllByRole('button')[0]!;
+    expect(cartao.textContent?.replace(/\s/g, ' ')).toBe('Arroz 5kgR$ 24,90 / UN');
+    fireEvent.click(cartao);
+    expect(total()).toBe('R$ 24,90');
+  });
+
   it('código desconhecido avisa, mantém o carrinho e devolve o código para correção', async () => {
     render(<Pdv catalogo={catalogoFalso()} loja="L" operador="O" turno={null} />);
     await ler('7891000100103');

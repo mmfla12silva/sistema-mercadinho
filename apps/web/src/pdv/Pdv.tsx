@@ -13,7 +13,6 @@ import {
   type clienteBalanca,
   type clienteCatalogo,
 } from '@mercadinho/contracts';
-import { coresDoTexto } from '../layout/cores';
 import { useReservaBarraFixa } from '../layout/reservaBarraFixa';
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -944,13 +943,9 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                   busca.current?.focus();
                 }}
               >
-                <span className="pdv__foto" aria-hidden="true" style={coresDoTexto(p.descricao)}>
-                  {p.descricao.trim().charAt(0).toUpperCase()}
-                </span>
                 <b>{p.descricao}</b>
-                <span className="pdv__preco">{formatarMoeda(Math.round(p.preco * 100))}</span>
-                <span className="pdv__mais" aria-hidden="true">
-                  +
+                <span className="pdv__preco">
+                  {formatarMoeda(Math.round(p.preco * 100))} <small>/ {p.unidade}</small>
                 </span>
               </button>
             ))}
