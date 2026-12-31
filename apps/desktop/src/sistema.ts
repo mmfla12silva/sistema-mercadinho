@@ -11,6 +11,7 @@ export function modeloDoMenu(o: {
   abrirConfiguracao: () => void;
   verLogs: () => void;
   reiniciar: () => void;
+  backup: () => void;
 }): MenuItemConstructorOptions[] {
   const local = !o.indisponivel;
   return [
@@ -20,6 +21,7 @@ export function modeloDoMenu(o: {
         { label: 'Abrir configurações', enabled: local, click: o.abrirConfiguracao },
         { label: 'Ver logs', enabled: local, click: o.verLogs },
         { label: o.reiniciando ? 'Reiniciando a API local…' : 'Reiniciar API local', enabled: local && !o.reiniciando, click: o.reiniciar },
+        { label: 'Backup e restauração…', enabled: local, click: o.backup },
         ...(o.indisponivel ? [{ label: o.indisponivel, enabled: false }] : []),
         { type: 'separator' },
         { label: 'Sair', role: 'quit' },

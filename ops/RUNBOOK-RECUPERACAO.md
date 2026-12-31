@@ -68,3 +68,14 @@ Use `-UsarUltimoBackup` para restaurar um backup já existente (mede o RPO real,
 - Executar o ensaio **em homologação** e registrar a linha com `-Ambiente 'homologação'` (o registro atual é local).
 - Definir com a operação as metas finais de RPO e RTO, o destino real da cópia isolada e o canal do alerta.
 - Revisar a retenção contra a política da loja e a LGPD (backups contêm dados pessoais de clientes e fiado). Depois de **restaurar**, reaplique as anonimizações feitas após o corte do backup (a tabela `solicitacao_titular` volta junto e não as contém): ver [docs/privacidade-seguranca.md](../docs/privacidade-seguranca.md), seção 2.
+
+## Instalação local (aplicativo Desktop com a API embutida)
+
+Tudo em **Sistema > Backup e restauração**. Não usa o Compose.
+
+- **Configurar:** escolha a pasta (pendrive, outro disco ou pasta sincronizada com a nuvem) e uma frase de 16 caracteres ou mais. Anote a frase fora do computador: sem ela, e sem o computador original, a cópia não abre.
+- **Quando roda:** antes de a API subir depois de uma atualização, uma vez por dia com o sistema aberto e pelo botão. Ficam as 7 cópias mais novas e tudo dos últimos 30 dias.
+- **Arquivo:** `mercadinho-<data UTC>.mbk`, o `pg_dump` cifrado e autenticado (AES-256-GCM, chave por scrypt), com as contagens por tabela.
+- **Restaurar:** informe o arquivo, a frase e a senha do usuário `postgres`. A cópia vai para um banco novo `mercadinho_restaurado_<data>`, as contagens são conferidas e o sistema só passa a usá-lo se você confirmar. Nenhum banco é apagado.
+- **Computador novo:** instale o PostgreSQL e o aplicativo, faça a primeira configuração e restaure a cópia.
+- **O que se perde:** o que foi registrado depois da cópia. Confira caixa e estoque e relance.
