@@ -187,7 +187,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .shell__conteudo { margin: var(--cabecalho-h) 0 0; padding-bottom: calc(var(--rodape-h) + var(--nav-h)); }
   .shell__cabecalho { gap: 0.4rem; padding-left: calc(0.6rem + env(safe-area-inset-left)); padding-right: calc(0.6rem + env(safe-area-inset-right)); }
   .shell__cabecalho .operador { flex-wrap: nowrap; flex: 0 0 auto; }
-  .shell__cabecalho button { min-height: 2.25rem; padding: 0 0.45rem; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
+  .shell__cabecalho button { min-height: 2.25rem; padding: 0 0.45rem; font-size: var(--t-sm); font-weight: 500; white-space: nowrap; }
   .shell__loja { max-width: 4.5rem; font-size: 0.8rem; }
   /* com o teclado de tela aberto (detectado pelo visualViewport), a barra inferior sai do caminho e o campo em edição fica visível */
   .shell[data-teclado='aberto'] { --nav-h: 0rem; }
@@ -527,7 +527,7 @@ body:not(:has(.shell)) .entrada { margin: 3rem auto; max-width: 24rem; }
 /* Celular: com a marca e três botões em pílula, o cabeçalho passava da largura e cortava o "Sair". */
 @media (max-width: 47.99rem) {
   .shell__cabecalho { gap: 0.25rem; }
-  .shell__cabecalho button { padding: 0 0.55rem; font-size: 0.75rem; }
+  .shell__cabecalho button { padding: 0 0.55rem; }
   .shell__loja { max-width: 4.5rem; }
 }
 
@@ -686,9 +686,14 @@ input[type='radio'], input[type='checkbox'] { min-height: 0; width: 1.25rem; hei
    Botões mais compactos e nome da loja truncado (nome completo no title). */
 @media (max-width: 25rem) {
   .shell__cabecalho { gap: 0.25rem; padding-left: calc(0.5rem + env(safe-area-inset-left)); padding-right: calc(0.5rem + env(safe-area-inset-right)); }
-  .shell__cabecalho button { padding: 0 0.3rem; font-size: 0.7rem; }
+  .shell__cabecalho button { padding: 0 0.3rem; }
   .shell__cabecalho .operador { gap: 0.2rem; }
   .shell__marca-compacta .shell__loja { display: inline-block; max-width: 3.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+}
+
+/* MERC-REV-011: com o texto dos botões em 14 px, o nome da loja não cabe em 320 px; segue para o leitor de tela. */
+@media (max-width: 22rem) {
+  .shell__marca-compacta .shell__loja { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* Identificação do cliente no pagamento: recolhida fora do fiado, aberta no fiado ou com cliente escolhido. */
