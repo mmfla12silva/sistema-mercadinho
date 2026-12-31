@@ -43,9 +43,8 @@ public class TratadorErros {
     }
 
     /**
-     * Parâmetro obrigatório ausente ou com formato inválido: 400 explicado. Sem este tratador a exceção ia para o
-     * redirecionamento de erro do contêiner, que a segurança barra, e o cliente recebia 401 "sessão expirada" mesmo
-     * com a sessão válida.
+     * Parâmetro obrigatório ausente ou com formato inválido: 400 explicado, dizendo qual parâmetro. Sem este tratador a
+     * resposta seria a genérica de {@link ErroController}.
      */
     @ExceptionHandler(MissingServletRequestParameterException.class)
     ResponseEntity<ErroResposta> parametroAusente(MissingServletRequestParameterException e) {
