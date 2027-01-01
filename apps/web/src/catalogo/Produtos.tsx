@@ -6,10 +6,11 @@ import { centavosParaCampo, formatarMoeda, lerValorEmCentavos, paraCentavos } fr
 
 export interface ServicoProdutos {
   buscar: (filtro: BuscaProdutos) => Promise<Produto[]>;
-  resumo: (filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque'>) => Promise<{ total: number }>;
+  resumo: (filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque' | 'categoria'>) => Promise<{ total: number }>;
+  categorias: () => Promise<string[]>;
   saldos: (produtoIds: string[]) => Promise<SaldoEstoque[]>;
   criar: (produto: NovoProduto) => Promise<Produto>;
-  atualizar: (id: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) => Promise<Produto>;
+  atualizar: (id: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string; categoria?: string }) => Promise<Produto>;
   alterarPreco: (id: string, preco: number, motivo?: string) => Promise<Produto>;
   historicoPrecos: (id: string) => Promise<PrecoHistorico[]>;
   adicionarCodigo: (id: string, codigo: string) => Promise<Produto>;
@@ -53,13 +54,15 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
   const [novo, setNovo] = useState(false);
   const [estoque, setEstoque] = useState<FiltroEstoque | ''>('');
   const [ordem, setOrdem] = useState<OrdemProdutos>('DESCRICAO');
+  const [categoria, setCategoria] = useState('');
+  const [categorias, setCategorias] = useState<string[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [saldos, setSaldos] = useState<Map<string, SaldoEstoque>>(new Map());
   const [semSaldo, setSemSaldo] = useState(false);
 
   const filtro = useMemo(
-    () => ({ q: busca.trim() || undefined, incluirInativos: inativos, ...(estoque ? { estoque } : {}) }),
-    [busca, inativos, estoque],
+    () => ({ q: busca.trim() || undefined, incluirInativos: inativos, ...(estoque ? { estoque } : {}), ...(categoria ? { categoria } : {}) }),
+    [busca, inativos, estoque, categoria],
   );
   const buscarPagina = useCallback(
     (limite: number, deslocamento: number) => servico.buscar({ ...filtro, ...(ordem === 'DESCRICAO' ? {} : { ordem }), limite, deslocamento }),
@@ -76,6 +79,15 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
       vivo = false;
     };
   }, [servico, filtro, lista]);
+
+  // Relidas junto com a lista, que muda quando um produto é salvo. Sem elas, a tela só perde o filtro e as sugestões.
+  useEffect(() => {
+    let vivo = true;
+    servico.categorias().then((c) => vivo && setCategorias(c), () => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [servico, lista]);
 
   useEffect(() => {
     if (!lista?.length) return;
@@ -124,6 +136,17 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
           Buscar (descrição, SKU ou código)
           <input value={busca} onChange={(e) => setBusca(e.target.value)} autoComplete="off" />
         </label>
+        {(categorias.length > 0 || categoria) && (
+          <label>
+            Categoria
+            <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+              <option value="">Todas</option>
+              {[...new Set([...categorias, ...(categoria ? [categoria] : [])])].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Estoque
           <select value={estoque} onChange={(e) => setEstoque(e.target.value as FiltroEstoque | '')}>
@@ -204,6 +227,7 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
                         {p.sku}
                         {p.codigos[0] ? ` · ${p.codigos[0].codigo}` : ''}
                         {p.codigos.length > 1 ? ` (+${p.codigos.length - 1})` : ''}
+                        {p.categoria ? ` · ${p.categoria}` : ''}
                       </span>
                     </td>
                     <td data-rotulo="Saldo" className="num">{saldo ? `${numero(saldo.quantidade)} ${p.unidade}` : '—'}</td>
@@ -228,6 +252,11 @@ export function Produtos({ servico }: { servico: ServicoProdutos }) {
               ✔ {ok}
             </p>
           )}
+          <datalist id="categorias-da-loja">
+            {categorias.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
           {novo && <NovoProdutoForm servico={servico} aoCriar={(p) => aoSalvar(p, `Produto ${p.sku} cadastrado.`)} aoCancelar={() => setNovo(false)} />}
           {selecionado && !novo && <EditarProduto key={selecionado.id} servico={servico} produto={selecionado} aoMudar={(p, t) => aoSalvar(p, t)} />}
         </Janela>
@@ -244,6 +273,7 @@ function NovoProdutoForm({ servico, aoCriar, aoCancelar }: { servico: ServicoPro
   const [codigos, setCodigos] = useState('');
   const [pesavel, setPesavel] = useState(false);
   const [codigoBalanca, setCodigoBalanca] = useState('');
+  const [categoria, setCategoria] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -265,6 +295,7 @@ function NovoProdutoForm({ servico, aoCriar, aoCancelar }: { servico: ServicoPro
           unidade,
           preco: centavos / 100,
           ...(lista.length > 0 ? { codigos: lista } : {}),
+          ...(categoria.trim() ? { categoria: categoria.trim() } : {}),
           ...(pesavel ? { pesavel: true, codigoBalanca: codigoBalanca.trim() } : {}),
         }),
       );
@@ -284,6 +315,10 @@ function NovoProdutoForm({ servico, aoCriar, aoCancelar }: { servico: ServicoPro
       <label>
         Descrição
         <input value={descricao} onChange={(e) => setDescricao(e.target.value)} maxLength={160} autoComplete="off" />
+      </label>
+      <label>
+        Categoria (opcional)
+        <input value={categoria} onChange={(e) => setCategoria(e.target.value)} list="categorias-da-loja" maxLength={60} autoComplete="off" />
       </label>
       <label>
         Unidade
@@ -333,6 +368,7 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
   const [ativo, setAtivo] = useState(produto.ativo);
   const [pesavel, setPesavel] = useState(!!produto.pesavel);
   const [codigoBalanca, setCodigoBalanca] = useState(produto.codigoBalanca ?? '');
+  const [categoria, setCategoria] = useState(produto.categoria ?? '');
   const [preco, setPreco] = useState(centavosParaCampo(paraCentavos(produto.preco)));
   const [motivo, setMotivo] = useState('');
   const [codigo, setCodigo] = useState('');
@@ -372,7 +408,7 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
     if (!descricao.trim()) return setErro('Informe a descrição.');
     if (pesavel && !codigoBalanca.trim()) return setErro('Produto pesável precisa do código de balança.');
     void executar(
-      () => servico.atualizar(produto.id, { descricao: descricao.trim(), unidade, ativo, pesavel, ...(pesavel ? { codigoBalanca: codigoBalanca.trim() } : {}) }),
+      () => servico.atualizar(produto.id, { descricao: descricao.trim(), unidade, ativo, pesavel, categoria: categoria.trim(), ...(pesavel ? { codigoBalanca: codigoBalanca.trim() } : {}) }),
       `Produto ${produto.sku} atualizado.`,
     );
   }
@@ -439,6 +475,10 @@ function EditarProduto({ servico, produto, aoMudar }: { servico: ServicoProdutos
         <label>
           Descrição
           <input value={descricao} onChange={(e) => setDescricao(e.target.value)} maxLength={160} autoComplete="off" />
+        </label>
+        <label>
+          Categoria (opcional)
+          <input value={categoria} onChange={(e) => setCategoria(e.target.value)} list="categorias-da-loja" maxLength={60} autoComplete="off" />
         </label>
         <label>
           Unidade

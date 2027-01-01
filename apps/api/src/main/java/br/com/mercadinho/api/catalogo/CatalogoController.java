@@ -44,7 +44,8 @@ public class CatalogoController {
             @NotNull BigDecimal preco,
             Set<@NotBlank @Size(max = 64) String> codigos,
             Boolean pesavel,
-            @Size(max = 10) String codigoBalanca) {
+            @Size(max = 10) String codigoBalanca,
+            @Size(max = 60) String categoria) {
     }
 
     public record AtualizarProdutoRequisicao(
@@ -52,7 +53,8 @@ public class CatalogoController {
             @NotNull Unidade unidade,
             @NotNull Boolean ativo,
             Boolean pesavel,
-            @Size(max = 10) String codigoBalanca) {
+            @Size(max = 10) String codigoBalanca,
+            @Size(max = 60) String categoria) {
     }
 
     public record EmbalagemRequisicao(
@@ -92,6 +94,7 @@ public class CatalogoController {
                                 @RequestParam(required = false) String q,
                                 @RequestParam(defaultValue = "false") boolean incluirInativos,
                                 @RequestParam(required = false) FiltroEstoque estoque,
+                                @RequestParam(required = false) String categoria,
                                 @RequestParam(defaultValue = "DESCRICAO") Ordem ordem,
                                 @RequestParam(defaultValue = "50") int limite,
                                 @RequestParam(defaultValue = "0") int deslocamento) {
@@ -99,7 +102,7 @@ public class CatalogoController {
         if (estoque != null || ordem == Ordem.SALDO) {
             acesso.exigirAlguma(lojaId, LEITURA_ESTOQUE);
         }
-        return catalogo.buscar(lojaId, q, incluirInativos, estoque, ordem, limite, deslocamento);
+        return catalogo.buscar(lojaId, q, incluirInativos, estoque, categoria, ordem, limite, deslocamento);
     }
 
     @GetMapping("/resumo")
@@ -107,12 +110,20 @@ public class CatalogoController {
     public Resumo resumo(@PathVariable UUID lojaId,
                          @RequestParam(required = false) String q,
                          @RequestParam(defaultValue = "false") boolean incluirInativos,
-                         @RequestParam(required = false) FiltroEstoque estoque) {
+                         @RequestParam(required = false) FiltroEstoque estoque,
+                         @RequestParam(required = false) String categoria) {
         acesso.exigirAlguma(lojaId, LEITURA);
         if (estoque != null) {
             acesso.exigirAlguma(lojaId, LEITURA_ESTOQUE);
         }
-        return new Resumo(catalogo.contar(lojaId, q, incluirInativos, estoque));
+        return new Resumo(catalogo.contar(lojaId, q, incluirInativos, estoque, categoria));
+    }
+
+    @GetMapping("/categorias")
+    @Operation(summary = "Categorias já usadas nos produtos da loja, em ordem alfabética")
+    public List<String> categorias(@PathVariable UUID lojaId) {
+        acesso.exigirAlguma(lojaId, LEITURA);
+        return catalogo.categorias(lojaId);
     }
 
     @GetMapping("/codigo/{codigo}")
@@ -142,7 +153,7 @@ public class CatalogoController {
     public Produto criar(@PathVariable UUID lojaId, @Valid @RequestBody ProdutoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
         return catalogo.criar(sessao, r.sku(), r.descricao(), r.unidade(), r.preco(), r.codigos(),
-                Boolean.TRUE.equals(r.pesavel()), r.codigoBalanca());
+                Boolean.TRUE.equals(r.pesavel()), r.codigoBalanca(), r.categoria());
     }
 
     @PutMapping("/{produtoId}")
@@ -151,7 +162,7 @@ public class CatalogoController {
                              @Valid @RequestBody AtualizarProdutoRequisicao r) {
         var sessao = acesso.exigir(lojaId, Permissao.CATALOGO_GERENCIAR);
         return catalogo.atualizar(sessao, produtoId, r.descricao(), r.unidade(), r.ativo(),
-                r.pesavel(), r.codigoBalanca());
+                r.pesavel(), r.codigoBalanca(), r.categoria());
     }
 
     @PutMapping("/{produtoId}/preco")

@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CatalogoService {
 
     public record Produto(UUID id, String sku, String descricao, Unidade unidade, BigDecimal preco, boolean ativo,
-                          List<Codigo> codigos, boolean pesavel, String codigoBalanca, List<Embalagem> embalagens) {
+                          List<Codigo> codigos, boolean pesavel, String codigoBalanca, List<Embalagem> embalagens, String categoria) {
     }
 
     /** `fator` é quanto da unidade de venda do produto cabe na embalagem (ex.: caixa com 12 unidades = 12). */
@@ -38,7 +38,7 @@ public class CatalogoService {
     }
 
     private record ProdutoLinha(UUID id, String sku, String descricao, Unidade unidade, BigDecimal preco, boolean ativo,
-                                boolean pesavel, String codigoBalanca) {
+                                boolean pesavel, String codigoBalanca, String categoria) {
     }
 
     public enum FiltroEstoque { BAIXO, ESGOTADO }
@@ -70,25 +70,25 @@ public class CatalogoService {
 
     /** Busca por descrição, SKU ou código (parcial). Sem texto, lista a loja inteira em ordem alfabética. */
     @Transactional(readOnly = true)
-    public List<Produto> buscar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque, Ordem ordem,
-                                int limite, int deslocamento) {
+    public List<Produto> buscar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque, String categoria,
+                                Ordem ordem, int limite, int deslocamento) {
         int lim = limite <= 0 ? LIMITE_PADRAO : Math.min(limite, LIMITE_MAXIMO);
         List<ProdutoLinha> linhas = filtrados("""
-                select p.id, p.sku, p.descricao, p.unidade, p.preco_atual as preco, p.ativo, p.pesavel, p.codigo_balanca
-                """, "order by " + ordem.sql + " limit :lim offset :off", lojaId, texto, incluirInativos, estoque)
+                select p.id, p.sku, p.descricao, p.unidade, p.preco_atual as preco, p.ativo, p.pesavel, p.codigo_balanca, p.categoria
+                """, "order by " + ordem.sql + " limit :lim offset :off", lojaId, texto, incluirInativos, estoque, categoria)
                 .param("lim", lim).param("off", Math.max(deslocamento, 0))
                 .query(ProdutoLinha.class).list();
         return linhas.stream().map(l -> completar(lojaId, l)).toList();
     }
 
     @Transactional(readOnly = true)
-    public long contar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque) {
-        return filtrados("select count(*)\n", "", lojaId, texto, incluirInativos, estoque).query(Long.class).single();
+    public long contar(UUID lojaId, String texto, boolean incluirInativos, FiltroEstoque estoque, String categoria) {
+        return filtrados("select count(*)\n", "", lojaId, texto, incluirInativos, estoque, categoria).query(Long.class).single();
     }
 
     /** O mesmo recorte para a página e para o total. `colunas` e `fim` são trechos fixos do código, nunca da requisição. */
     private JdbcClient.StatementSpec filtrados(String colunas, String fim, UUID lojaId, String texto, boolean incluirInativos,
-                                               FiltroEstoque estoque) {
+                                               FiltroEstoque estoque, String categoria) {
         String termo = texto == null ? "" : texto.trim();
         String like = "%" + termo.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         return jdbc.sql(colunas + """
@@ -100,13 +100,15 @@ public class CatalogoService {
                        or lower(p.descricao) like :like
                        or lower(p.sku) like :like
                        or exists (select 1 from produto_codigo c where c.produto_id = p.id and lower(c.codigo) like :like))
+                  and (:categoria = '' or lower(p.categoria) = lower(:categoria))
                   and (:estoque = ''
                        or (:estoque = 'ESGOTADO' and coalesce(s.quantidade, 0) <= 0)
                        or (:estoque = 'BAIXO' and pol.estoque_minimo > 0 and coalesce(s.quantidade, 0) < pol.estoque_minimo))
                 """ + fim)
                 .param("loja", lojaId).param("inativos", incluirInativos)
                 .param("vazio", termo.isEmpty()).param("like", like)
-                .param("estoque", estoque == null ? "" : estoque.name());
+                .param("estoque", estoque == null ? "" : estoque.name())
+                .param("categoria", categoria == null ? "" : categoria.trim());
     }
 
     @Transactional(readOnly = true)
@@ -137,6 +139,24 @@ public class CatalogoService {
                 """).param("l", lojaId).param("p", produtoId).query(PrecoHistorico.class).list();
     }
 
+    @Transactional(readOnly = true)
+    public List<String> categorias(UUID lojaId) {
+        return jdbc.sql("""
+                select categoria from produto where loja_id = :l and categoria is not null
+                group by categoria order by lower(categoria)
+                """).param("l", lojaId).query(String.class).list();
+    }
+
+    /** Vazio vira nulo; se a loja já usa a categoria com outra caixa, vale a grafia existente, para não duplicar. */
+    private String categoriaDaLoja(UUID lojaId, String informada) {
+        String nome = informada == null ? "" : informada.trim().replaceAll("\\s+", " ");
+        if (nome.isEmpty()) {
+            return null;
+        }
+        return jdbc.sql("select categoria from produto where loja_id = :l and lower(categoria) = lower(:c) limit 1")
+                .param("l", lojaId).param("c", nome).query(String.class).optional().orElse(nome);
+    }
+
     // ---------- mudanças ----------
 
     @Transactional
@@ -148,6 +168,12 @@ public class CatalogoService {
     @Transactional
     public Produto criar(SessaoUsuario ator, String sku, String descricao, Unidade unidade, BigDecimal preco,
                          Set<String> codigos, boolean pesavel, String codigoBalanca) {
+        return criar(ator, sku, descricao, unidade, preco, codigos, pesavel, codigoBalanca, null);
+    }
+
+    @Transactional
+    public Produto criar(SessaoUsuario ator, String sku, String descricao, Unidade unidade, BigDecimal preco,
+                         Set<String> codigos, boolean pesavel, String codigoBalanca, String categoria) {
         UUID lojaId = ator.lojaId();
         String plu = validarPesavel(unidade, pesavel, codigoBalanca);
         String skuNorm = sku.trim();
@@ -164,10 +190,11 @@ public class CatalogoService {
             exigirSkuLivre(lojaId, skuNorm);
             codigosNorm.forEach(c -> exigirCodigoLivre(lojaId, c, null));
             jdbc.sql("""
-                    insert into produto (id, loja_id, sku, descricao, unidade, preco_atual, pesavel, codigo_balanca)
-                    values (:id, :loja, :sku, :descricao, :unidade, :preco, :pesavel, :plu)
+                    insert into produto (id, loja_id, sku, descricao, unidade, preco_atual, pesavel, codigo_balanca, categoria)
+                    values (:id, :loja, :sku, :descricao, :unidade, :preco, :pesavel, :plu, :categoria)
                     """)
                     .param("pesavel", pesavel).param("plu", plu)
+                    .param("categoria", categoriaDaLoja(lojaId, categoria))
                     .param("id", id).param("loja", lojaId).param("sku", skuNorm).param("descricao", descricao.trim())
                     .param("unidade", unidade.name()).param("preco", precoNorm).update();
             abrirPreco(lojaId, id, precoNorm, ator.usuarioId(), "Preço inicial");
@@ -189,12 +216,20 @@ public class CatalogoService {
     @Transactional
     public Produto atualizar(SessaoUsuario ator, UUID produtoId, String descricao, Unidade unidade, boolean ativo,
                              Boolean pesavelInformado, String codigoBalancaInformado) {
+        return atualizar(ator, produtoId, descricao, unidade, ativo, pesavelInformado, codigoBalancaInformado, null);
+    }
+
+    /** `categoriaInformada` nula mantém a atual (clientes que não conhecem o campo); vazia remove. */
+    @Transactional
+    public Produto atualizar(SessaoUsuario ator, UUID produtoId, String descricao, Unidade unidade, boolean ativo,
+                             Boolean pesavelInformado, String codigoBalancaInformado, String categoriaInformada) {
         UUID lojaId = ator.lojaId();
         ProdutoLinha atual = linha(lojaId, produtoId);
         // clientes anteriores à CAT-02 não enviam estes campos: mantém o que já está cadastrado
         boolean pesavel = pesavelInformado == null ? atual.pesavel() : pesavelInformado;
         String codigoBalanca = pesavelInformado == null ? atual.codigoBalanca() : codigoBalancaInformado;
         String plu = validarPesavel(unidade, pesavel, codigoBalanca);
+        String categoria = categoriaInformada == null ? atual.categoria() : categoriaDaLoja(lojaId, categoriaInformada);
         if (unidade.inteira()) {
             boolean fracionada = jdbc.sql("""
                     select exists (select 1 from produto_embalagem
@@ -208,11 +243,11 @@ public class CatalogoService {
         try {
             jdbc.sql("""
                     update produto set descricao = :d, unidade = :u, ativo = :a, pesavel = :pes, codigo_balanca = :plu,
-                                       atualizado_em = now()
+                                       categoria = :categoria, atualizado_em = now()
                     where id = :id and loja_id = :l
                     """)
                     .param("d", descricao.trim()).param("u", unidade.name()).param("a", ativo)
-                    .param("pes", pesavel).param("plu", plu)
+                    .param("pes", pesavel).param("plu", plu).param("categoria", categoria)
                     .param("id", produtoId).param("l", lojaId).update();
         } catch (DuplicateKeyException e) {
             throw duplicado(e);
@@ -402,7 +437,7 @@ public class CatalogoService {
 
     private ProdutoLinha linha(UUID lojaId, UUID produtoId) {
         return jdbc.sql("""
-                select id, sku, descricao, unidade, preco_atual as preco, ativo, pesavel, codigo_balanca
+                select id, sku, descricao, unidade, preco_atual as preco, ativo, pesavel, codigo_balanca, categoria
                 from produto where id = :id and loja_id = :l
                 """).param("id", produtoId).param("l", lojaId).query(ProdutoLinha.class).optional()
                 .orElseThrow(this::naoEncontrado);
@@ -412,7 +447,7 @@ public class CatalogoService {
         List<Codigo> codigos = jdbc.sql("select id, codigo from produto_codigo where produto_id = :p and loja_id = :l order by criado_em, codigo")
                 .param("p", l.id()).param("l", lojaId).query(Codigo.class).list();
         return new Produto(l.id(), l.sku(), l.descricao(), l.unidade(), l.preco(), l.ativo(), codigos, l.pesavel(),
-                l.codigoBalanca(), embalagens(lojaId, l.id(), false));
+                l.codigoBalanca(), embalagens(lojaId, l.id(), false), l.categoria());
     }
 
     private void abrirPreco(UUID lojaId, UUID produtoId, BigDecimal preco, UUID operadorId, String motivo) {
