@@ -886,7 +886,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
         </details>
         {!online && (
           <p className="pdv__turno--alerta" role="status">
-            ⚠ Sem conexão com o servidor: {contingencia && !contingencia.motivoBloqueio ? 'vendas avulsas seguem em contingência; pagamento, caixa e fiscal só são confirmados com a rede.' : 'venda, pagamento, caixa e fiscal só são confirmados com a rede.'}
+            ⚠ Sem conexão com o servidor: {contingencia && !contingencia.motivoBloqueio ? 'vendas avulsas seguem em contingência, guardadas neste aparelho e enviadas depois; pagamento, caixa e fiscal só são confirmados com a rede.' : 'venda, pagamento, caixa e fiscal só são confirmados com a rede. O carrinho fica salvo neste aparelho.'}
             {promocoes?.atualizadoEmLocal && ` Promoções do aparelho, salvas em ${new Date(promocoes.atualizadoEmLocal).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}: a API confere ao enviar a venda.`}
             {catalogoLocalEm && ` Produtos lidos do catálogo salvo em ${new Date(catalogoLocalEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (preços podem estar desatualizados).`}
           </p>
@@ -1050,14 +1050,6 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
           {pagamentoPronto
             ? `Pagamento: ${pagamentoNome}. Este canal ainda não conclui a venda: use o PDV com o caixa aberto.`
             : 'Pagamento: não escolhido'}
-          {!online && (
-            <strong className="pdv__rede" role="status">
-              {' '}
-              {contingencia && !contingencia.motivoBloqueio
-                ? ' ⚠ Sem conexão: contingência ativa. A venda é guardada neste aparelho e enviada depois.'
-                : ' ⚠ Sem conexão: a venda só é confirmada pelo servidor. O carrinho fica salvo neste aparelho.'}
-            </strong>
-          )}
         </p>
         <button type="button" className="botao-primario" onClick={abrirPagamento}>
           Pagamento (F2)

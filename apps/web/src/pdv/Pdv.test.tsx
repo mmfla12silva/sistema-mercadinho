@@ -175,8 +175,9 @@ describe('PDV: carrinho por teclado', () => {
 describe('PDV: conexão instável e rascunho (PWA-01)', () => {
   it('indica que a confirmação depende da rede quando está offline', async () => {
     render(<Pdv catalogo={catalogoFalso()} loja="Loja Centro" operador="Ana" turno={null} online={false} catalogoLocalEm="2026-12-12T10:00:00Z" />);
-    expect(screen.getAllByText(/Sem conexão/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/venda, pagamento, caixa e fiscal só são confirmados com a rede/)).toBeTruthy();
+    // um aviso só, que também diz que o carrinho está guardado
+    expect(screen.getAllByText(/Sem conexão/)).toHaveLength(1);
+    expect(screen.getByText(/venda, pagamento, caixa e fiscal só são confirmados com a rede. O carrinho fica salvo neste aparelho/)).toBeTruthy();
     expect(screen.getByText(/catálogo salvo em/)).toBeTruthy();
     await ler('7891000100103');
     fireEvent.keyDown(campo(), { key: 'F2' });

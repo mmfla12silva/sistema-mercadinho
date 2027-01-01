@@ -143,6 +143,12 @@ describe('estados preenchidos (MERC-REV-025)', () => {
   });
 });
 
+describe('um aviso de sem conexão no PDV', () => {
+  it('o PDV tem o próprio aviso, e o geral não se repete em cima dele', () => {
+    expect(css).toMatch(/\.shell:has\(\.pdv\) \.faixa-rede \{ display: none; \}/);
+  });
+});
+
 describe('rodapé de status no celular (MERC-REV-025)', () => {
   it('o texto das pendências quebra a linha em vez de ser cortado', () => {
     expect(css).toMatch(/\n {2}\.shell__rodape \{[^}]*flex-wrap: wrap;[^}]*white-space: normal;/);
