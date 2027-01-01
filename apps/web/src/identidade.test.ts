@@ -160,3 +160,10 @@ describe('barra de total em 320 px', () => {
     expect(css).toMatch(/\n {2}\.pdv__total button:not\(\.botao-primario\) \{ flex-basis: 5\.5rem; \}/);
   });
 });
+
+describe('aviso de sem conexão no celular', () => {
+  it('a parte complementar some da tela, mas continua para o leitor de tela', () => {
+    expect(css).toMatch(/\n {2}\.faixa-rede__extra \{[^}]*position: absolute;[^}]*clip-path: inset\(50%\);/);
+    expect(css).not.toMatch(/\.faixa-rede__extra \{[^}]*display: none/);
+  });
+});

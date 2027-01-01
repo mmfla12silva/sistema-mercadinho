@@ -839,7 +839,8 @@ export function App() {
     <>
       {!online && (
         <p role="status" className="estado estado--alerta faixa-rede">
-          ⚠ Sem conexão. O catálogo salvo e as contagens continuam disponíveis; venda, pagamento, caixa e fiscal só são confirmados com a rede.
+          ⚠ Sem conexão: venda, pagamento, caixa e fiscal só são confirmados com a rede.{' '}
+          <span className="faixa-rede__extra">O catálogo salvo e as contagens continuam disponíveis.</span>
         </p>
       )}
       <InstalarApp />
