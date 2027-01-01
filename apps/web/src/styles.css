@@ -405,6 +405,9 @@ main:has(.pdv) { max-width: 92rem; }
 .pdv__produtos { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.25rem, 1fr)); gap: var(--esp-2); }
 .pdv__produto { display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: var(--esp-2); min-width: 0; min-height: 5.5rem; padding: 0; overflow: hidden; text-align: left; background: var(--superficie); color: var(--cor-texto); border: 1px solid var(--linha); border-radius: var(--raio-g); transition: transform 0.12s ease-out, border-color 0.12s; }
 .pdv__produto b { padding: var(--esp-2) var(--esp-3) 0; font-size: var(--t-sm); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.pdv__saldo { padding: 0 var(--esp-3); font-size: var(--t-xs); color: var(--texto-suave); }
+.pdv__saldo--erro { color: var(--sem-erro); font-weight: 600; }
+.pdv__saldo--alerta { color: var(--sem-alerta); font-weight: 600; }
 .pdv__produto .pdv__preco { padding: var(--esp-1) var(--esp-3); background: var(--etiqueta); color: var(--etiqueta-tinta); font-family: var(--fonte-mono); font-size: var(--t-base); font-weight: 700; font-variant-numeric: tabular-nums; }
 .pdv__produto .pdv__preco small { font-size: var(--t-xs); font-weight: 500; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {

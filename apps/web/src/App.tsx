@@ -150,6 +150,10 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
     return { buscar: (q) => c.buscar(q, { limite: 10 }), fiado: (id) => c.fiado(id) };
   }, [sessao.loja.id, token]);
   const balanca = useMemo(() => clienteBalanca(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
+  const saldosDoPdv = useMemo(() => {
+    const e = clienteEstoque(sessao.loja.id, token, API_URL);
+    return (ids: string[]) => e.saldos({ produtoIds: ids, limite: ids.length });
+  }, [sessao.loja.id, token]);
   // Promoções (CAT-03): vêm da API quando há rede e do aparelho quando não há. A API reconfere o desconto na venda.
   const promocoesApi = useMemo(() => clientePromocoes(sessao.loja.id, token, API_URL), [sessao.loja.id, token]);
   const [promocoesCarregadas, setPromocoesCarregadas] = useState<PromocoesDoPdv | null>(null);
@@ -305,6 +309,7 @@ function TelaPdv({ login, online, catalogo, catalogoLocalEm, contingencia, aoMud
       impressao={impressao}
       pesar={periferico?.lerPeso}
       balanca={balanca}
+      saldos={saldosDoPdv}
       aoFecharTurno={turno && podeCaixa ? () => setFechando(true) : undefined}
       bloqueioFechamento={bloqueioFechamento}
       contingencia={contingenciaPdv}
