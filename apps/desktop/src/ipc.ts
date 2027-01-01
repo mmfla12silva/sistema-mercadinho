@@ -3,7 +3,7 @@ import { validarComprovante } from './perifericos/comprovante';
 
 /**
  * Canais IPC permitidos. Qualquer outro canal não existe no preload.
- * Só há operações nomeadas: saúde da API, guarda da sessão do operador e periféricos do caixa
+ * Só há operações nomeadas: saúde da API, guarda da sessão do operador, perfil em uso (para o menu) e periféricos do caixa
  * (sem leitura de arquivos, sem shell, sem bytes crus para a impressora).
  */
 export const CANAIS = {
@@ -11,6 +11,7 @@ export const CANAIS = {
   sessaoLer: 'mercadinho:sessao:ler',
   sessaoGuardar: 'mercadinho:sessao:guardar',
   sessaoLimpar: 'mercadinho:sessao:limpar',
+  informarPerfil: 'mercadinho:sessao:informar-perfil',
   perifericosStatus: 'mercadinho:perifericos:status',
   imprimirComprovante: 'mercadinho:perifericos:imprimir-comprovante',
   imprimirTeste: 'mercadinho:perifericos:imprimir-teste',

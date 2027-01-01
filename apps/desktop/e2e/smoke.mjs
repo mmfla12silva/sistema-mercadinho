@@ -134,7 +134,7 @@ try {
   await espera(300);
   ok(imp4.ok === true && trabalhos.length === 3, 'impressora de volta: reimpressão funciona');
   ok((await ev(`window.mercadinho.perifericos.lerPeso()`)).codigo === 'NAO_CONFIGURADO', 'balança não configurada responde NAO_CONFIGURADO');
-  ok(JSON.stringify(await ev(`Object.keys(window.mercadinho.sessao).sort()`)) === '["guardar","ler","limpar"]', 'sessao expõe só ler/guardar/limpar');
+  ok(JSON.stringify(await ev(`Object.keys(window.mercadinho.sessao).sort()`)) === '["guardar","informarPerfil","ler","limpar"]', 'sessao expõe só ler/guardar/limpar e informarPerfil');
   ok((await ev(`window.mercadinho.sessao.guardar({token:'curto',expiraEm:'x'}).then(()=>'aceitou',e=>'rejeitou')`)) === 'rejeitou', 'IPC rejeita sessão em formato inválido');
 
   // credenciais inválidas
