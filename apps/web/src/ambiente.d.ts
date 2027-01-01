@@ -17,6 +17,8 @@ declare global {
         ler: () => Promise<SessaoGuardadaDesktop | null>;
         guardar: (sessao: SessaoGuardadaDesktop) => Promise<boolean>;
         limpar: () => Promise<void>;
+        /** Diz ao Desktop o perfil em uso, para o menu Sistema. Ausente em versões anteriores do aplicativo. */
+        informarPerfil?: (perfil: string | null) => Promise<void>;
       };
       /** Periféricos do caixa (DESK-02). Falha de equipamento volta como resultado, nunca derruba a venda. */
       perifericos: {

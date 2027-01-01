@@ -26,7 +26,7 @@ import {
   validarPedidoImpressao,
   validarSessaoGuardada,
 } from './ipc';
-import { criarAcoesDoSistema, modeloDoMenu } from './sistema';
+import { criarAcoesDoSistema, criarRestricao, modeloDoMenu } from './sistema';
 import { lerConfigPerifericos } from './perifericos/config';
 import { criarPerifericos } from './perifericos/servico';
 
@@ -128,7 +128,7 @@ function confiavel(evento: IpcMainInvokeEvent): boolean {
   return origemConfiavel(evento.senderFrame?.url) && evento.senderFrame === evento.sender.mainFrame;
 }
 
-function registrarIpc(obterApi: () => string | null, config: unknown): void {
+function registrarIpc(obterApi: () => string | null, config: unknown, restricao: ReturnType<typeof criarRestricao>): void {
   const perifericos = criarPerifericos(lerConfigPerifericos(config));
   const cofre = criarCofreDeSessao(path.join(app.getPath('userData'), 'sessao.bin'), {
     disponivel: () => safeStorage.isEncryptionAvailable(),
@@ -142,9 +142,23 @@ function registrarIpc(obterApi: () => string | null, config: unknown): void {
   ipcMain.handle(CANAIS.consultarSaude, (e) => {
     if (!confiavel(e)) return negar();
     const apiUrl = obterApi();
-    if (apiUrl === null) throw new Error('A API local está parada.');
-    return consultarSaude(apiUrl);
+    if (apiUrl === null) {
+      restricao.informarApi(false);
+      throw new Error('A API local está parada.');
+    }
+    // o resultado também diz ao menu se há como entrar no sistema
+    return consultarSaude(apiUrl).then(
+      (saude) => {
+        restricao.informarApi(saude.banco === 'UP');
+        return saude;
+      },
+      (erro: unknown) => {
+        restricao.informarApi(false);
+        throw erro;
+      },
+    );
   });
+  ipcMain.handle(CANAIS.informarPerfil, (e, valor: unknown) => (confiavel(e) ? restricao.informarPerfil(valor) : negar()));
   ipcMain.handle(CANAIS.sessaoLer, (e) => (confiavel(e) ? cofre.ler() : negar()));
   ipcMain.handle(CANAIS.sessaoGuardar, (e, valor: unknown) => {
     if (!confiavel(e)) return negar();
@@ -261,15 +275,18 @@ if (!app.requestSingleInstanceLock()) {
       },
       aoMudarEstado: (valor) => {
         reiniciando = valor;
+        restricao.informarReinicio(valor);
         janelaPrincipal?.setProgressBar(valor ? 2 : -1);
         montarMenu();
       },
     });
+    const restricao = criarRestricao(() => montarMenu());
     function montarMenu() {
       Menu.setApplicationMenu(Menu.buildFromTemplate(modeloDoMenu({
         indisponivel: local ? null : motivo,
         reiniciando,
         desenvolvimento: !app.isPackaged,
+        restrito: restricao.restrito(),
         abrirConfiguracao: () => void acoes.abrirConfiguracao(),
         verLogs: () => void acoes.verLogs(),
         reiniciar: () => void acoes.reiniciar(),
@@ -306,11 +323,11 @@ if (!app.requestSingleInstanceLock()) {
           const hoje = new Date().toDateString();
           if (avisadoEm === hoje) return;
           avisadoEm = hoje;
-          await avisar(`O backup automático falhou.\n\n${erro instanceof Error ? erro.message : ''}\n\nConfira em Sistema > Backup e restauração.`);
+          await avisar(`O backup automático falhou.\n\n${erro instanceof Error ? erro.message : ''}\n\nUm Administrador confere em Sistema > Backup e restauração.`);
         });
       }, 3_600_000);
     }
-    return { controle, marcarNoAr: () => (jaEsteveNoAr = true), protegerAntesDeIniciar, agendarBackup };
+    return { controle, restricao, marcarNoAr: () => (jaEsteveNoAr = true), protegerAntesDeIniciar, agendarBackup };
   }
 
   void app.whenReady().then(async () => {
@@ -330,7 +347,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     registrarInterface(obterApi);
-    registrarIpc(obterApi, config);
+    registrarIpc(obterApi, config, sistema.restricao);
     if (sistema.controle) {
       preparando = true;
       if (precisaConfigurar(dados) && !(await assistirConfiguracao(dados))) {
