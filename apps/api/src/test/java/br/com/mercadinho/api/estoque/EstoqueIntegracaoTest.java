@@ -226,10 +226,17 @@ class EstoqueIntegracaoTest {
     }
 
     @Test
-    void operadorDeCaixaNaoRegistraNemConsultaEstoque() throws Exception {
+    void operadorDeCaixaSoConsultaSaldoENaoMexeNoEstoque() throws Exception {
         String caixa = entrar(criarUsuario(loja1, PerfisPadrao.OPERADOR_CAIXA), loja1);
         receber(caixa, loja1, "p1", null, item(arroz, "1", "4", null, null)).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/lojas/{l}/estoque/saldos", loja1).header("Authorization", "Bearer " + caixa))
+        // o PDV mostra o saldo no cartão do produto; o resto do estoque continua fechado ao caixa
+        mvc.perform(get("/api/v1/lojas/{l}/estoque/saldos?produtoId={p}", loja1, arroz).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/lojas/{l}/estoque/saldos", loja2).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/lojas/{l}/estoque/movimentos", loja1).header("Authorization", "Bearer " + caixa))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/lojas/{l}/estoque/recebimentos", loja1).header("Authorization", "Bearer " + caixa))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/lojas/{l}/estoque/recebimentos", loja1).contentType(MediaType.APPLICATION_JSON)
                         .content("{}")).andExpect(status().isUnauthorized());

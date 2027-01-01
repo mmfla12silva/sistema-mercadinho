@@ -16,6 +16,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -64,6 +65,12 @@ public class EstoqueController {
 
     private static final Set<Permissao> LEITURA = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.CONTAGEM_REGISTRAR,
             Permissao.CATALOGO_GERENCIAR, Permissao.AJUSTE_APROVAR, Permissao.RELATORIO_CONSULTAR);
+    /** O PDV mostra o saldo no cartão do produto: quem opera o caixa lê o saldo, e nada mais do estoque. */
+    private static final Set<Permissao> LEITURA_SALDO = EnumSet.copyOf(LEITURA);
+
+    static {
+        LEITURA_SALDO.add(Permissao.PDV_OPERAR);
+    }
 
     private static final Set<Permissao> GESTAO_FORNECEDOR = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.COMPRA_GERENCIAR);
     private static final Set<Permissao> LEITURA_FORNECEDOR = Set.of(Permissao.ESTOQUE_MOVIMENTAR, Permissao.COMPRA_GERENCIAR,
@@ -114,7 +121,7 @@ public class EstoqueController {
     public List<Saldo> saldos(@PathVariable UUID lojaId, @RequestParam(required = false) String q,
                               @RequestParam(name = "produtoId", required = false) List<UUID> produtoIds,
                               @RequestParam(defaultValue = "50") int limite, @RequestParam(defaultValue = "0") int deslocamento) {
-        acesso.exigirAlguma(lojaId, LEITURA);
+        acesso.exigirAlguma(lojaId, LEITURA_SALDO);
         return estoque.saldos(lojaId, q, produtoIds, limite, deslocamento);
     }
 

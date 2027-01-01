@@ -8,6 +8,7 @@ import {
   type Promocao,
   type ResultadoPeriferico,
   type SituacaoFiadoCliente,
+  type SaldoEstoque,
   type TurnoCaixa,
   type VendaRegistrada,
   type clienteBalanca,
@@ -81,6 +82,8 @@ export interface ImpressaoPdv {
 }
 
 export interface PdvProps {
+  /** Saldo dos produtos dos cartões de toque; sem ela (ou sem rede) os cartões não mostram estoque. */
+  saldos?: (produtoIds: string[]) => Promise<SaldoEstoque[]>;
   /** Com ela e a API online, código de 13 dígitos é interpretado como etiqueta de balança antes da busca comum. */
   balanca?: BalancaPdv;
   /** Com `vendas` e turno aberto, o PDV conclui a venda na API (DESK-02); sem elas, só monta o carrinho (PDV-01). */
@@ -160,7 +163,14 @@ type FormaEscolhida = FormaId | 'FIADO';
  * Atalhos: Enter busca/adiciona, ↑/↓ escolhem a linha, F4 edita a quantidade, +/− ajustam, Delete remove,
  * F2 abre o pagamento, F8 limpa o carrinho e Esc cancela. Código desconhecido nunca mexe no carrinho.
  */
-export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, promocoes, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
+function SaldoDoCartao({ saldo, unidade }: { saldo: SaldoEstoque; unidade: string }) {
+  const quantos = `${saldo.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ${unidade}`;
+  if (saldo.quantidade <= 0) return <span className="pdv__saldo pdv__saldo--erro">✖ Sem estoque</span>;
+  if (saldo.quantidade < saldo.estoqueMinimo) return <span className="pdv__saldo pdv__saldo--alerta">⚠ Estoque baixo: {quantos}</span>;
+  return <span className="pdv__saldo">Estoque: {quantos}</span>;
+}
+
+export function Pdv({ saldos, balanca, clientes, catalogo, loja, operador, turno, online = true, rascunho, catalogoLocalEm, promocoes, vendas, impressao, pesar, aoFecharTurno, bloqueioFechamento, contingencia }: PdvProps) {
   const [carrinho, despachar] = useReducer(reduzirCarrinho, rascunho?.inicial ?? carrinhoVazio);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<Aviso | null>(null);
@@ -270,6 +280,22 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
       vivo = false;
     };
   }, [catalogo, online]);
+
+  // Saldo dos cartões: só com rede (o guardado estaria velho) e relido ao voltar de uma venda. É informação; não barra a venda.
+  const [estoque, setEstoque] = useState<Map<string, SaldoEstoque>>(new Map());
+  const naVenda = painel === 'venda';
+  useEffect(() => {
+    if (!saldos || !online) return setEstoque(new Map());
+    if (!naVenda || rapidos.length === 0) return;
+    let vivo = true;
+    saldos(rapidos.map((p) => p.id)).then(
+      (lista) => vivo && setEstoque(new Map(lista.map((s) => [s.produtoId, s]))),
+      () => vivo && setEstoque(new Map()),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [saldos, online, naVenda, rapidos]);
 
   function adicionar(produto: Produto, quantidade: string | null) {
     if (travado()) return;
@@ -947,6 +973,7 @@ export function Pdv({ balanca, clientes, catalogo, loja, operador, turno, online
                 }}
               >
                 <b>{p.descricao}</b>
+                {estoque.has(p.id) && <SaldoDoCartao saldo={estoque.get(p.id)!} unidade={p.unidade} />}
                 <span className="pdv__preco">
                   {formatarMoeda(Math.round(p.preco * 100))} <small>/ {p.unidade}</small>
                 </span>

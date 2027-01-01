@@ -282,3 +282,33 @@ describe('PDV: foco preso nas janelas', () => {
     expect(document.activeElement).toBe(campo());
   });
 });
+
+describe('PDV: estoque no cartão do produto', () => {
+  const saldo = (produtoId: string, quantidade: number, estoqueMinimo = 0) =>
+    ({ produtoId, sku: 'S', descricao: 'x', unidade: 'UN' as const, quantidade, estoqueMinimo, atualizadoEm: null });
+  const cartoes = () => screen.getByRole('region', { name: 'Produtos para toque' });
+  // responde conforme a posição do produto no pedido: sem saldo, no mínimo, folgado
+  const servico = () => vi.fn(async (ids: string[]) => ids.map((id, i) => saldo(id, [0, 3, 40][i % 3]!, i % 3 === 1 ? 5 : 0)));
+
+  it('diz em texto quando não há saldo ou está baixo', async () => {
+    const saldos = servico();
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja" operador="Ana" turno={null} saldos={saldos} />);
+    await waitFor(() => expect(cartoes().textContent).toContain('Sem estoque'));
+    expect(cartoes().textContent).toContain('Estoque baixo: 3 UN');
+    expect(saldos).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem conexão não mostra saldo, que estaria velho', async () => {
+    const saldos = servico();
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja" operador="Ana" turno={null} online={false} saldos={saldos} />);
+    await screen.findByRole('region', { name: 'Produtos para toque' });
+    expect(saldos).not.toHaveBeenCalled();
+    expect(cartoes().textContent).not.toMatch(/estoque/i);
+  });
+
+  it('se a consulta falhar, o cartão continua vendendo sem o saldo', async () => {
+    render(<Pdv catalogo={catalogoFalso()} loja="Loja" operador="Ana" turno={null} saldos={vi.fn(async () => Promise.reject(new Error('403')))} />);
+    await screen.findByRole('region', { name: 'Produtos para toque' });
+    expect(cartoes().textContent).not.toMatch(/estoque/i);
+  });
+});
