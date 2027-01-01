@@ -356,6 +356,8 @@ button.gestao__cartao:active:not(:disabled), .gestao__cartao--perfil:has(.gestao
   .shell__nav[data-mais='aberto'] .shell__mais { position: sticky; bottom: 0; grid-column: 1 / -1; grid-template-rows: auto; grid-auto-flow: column; justify-content: center; gap: var(--esp-2); background: var(--menu-ativo); }
   .contagem, .contingencia, .aparencia { padding: var(--esp-4); }
   .faixa-rede { position: static; }
+  /* no celular fica só o que não funciona; o resto segue para o leitor de tela */
+  .faixa-rede__extra { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* celular estreito (360–400 px): botões mais compactos e nome da loja truncado (nome completo no title) */
 @media (max-width: 25rem) {
