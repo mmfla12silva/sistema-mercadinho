@@ -332,7 +332,8 @@ describe('Contas a receber: título de cartão e Pix, divergência e conciliaç�
     fireEvent.click(screen.getByRole('button', { name: 'Receber parcela 1' }));
     expect(screen.queryByLabelText(/Transação conciliada/)).toBeNull();
     preencher('Meio de recebimento', 'PIX');
-    preencher(/Transação conciliada/, 'tr1');
+    // a lista vem de uma consulta à parte: só aparece depois que ela responde
+    fireEvent.change(await screen.findByLabelText(/Transação conciliada/), { target: { value: 'tr1' } });
     expect((screen.getByLabelText(/Referência/) as HTMLInputElement).value).toBe('TX-30');
     expect((screen.getByLabelText('Valor recebido (R$)') as HTMLInputElement).value).toBe('29,50');
     fireEvent.submit(screen.getByRole('form', { name: 'Receber parcela 1' }));
