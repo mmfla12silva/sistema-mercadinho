@@ -273,6 +273,7 @@ export interface Produto {
   codigoBalanca?: string | null;
   /** Opcionais: catálogos guardados offline antes da CAT-02 não os trazem. */
   embalagens?: EmbalagemProduto[];
+  categoria?: string | null;
 }
 
 /** Caixa ou pacote: `fator` é quanto da unidade de venda do produto cabe nela. */
@@ -309,6 +310,7 @@ export interface NovoProduto {
   codigos?: string[];
   pesavel?: boolean;
   codigoBalanca?: string;
+  categoria?: string;
 }
 
 export type FiltroEstoque = 'BAIXO' | 'ESGOTADO';
@@ -317,6 +319,7 @@ export type OrdemProdutos = 'DESCRICAO' | 'PRECO' | 'SALDO';
 export interface BuscaProdutos {
   q?: string;
   incluirInativos?: boolean;
+  categoria?: string;
   /** Filtro e ordem por estoque exigem permissão de consulta de saldo. */
   estoque?: FiltroEstoque;
   ordem?: OrdemProdutos;
@@ -352,17 +355,20 @@ export function clienteCatalogo(
       if (filtro.incluirInativos) p.set('incluirInativos', 'true');
       if (filtro.estoque) p.set('estoque', filtro.estoque);
       if (filtro.ordem) p.set('ordem', filtro.ordem);
+      if (filtro.categoria) p.set('categoria', filtro.categoria);
       if (filtro.limite !== undefined) p.set('limite', String(filtro.limite));
       if (filtro.deslocamento !== undefined) p.set('deslocamento', String(filtro.deslocamento));
       const qs = p.toString();
       return chamar<Produto[]>(qs ? `?${qs}` : '');
     },
     /** Quantos produtos o mesmo filtro de `buscar` alcança, para mostrar o total além da página. */
-    resumo(filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque'> = {}) {
+    categorias: () => chamar<string[]>('/categorias'),
+    resumo(filtro: Pick<BuscaProdutos, 'q' | 'incluirInativos' | 'estoque' | 'categoria'> = {}) {
       const p = new URLSearchParams();
       if (filtro.q) p.set('q', filtro.q);
       if (filtro.incluirInativos) p.set('incluirInativos', 'true');
       if (filtro.estoque) p.set('estoque', filtro.estoque);
+      if (filtro.categoria) p.set('categoria', filtro.categoria);
       const qs = p.toString();
       return chamar<{ total: number }>(`/resumo${qs ? `?${qs}` : ''}`);
     },
@@ -370,7 +376,7 @@ export function clienteCatalogo(
     porCodigo: (codigo: string) => chamar<Produto>(`/codigo/${id(codigo)}`),
     obter: (produtoId: string) => chamar<Produto>(`/${id(produtoId)}`),
     criar: (produto: NovoProduto) => chamar<Produto>('', 'POST', produto),
-    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string }) =>
+    atualizar: (produtoId: string, dados: { descricao: string; unidade: Unidade; ativo: boolean; pesavel?: boolean; codigoBalanca?: string; categoria?: string }) =>
       chamar<Produto>(`/${id(produtoId)}`, 'PUT', dados),
     alterarPreco: (produtoId: string, preco: number, motivo?: string) =>
       chamar<Produto>(`/${id(produtoId)}/preco`, 'PUT', { preco, motivo }),

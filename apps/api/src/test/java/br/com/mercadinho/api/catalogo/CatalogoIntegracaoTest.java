@@ -330,6 +330,45 @@ class CatalogoIntegracaoTest {
         listar(gerente, "?ordem=OUTRA").andExpect(status().isBadRequest());
     }
 
+    // ---------- categoria: opcional, filtra a listagem e é isolada por loja ----------
+
+    @Test
+    void categoriaFiltraAListagemReaproveitaAGrafiaENaoSePerdeSemOCampo() throws Exception {
+        String suco = comCategoria("S-1", "Suco", "  Bebidas ").get("id").asText();
+        assertThat(comCategoria("R-1", "Refrigerante", "BEBIDAS").get("categoria").asText()).isEqualTo("Bebidas");
+        comCategoria("A-1", "Arroz", "Mercearia");
+        assertThat(criar(gerente, loja1, "X-1", "Sem categoria", "UN", "1.00").get("categoria").isNull()).isTrue();
+
+        assertThat(skus("?categoria=bebidas")).containsExactly("R-1", "S-1");
+        listar(gerente, "/resumo?categoria=Bebidas").andExpect(jsonPath("$.total").value(2));
+        listar(gerente, "/categorias").andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0]").value("Bebidas")).andExpect(jsonPath("$[1]").value("Mercearia"));
+        String outra = entrar(criarUsuario(loja2, PerfisPadrao.GERENTE), loja2);
+        mvc.perform(get("/api/v1/lojas/{l}/produtos/categorias", loja2).header("Authorization", "Bearer " + outra))
+                .andExpect(jsonPath("$", hasSize(0)));
+        listar(outra, "/categorias").andExpect(status().isForbidden());
+
+        // cliente antigo não envia o campo: a categoria fica; texto vazio remove
+        alterar(suco, "").andExpect(status().isOk()).andExpect(jsonPath("$.categoria").value("Bebidas"));
+        alterar(suco, ",\"categoria\":\"\"").andExpect(status().isOk()).andExpect(jsonPath("$.categoria").isEmpty());
+        alterar(suco, ",\"categoria\":\"" + "x".repeat(61) + "\"").andExpect(status().isBadRequest());
+    }
+
+    private JsonNode comCategoria(String sku, String descricao, String categoria) throws Exception {
+        String corpo = corpoProduto(sku, descricao, "UN", "2.00").replaceFirst("\\{", "{\"categoria\":\"" + categoria + "\",");
+        var r = mvc.perform(post("/api/v1/lojas/{l}/produtos", loja1).header("Authorization", "Bearer " + gerente)
+                        .contentType(MediaType.APPLICATION_JSON).content(corpo))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(r.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private ResultActions alterar(String produtoId, String extra) throws Exception {
+        return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/v1/lojas/{l}/produtos/{p}", loja1, produtoId).header("Authorization", "Bearer " + gerente)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"descricao\":\"Suco\",\"unidade\":\"UN\",\"ativo\":true" + extra + "}"));
+    }
+
     ResultActions listar(String token, String sufixo) throws Exception {
         return mvc.perform(get("/api/v1/lojas/" + loja1 + "/produtos" + sufixo).header("Authorization", "Bearer " + token));
     }

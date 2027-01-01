@@ -11,6 +11,7 @@ function montar(extra: Partial<ServicoProdutos> = {}) {
   const servico: ServicoProdutos = {
     buscar: vi.fn(async () => [arroz]),
     resumo: vi.fn(async () => ({ total: 1 })),
+    categorias: vi.fn(async () => ['Bebidas', 'Mercearia']),
     saldos: vi.fn(async () => [{ produtoId: 'p1', sku: 'ARR1', descricao: 'Arroz 5kg', unidade: 'UN' as const, quantidade: 2, estoqueMinimo: 5 }]),
     criar: vi.fn(async (p) => ({ ...arroz, id: 'p2', sku: p.sku, descricao: p.descricao })),
     atualizar: vi.fn(async (_id, d) => ({ ...arroz, ...d })),
@@ -46,6 +47,23 @@ describe('Produtos', () => {
     preencher('Ordenar por', 'SALDO');
     await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, estoque: 'BAIXO', ordem: 'SALDO', limite: 51, deslocamento: 0 }));
     expect(servico.resumo).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, estoque: 'BAIXO' });
+  });
+
+  it('mostra a categoria, filtra por ela e a envia no cadastro', async () => {
+    const servico = montar({ buscar: vi.fn(async () => [{ ...arroz, categoria: 'Mercearia' }]) });
+    await screen.findByRole('option', { name: 'Bebidas' });
+    expect(screen.getByRole('button', { name: 'Arroz 5kg' }).closest('td')!.textContent).toMatch(/Mercearia/);
+    preencher('Categoria', 'Bebidas');
+    await waitFor(() => expect(servico.buscar).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, categoria: 'Bebidas', limite: 51, deslocamento: 0 }));
+    expect(servico.resumo).toHaveBeenLastCalledWith({ q: undefined, incluirInativos: false, categoria: 'Bebidas' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Novo produto' }));
+    preencher('SKU', 'SUC1');
+    preencher('Descrição', 'Suco');
+    preencher(/Preço/, '5,00');
+    preencher('Categoria (opcional)', 'Bebidas');
+    fireEvent.submit(screen.getByRole('form', { name: 'Novo produto' }));
+    await waitFor(() => expect(servico.criar).toHaveBeenCalledWith({ sku: 'SUC1', descricao: 'Suco', unidade: 'UN', preco: 5, categoria: 'Bebidas' }));
   });
 
   it('saldo indisponível não esconde a lista nem finge estoque zero', async () => {
@@ -116,7 +134,7 @@ describe('Produtos', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Arroz 5kg/ }));
     fireEvent.click(screen.getByLabelText(/Ativo/));
     fireEvent.submit(screen.getByRole('form', { name: 'Dados do produto' }));
-    await waitFor(() => expect(servico.atualizar).toHaveBeenCalledWith('p1', { descricao: 'Arroz 5kg', unidade: 'UN', ativo: false, pesavel: false }));
+    await waitFor(() => expect(servico.atualizar).toHaveBeenCalledWith('p1', { descricao: 'Arroz 5kg', unidade: 'UN', ativo: false, pesavel: false, categoria: '' }));
   });
 
   describe('embalagens', () => {
