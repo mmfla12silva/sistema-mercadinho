@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('mercadinho', {
     ler: () => ipcRenderer.invoke(CANAIS.sessaoLer),
     guardar: (sessao: { token: string; expiraEm: string }) => ipcRenderer.invoke(CANAIS.sessaoGuardar, sessao),
     limpar: () => ipcRenderer.invoke(CANAIS.sessaoLimpar),
+    informarPerfil: (perfil: string | null) => ipcRenderer.invoke(CANAIS.informarPerfil, perfil),
   },
   // Periféricos do caixa (DESK-02): operações nomeadas; formato e limites são validados no processo principal.
   perifericos: {

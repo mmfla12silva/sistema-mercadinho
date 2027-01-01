@@ -716,6 +716,11 @@ export function App() {
   // Há uma sessão guardada a recuperar: no Desktop, o cofre cifrado do terminal; na Web/PWA, a da aba (sobrevive ao F5).
   const [recuperacao, setRecuperacao] = useState<Recuperacao>(cofreDeSessao() ? 'verificando' : 'nenhuma');
   const { online, informarFalhaDeRede } = useConexao(buscarSaude);
+  // O menu Sistema do Desktop libera configurações e backup conforme o perfil em uso.
+  const perfilEmUso = login?.sessao.perfil.nome ?? null;
+  useEffect(() => {
+    void window.mercadinho?.sessao.informarPerfil?.(perfilEmUso)?.catch(() => undefined);
+  }, [perfilEmUso]);
   // O tema vale já na tela de entrada (última loja do aparelho) e passa a ser o da loja da sessão.
   const tema = useTema({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });
   const logo = useLogo({ arm: armazenamento, lojaId: login?.sessao.loja.id ?? null, token: login?.token ?? null, apiUrl: API_URL, online });

@@ -39,6 +39,7 @@ describe('canais IPC', () => {
       'mercadinho:perifericos:status',
       'mercadinho:saude:consultar',
       'mercadinho:sessao:guardar',
+      'mercadinho:sessao:informar-perfil',
       'mercadinho:sessao:ler',
       'mercadinho:sessao:limpar',
     ]);

@@ -8,6 +8,8 @@ export function modeloDoMenu(o: {
   indisponivel: string | null;
   reiniciando: boolean;
   desenvolvimento: boolean;
+  /** Configurações e backup só para o Administrador (ver `criarRestricao`). */
+  restrito: boolean;
   abrirConfiguracao: () => void;
   verLogs: () => void;
   reiniciar: () => void;
@@ -18,11 +20,12 @@ export function modeloDoMenu(o: {
     {
       label: 'Sistema',
       submenu: [
-        { label: 'Abrir configurações', enabled: local, click: o.abrirConfiguracao },
+        { label: 'Abrir configurações', enabled: local && !o.restrito, click: o.abrirConfiguracao },
         { label: 'Ver logs', enabled: local, click: o.verLogs },
         { label: o.reiniciando ? 'Reiniciando a API local…' : 'Reiniciar API local', enabled: local && !o.reiniciando, click: o.reiniciar },
-        { label: 'Backup e restauração…', enabled: local, click: o.backup },
+        { label: 'Backup e restauração…', enabled: local && !o.restrito, click: o.backup },
         ...(o.indisponivel ? [{ label: o.indisponivel, enabled: false }] : []),
+        ...(local && o.restrito ? [{ label: 'Configurações e backup: entre como Administrador', enabled: false }] : []),
         { type: 'separator' },
         { label: 'Sair', role: 'quit' },
       ],
@@ -54,7 +57,42 @@ export function modeloDoMenu(o: {
   ];
 }
 
-/** Ações do menu. Os caminhos são fixos do terminal; a interface não participa (não há canal IPC para isto). */
+/**
+ * Quem pode abrir configurações e backup. Só o Administrador, enquanto for possível entrar no sistema: com a API ou o
+ * banco fora do ar não há login, e esses itens são o caminho para consertar. É organização do menu, não barreira de
+ * segurança: quem acessa o Windows alcança os arquivos do terminal.
+ */
+export function criarRestricao(aoMudar: () => void) {
+  let perfil: string | null = null;
+  let apiNoAr = false;
+  let reiniciando = false;
+  let restrito = false;
+  function recalcular() {
+    const novo = apiNoAr && perfil !== 'Administrador';
+    if (novo === restrito) return;
+    restrito = novo;
+    aoMudar();
+  }
+  return {
+    restrito: () => restrito,
+    /** Nome do perfil da sessão aberta na interface; nulo sem sessão. */
+    informarPerfil(valor: unknown) {
+      perfil = typeof valor === 'string' ? valor : null;
+      recalcular();
+    },
+    informarApi(noAr: boolean) {
+      // o reinício pedido pelo próprio menu (liberado a todos) não pode abrir os itens restritos
+      if (reiniciando) return;
+      apiNoAr = noAr;
+      recalcular();
+    },
+    informarReinicio(valor: boolean) {
+      reiniciando = valor;
+    },
+  };
+}
+
+/** Ações do menu. Os caminhos são fixos do terminal; a interface não participa delas. */
 export function criarAcoesDoSistema(deps: {
   pasta: string;
   garantirConfiguracao: () => string;
