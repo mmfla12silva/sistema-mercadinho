@@ -516,6 +516,11 @@ main:has(.pdv) { max-width: 92rem; }
 }
 .pdv__total strong.pdv__total-longo, .pdv__dir .pdv__total strong.pdv__total-longo { font-size: var(--t-total); }
 @media (max-width: 47.99rem) { .pdv__total strong.pdv__total-longo, .pdv__dir .pdv__total strong.pdv__total-longo { font-size: var(--t-lg); } }
+/* 320 px: três linhas de botões tomavam a tela, sobretudo com o aviso de sem conexão */
+@media (max-width: 22rem) {
+  .pdv__total .botao-primario { flex-basis: 7rem; padding: 0 var(--esp-2); }
+  .pdv__total button:not(.botao-primario) { flex-basis: 5.5rem; }
+}
 
 /* ================= Produtos: tabela em cartão; abaixo de 48rem cada linha vira um cartão com os rótulos (MERC-REV-023) ================= */
 .tabela-produtos { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio-g); border-collapse: separate; border-spacing: 0; overflow: hidden; }

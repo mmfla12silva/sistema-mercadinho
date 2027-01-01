@@ -153,3 +153,10 @@ describe('rodapé de status no celular (MERC-REV-025)', () => {
     expect(css).toMatch(/\.shell:has\(\.shell__rodape > span:nth-child\(3\)\) \{ --rodape-h: 3\.5rem; \}/);
   });
 });
+
+describe('barra de total em 320 px', () => {
+  it('o total divide a linha com Pagamento, e os outros botões ficam juntos na de baixo', () => {
+    expect(css).toMatch(/\n {2}\.pdv__total \.botao-primario \{ flex-basis: 7rem; padding: 0 var\(--esp-2\); \}/);
+    expect(css).toMatch(/\n {2}\.pdv__total button:not\(\.botao-primario\) \{ flex-basis: 5\.5rem; \}/);
+  });
+});
